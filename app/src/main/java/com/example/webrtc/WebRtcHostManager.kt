@@ -1,0 +1,603 @@
+package com.example.webrtc
+
+import android.Manifest
+import android.content.Context
+import android.content.pm.PackageManager
+import android.media.Image
+import androidx.core.content.ContextCompat
+import com.example.service.RemoteControlAccessibilityService
+import com.example.service.ServiceStateBus
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
+import org.json.JSONArray
+import org.json.JSONObject
+import org.webrtc.AudioSource
+import org.webrtc.AudioTrack
+import org.webrtc.DataChannel
+import org.webrtc.DefaultVideoDecoderFactory
+import org.webrtc.DefaultVideoEncoderFactory
+import org.webrtc.EglBase
+import org.webrtc.IceCandidate
+import org.webrtc.MediaConstraints
+import org.webrtc.MediaStream
+import org.webrtc.MediaStreamTrack
+import org.webrtc.NV21Buffer
+import org.webrtc.PeerConnection
+import org.webrtc.PeerConnectionFactory
+import org.webrtc.RtpReceiver
+import org.webrtc.RtpTransceiver
+import org.webrtc.SdpObserver
+import org.webrtc.SessionDescription
+import org.webrtc.SurfaceTextureHelper
+import org.webrtc.VideoFrame
+import org.webrtc.VideoSource
+import org.webrtc.VideoTrack
+import org.webrtc.audio.JavaAudioDeviceModule
+import java.nio.ByteBuffer
+import java.nio.charset.StandardCharsets
+import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.ConcurrentLinkedQueue
+
+data class WebRtcOfferAnswer(
+    val sessionId: String,
+    val type: String,
+    val sdp: String
+)
+
+class WebRtcHostManager(private val context: Context) {
+
+    private val appContext = context.applicationContext
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    private val lock = Any()
+    private var initialized = false
+    private lateinit var eglBase: EglBase
+    private lateinit var factory: PeerConnectionFactory
+    private lateinit var screenVideoSource: VideoSource
+    private lateinit var screenVideoTrack: VideoTrack
+    private lateinit var cameraVideoSource: VideoSource
+    private lateinit var cameraVideoTrack: VideoTrack
+    private var micAudioSource: AudioSource? = null
+    private var micAudioTrack: AudioTrack? = null
+
+    private data class PeerSession(
+        val sessionId: String,
+        val channel: String,
+        val peerConnection: PeerConnection,
+        val localIceQueue: ConcurrentLinkedQueue<IceCandidate> = ConcurrentLinkedQueue(),
+        val pendingRemoteIce: ConcurrentLinkedQueue<IceCandidate> = ConcurrentLinkedQueue(),
+        val iceGatheringComplete: CompletableDeferred<Unit> = CompletableDeferred(),
+        @Volatile var remoteDescSet: Boolean = false,
+        @Volatile var dataChannel: DataChannel? = null
+    )
+
+    private val sessionsByChannel = ConcurrentHashMap<String, PeerSession>()
+    private val sessionsById = ConcurrentHashMap<String, PeerSession>()
+
+    init {
+        scope.launch {
+            ServiceStateBus.state.collectLatest { state ->
+                val dc = sessionsByChannel["control"]?.dataChannel
+                if (dc != null && dc.state() == DataChannel.State.OPEN) {
+                    val payload = JSONObject().apply {
+                        put("type", "telemetry")
+                        put("cameraStreaming", state.isCameraStreaming)
+                        put("screenMonitoring", state.isScreenMonitoring)
+                        put("screenWidth", state.screenWidth)
+                        put("screenHeight", state.screenHeight)
+                        put("accessibilityReady", state.isAccessibilityEnabled)
+                        put("callRecording", state.isCallRecording)
+                        put("recordingElapsedMs", state.recordingElapsedMs)
+                        put("cameraLens", if (state.cameraLensFacing == 0) "FRONT" else "BACK")
+                        put("torchEnabled", state.isTorchEnabled)
+                        put("micActive", state.isMicExchangeActive)
+                        put("micMuted", state.isMicMuted)
+                        put("speakerphoneOn", state.isSpeakerphoneOn)
+                    }
+                    sendDataChannelJson(dc, payload)
+                }
+            }
+        }
+    }
+
+    fun ensureInitialized() {
+        if (initialized) return
+        synchronized(lock) {
+            if (initialized) return
+            PeerConnectionFactory.initialize(
+                PeerConnectionFactory.InitializationOptions.builder(appContext)
+                    .setEnableInternalTracer(false)
+                    .createInitializationOptions()
+            )
+            eglBase = EglBase.create()
+            val encoderFactory = DefaultVideoEncoderFactory(eglBase.eglBaseContext, true, true)
+            val decoderFactory = DefaultVideoDecoderFactory(eglBase.eglBaseContext)
+            val audioDeviceModule = JavaAudioDeviceModule.builder(appContext)
+                .setUseHardwareAcousticEchoCanceler(true)
+                .setUseHardwareNoiseSuppressor(true)
+                .createAudioDeviceModule()
+
+            factory = PeerConnectionFactory.builder()
+                .setAudioDeviceModule(audioDeviceModule)
+                .setVideoEncoderFactory(encoderFactory)
+                .setVideoDecoderFactory(decoderFactory)
+                .createPeerConnectionFactory()
+
+            audioDeviceModule.release()
+
+            screenVideoSource = factory.createVideoSource(true)
+            screenVideoTrack = factory.createVideoTrack("droidlink_screen_v0", screenVideoSource).apply {
+                setEnabled(true)
+            }
+
+            cameraVideoSource = factory.createVideoSource(false)
+            cameraVideoTrack = factory.createVideoTrack("droidlink_cam_v0", cameraVideoSource).apply {
+                setEnabled(true)
+            }
+            initialized = true
+        }
+    }
+
+    fun getEglContext(): EglBase.Context {
+        ensureInitialized()
+        return eglBase.eglBaseContext
+    }
+
+    fun createSurfaceTextureHelper(threadName: String): SurfaceTextureHelper {
+        ensureInitialized()
+        return SurfaceTextureHelper.create(threadName, eglBase.eglBaseContext)
+    }
+
+    fun pushScreenFrame(frame: VideoFrame) {
+        if (!initialized) return
+        runCatching {
+            screenVideoSource.capturerObserver.onFrameCaptured(frame)
+        }
+    }
+
+    fun pushCameraNv21Frame(nv21: ByteArray, width: Int, height: Int, rotationDegrees: Int) {
+        if (!initialized) return
+        runCatching {
+            val buffer = NV21Buffer(nv21, width, height, null)
+            val frame = VideoFrame(buffer, rotationDegrees, System.nanoTime())
+            cameraVideoSource.capturerObserver.onFrameCaptured(frame)
+            frame.release()
+        }
+    }
+
+    private fun getOrCreateMicAudioTrack(): AudioTrack? {
+        val granted = ContextCompat.checkSelfPermission(
+            appContext,
+            Manifest.permission.RECORD_AUDIO
+        ) == PackageManager.PERMISSION_GRANTED
+        if (!granted) return null
+        ensureInitialized()
+        synchronized(lock) {
+            if (micAudioTrack == null) {
+                val constraints = MediaConstraints().apply {
+                    mandatory.add(MediaConstraints.KeyValuePair("googEchoCancellation", "true"))
+                    mandatory.add(MediaConstraints.KeyValuePair("googNoiseSuppression", "true"))
+                    mandatory.add(MediaConstraints.KeyValuePair("googAutoGainControl", "true"))
+                }
+                micAudioSource = factory.createAudioSource(constraints)
+                micAudioTrack = factory.createAudioTrack("droidlink_mic_a0", micAudioSource).apply {
+                    setEnabled(true)
+                }
+            }
+            return micAudioTrack
+        }
+    }
+
+    suspend fun handleOffer(
+        channel: String,
+        sdpOffer: String,
+        includeAudio: Boolean = false
+    ): WebRtcOfferAnswer {
+        ensureInitialized()
+        closeChannel(channel)
+
+        val sessionId = UUID.randomUUID().toString()
+        val iceServers = listOf(
+            PeerConnection.IceServer.builder("stun:stun.l.google.com:19302").createIceServer()
+        )
+        val rtcConfig = PeerConnection.RTCConfiguration(iceServers).apply {
+            sdpSemantics = PeerConnection.SdpSemantics.UNIFIED_PLAN
+            continualGatheringPolicy = PeerConnection.ContinualGatheringPolicy.GATHER_ONCE
+            bundlePolicy = PeerConnection.BundlePolicy.MAXBUNDLE
+        }
+
+        lateinit var session: PeerSession
+        val observer = object : PeerConnection.Observer {
+            override fun onSignalingChange(newState: PeerConnection.SignalingState?) {}
+
+            override fun onIceConnectionChange(newState: PeerConnection.IceConnectionState?) {
+                val connected = newState == PeerConnection.IceConnectionState.CONNECTED ||
+                    newState == PeerConnection.IceConnectionState.COMPLETED
+                ServiceStateBus.updateWebRtcChannelState(channel, connected)
+                if (newState == PeerConnection.IceConnectionState.FAILED ||
+                    newState == PeerConnection.IceConnectionState.CLOSED
+                ) {
+                    ServiceStateBus.updateWebRtcChannelState(channel, false)
+                }
+            }
+
+            override fun onConnectionChange(newState: PeerConnection.PeerConnectionState?) {
+                val connected = newState == PeerConnection.PeerConnectionState.CONNECTED
+                if (connected) {
+                    ServiceStateBus.updateWebRtcChannelState(channel, true)
+                } else if (newState == PeerConnection.PeerConnectionState.FAILED ||
+                    newState == PeerConnection.PeerConnectionState.CLOSED ||
+                    newState == PeerConnection.PeerConnectionState.DISCONNECTED
+                ) {
+                    ServiceStateBus.updateWebRtcChannelState(channel, false)
+                }
+            }
+
+            override fun onIceConnectionReceivingChange(receiving: Boolean) {}
+
+            override fun onIceGatheringChange(newState: PeerConnection.IceGatheringState?) {
+                if (newState == PeerConnection.IceGatheringState.COMPLETE) {
+                    session.iceGatheringComplete.complete(Unit)
+                }
+            }
+
+            override fun onIceCandidate(candidate: IceCandidate?) {
+                if (candidate != null) {
+                    session.localIceQueue.add(candidate)
+                }
+            }
+
+            override fun onIceCandidatesRemoved(candidates: Array<out IceCandidate>?) {}
+            override fun onAddStream(stream: MediaStream?) {}
+            override fun onRemoveStream(stream: MediaStream?) {}
+            override fun onRenegotiationNeeded() {}
+            override fun onAddTrack(receiver: RtpReceiver?, streams: Array<out MediaStream>?) {}
+
+            override fun onDataChannel(dc: DataChannel?) {
+                if (dc == null) return
+                session.dataChannel = dc
+                dc.registerObserver(object : DataChannel.Observer {
+                    override fun onBufferedAmountChange(previousAmount: Long) {}
+                    override fun onStateChange() {
+                        val open = dc.state() == DataChannel.State.OPEN
+                        if (channel == "control") {
+                            ServiceStateBus.updateWebRtcChannelState("control", open)
+                        }
+                        if (open) {
+                            sendDataChannelJson(
+                                dc,
+                                JSONObject().put("type", "ready").put("channel", channel)
+                            )
+                        }
+                    }
+
+                    override fun onMessage(buffer: DataChannel.Buffer?) {
+                        if (buffer == null || buffer.binary) return
+                        val bytes = ByteArray(buffer.data.remaining())
+                        buffer.data.get(bytes)
+                        val text = String(bytes, StandardCharsets.UTF_8)
+                        handleDataChannelMessage(dc, text)
+                    }
+                })
+            }
+        }
+
+        val pc = factory.createPeerConnection(rtcConfig, observer)
+            ?: throw IllegalStateException("Unable to create PeerConnection")
+
+        session = PeerSession(sessionId = sessionId, channel = channel, peerConnection = pc)
+        sessionsByChannel[channel] = session
+        sessionsById[sessionId] = session
+
+        val remoteDesc = SessionDescription(SessionDescription.Type.OFFER, sdpOffer)
+        val setRemoteResult = CompletableDeferred<Unit>()
+        pc.setRemoteDescription(object : SdpObserver {
+            override fun onCreateSuccess(desc: SessionDescription?) {}
+            override fun onSetSuccess() {
+                session.remoteDescSet = true
+                while (true) {
+                    val ice = session.pendingRemoteIce.poll() ?: break
+                    pc.addIceCandidate(ice)
+                }
+                setRemoteResult.complete(Unit)
+            }
+
+            override fun onCreateFailure(err: String?) {}
+            override fun onSetFailure(err: String?) {
+                setRemoteResult.completeExceptionally(IllegalStateException(err ?: "setRemoteDescription failed"))
+            }
+        }, remoteDesc)
+        setRemoteResult.await()
+
+        // Bind outgoing media tracks to matching Unified Plan transceivers
+        when (channel) {
+            "screen" -> bindVideoTrackToTransceiver(pc, screenVideoTrack)
+            "camera" -> {
+                bindVideoTrackToTransceiver(pc, cameraVideoTrack)
+                if (includeAudio) {
+                    getOrCreateMicAudioTrack()?.let {
+                        bindAudioTrackToTransceiver(pc, it, RtpTransceiver.RtpTransceiverDirection.SEND_ONLY)
+                    }
+                }
+            }
+            "mic" -> {
+                getOrCreateMicAudioTrack()?.let {
+                    it.setEnabled(!ServiceStateBus.state.value.isMicMuted)
+                    bindAudioTrackToTransceiver(pc, it, RtpTransceiver.RtpTransceiverDirection.SEND_RECV)
+                }
+            }
+        }
+
+        val answerDescDeferred = CompletableDeferred<SessionDescription>()
+        val answerConstraints = MediaConstraints()
+        pc.createAnswer(object : SdpObserver {
+            override fun onCreateSuccess(desc: SessionDescription?) {
+                if (desc != null) answerDescDeferred.complete(desc)
+                else answerDescDeferred.completeExceptionally(IllegalStateException("Null answer SDP"))
+            }
+
+            override fun onSetSuccess() {}
+            override fun onCreateFailure(err: String?) {
+                answerDescDeferred.completeExceptionally(IllegalStateException(err ?: "createAnswer failed"))
+            }
+
+            override fun onSetFailure(err: String?) {}
+        }, answerConstraints)
+
+        val answerDesc = answerDescDeferred.await()
+        val setLocalDeferred = CompletableDeferred<Unit>()
+        pc.setLocalDescription(object : SdpObserver {
+            override fun onCreateSuccess(desc: SessionDescription?) {}
+            override fun onSetSuccess() {
+                setLocalDeferred.complete(Unit)
+            }
+
+            override fun onCreateFailure(err: String?) {}
+            override fun onSetFailure(err: String?) {
+                setLocalDeferred.completeExceptionally(IllegalStateException(err ?: "setLocalDescription failed"))
+            }
+        }, answerDesc)
+        setLocalDeferred.await()
+
+        // Wait briefly for host ICE candidates to pack straight into the answer SDP
+        withTimeoutOrNull(900L) {
+            session.iceGatheringComplete.await()
+        }
+
+        val finalSdp = pc.localDescription?.description ?: answerDesc.description
+        return WebRtcOfferAnswer(
+            sessionId = sessionId,
+            type = "answer",
+            sdp = finalSdp
+        )
+    }
+
+    private fun bindVideoTrackToTransceiver(pc: PeerConnection, track: VideoTrack) {
+        val transceiver = pc.transceivers.firstOrNull {
+            it.mediaType == MediaStreamTrack.MediaType.MEDIA_TYPE_VIDEO
+        }
+        if (transceiver != null) {
+            transceiver.sender.setTrack(track, false)
+            transceiver.setDirection(RtpTransceiver.RtpTransceiverDirection.SEND_ONLY)
+        } else {
+            pc.addTrack(track, listOf("droidlink_stream"))
+        }
+    }
+
+    private fun bindAudioTrackToTransceiver(
+        pc: PeerConnection,
+        track: AudioTrack,
+        direction: RtpTransceiver.RtpTransceiverDirection = RtpTransceiver.RtpTransceiverDirection.SEND_ONLY
+    ) {
+        val transceiver = pc.transceivers.firstOrNull {
+            it.mediaType == MediaStreamTrack.MediaType.MEDIA_TYPE_AUDIO
+        }
+        if (transceiver != null) {
+            transceiver.sender.setTrack(track, false)
+            transceiver.setDirection(direction)
+        } else {
+            pc.addTrack(track, listOf("droidlink_stream"))
+        }
+    }
+
+    fun setMicMuted(muted: Boolean) {
+        synchronized(lock) {
+            micAudioTrack?.setEnabled(!muted)
+        }
+    }
+
+    fun addRemoteIceCandidate(sessionId: String, candidate: String, sdpMid: String?, sdpMLineIndex: Int): Boolean {
+        val session = sessionsById[sessionId] ?: return false
+        val ice = IceCandidate(sdpMid ?: "", sdpMLineIndex, candidate)
+        if (session.remoteDescSet) {
+            session.peerConnection.addIceCandidate(ice)
+        } else {
+            session.pendingRemoteIce.add(ice)
+        }
+        return true
+    }
+
+    fun drainLocalIceCandidates(sessionId: String): JSONArray {
+        val arr = JSONArray()
+        val session = sessionsById[sessionId] ?: return arr
+        while (true) {
+            val c = session.localIceQueue.poll() ?: break
+            arr.put(
+                JSONObject()
+                    .put("candidate", c.sdp)
+                    .put("sdpMid", c.sdpMid)
+                    .put("sdpMLineIndex", c.sdpMLineIndex)
+            )
+        }
+        return arr
+    }
+
+    fun closeSessionById(sessionId: String) {
+        val session = sessionsById.remove(sessionId) ?: return
+        sessionsByChannel.remove(session.channel, session)
+        runCatching { session.dataChannel?.close() }
+        runCatching { session.peerConnection.close() }
+        runCatching { session.peerConnection.dispose() }
+        ServiceStateBus.updateWebRtcChannelState(session.channel, false)
+    }
+
+    fun closeChannel(channel: String) {
+        val session = sessionsByChannel.remove(channel) ?: return
+        sessionsById.remove(session.sessionId)
+        runCatching { session.dataChannel?.close() }
+        runCatching { session.peerConnection.close() }
+        runCatching { session.peerConnection.dispose() }
+        if (channel == "camera" || channel == "mic") {
+            val stillNeedsMic = sessionsByChannel.containsKey("camera") || sessionsByChannel.containsKey("mic")
+            if (!stillNeedsMic) {
+                synchronized(lock) {
+                    runCatching { micAudioTrack?.setEnabled(false) }
+                    runCatching { micAudioTrack?.dispose() }
+                    runCatching { micAudioSource?.dispose() }
+                    micAudioTrack = null
+                    micAudioSource = null
+                }
+            }
+        }
+        ServiceStateBus.updateWebRtcChannelState(channel, false)
+    }
+
+    fun closeAll() {
+        sessionsByChannel.keys.toList().forEach { closeChannel(it) }
+        ServiceStateBus.updateWebRtcRtt(null)
+    }
+
+    private fun handleDataChannelMessage(dc: DataChannel, raw: String) {
+        val json = runCatching { JSONObject(raw) }.getOrNull() ?: return
+        when (json.optString("type")) {
+            "ping" -> {
+                val clientTs = json.optLong("ts", 0L)
+                val rtt = json.optLong("rtt", -1L)
+                if (rtt >= 0L) {
+                    ServiceStateBus.updateWebRtcRtt(rtt)
+                }
+                sendDataChannelJson(dc, JSONObject().put("type", "pong").put("ts", clientTs))
+            }
+            "tap" -> {
+                val service = RemoteControlAccessibilityService.instance
+                if (service == null) {
+                    sendDataChannelJson(
+                        dc,
+                        JSONObject().put("type", "error").put("error", "Enable Accessibility Service on device")
+                    )
+                } else {
+                    val x = json.optDouble("x", 0.5).toFloat()
+                    val y = json.optDouble("y", 0.5).toFloat()
+                    val ok = service.performTap(x, y)
+                    sendDataChannelJson(dc, JSONObject().put("type", "ack").put("op", "tap").put("ok", ok))
+                }
+            }
+            "swipe" -> {
+                val service = RemoteControlAccessibilityService.instance
+                if (service == null) {
+                    sendDataChannelJson(
+                        dc,
+                        JSONObject().put("type", "error").put("error", "Enable Accessibility Service on device")
+                    )
+                } else {
+                    val ok = service.performSwipe(
+                        normX1 = json.optDouble("x1", 0.5).toFloat(),
+                        normY1 = json.optDouble("y1", 0.7).toFloat(),
+                        normX2 = json.optDouble("x2", 0.5).toFloat(),
+                        normY2 = json.optDouble("y2", 0.3).toFloat(),
+                        durationMs = json.optLong("duration", 260L)
+                    )
+                    sendDataChannelJson(dc, JSONObject().put("type", "ack").put("op", "swipe").put("ok", ok))
+                }
+            }
+            "action" -> {
+                val service = RemoteControlAccessibilityService.instance
+                if (service == null) {
+                    sendDataChannelJson(
+                        dc,
+                        JSONObject().put("type", "error").put("error", "Enable Accessibility Service on device")
+                    )
+                } else {
+                    val action = json.optString("action", "HOME")
+                    val ok = service.performGlobalNav(action)
+                    sendDataChannelJson(
+                        dc,
+                        JSONObject().put("type", "ack").put("op", action).put("ok", ok)
+                    )
+                }
+            }
+        }
+    }
+
+    private fun sendDataChannelJson(dc: DataChannel, json: JSONObject) {
+        if (dc.state() != DataChannel.State.OPEN) return
+        val bytes = json.toString().toByteArray(StandardCharsets.UTF_8)
+        dc.send(DataChannel.Buffer(ByteBuffer.wrap(bytes), false))
+    }
+
+    companion object {
+        fun yuv420ImageToNv21(image: Image): ByteArray {
+            val width = image.width
+            val height = image.height
+            val yPlane = image.planes[0]
+            val uPlane = image.planes[1]
+            val vPlane = image.planes[2]
+
+            val yBuffer = yPlane.buffer.duplicate()
+            val uBuffer = uPlane.buffer.duplicate()
+            val vBuffer = vPlane.buffer.duplicate()
+
+            val ySize = width * height
+            val nv21 = ByteArray(ySize + ySize / 2)
+
+            val yRowStride = yPlane.rowStride
+            val yPixelStride = yPlane.pixelStride
+            if (yRowStride == width && yPixelStride == 1) {
+                yBuffer.get(nv21, 0, ySize)
+            } else {
+                var pos = 0
+                val rowBuf = ByteArray(yRowStride)
+                for (row in 0 until height) {
+                    val toRead = minOf(yRowStride, yBuffer.remaining())
+                    yBuffer.get(rowBuf, 0, toRead)
+                    if (yPixelStride == 1) {
+                        System.arraycopy(rowBuf, 0, nv21, pos, width)
+                        pos += width
+                    } else {
+                        for (col in 0 until width) {
+                            nv21[pos++] = rowBuf[col * yPixelStride]
+                        }
+                    }
+                }
+            }
+
+            val chromaHeight = height / 2
+            val chromaWidth = width / 2
+            val vRowStride = vPlane.rowStride
+            val uRowStride = uPlane.rowStride
+            val vPixelStride = vPlane.pixelStride
+            val uPixelStride = uPlane.pixelStride
+
+            var uvPos = ySize
+            val vRow = ByteArray(vRowStride)
+            val uRow = ByteArray(uRowStride)
+            for (row in 0 until chromaHeight) {
+                val vRead = minOf(vRowStride, vBuffer.remaining())
+                val uRead = minOf(uRowStride, uBuffer.remaining())
+                vBuffer.get(vRow, 0, vRead)
+                uBuffer.get(uRow, 0, uRead)
+                for (col in 0 until chromaWidth) {
+                    nv21[uvPos++] = vRow[col * vPixelStride]
+                    nv21[uvPos++] = uRow[col * uPixelStride]
+                }
+            }
+            return nv21
+        }
+    }
+}

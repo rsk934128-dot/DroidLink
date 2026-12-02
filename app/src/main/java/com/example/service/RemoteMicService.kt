@@ -1,0 +1,166 @@
+package com.example.service
+
+import android.Manifest
+import android.app.Service
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.content.pm.ServiceInfo
+import android.media.AudioDeviceInfo
+import android.media.AudioManager
+import android.os.Build
+import android.os.IBinder
+import androidx.core.content.ContextCompat
+import com.example.DroidLinkApp
+
+class RemoteMicService : Service() {
+
+    companion object {
+        const val ACTION_START = "com.example.action.MIC_START"
+        const val ACTION_STOP = "com.example.action.MIC_STOP"
+        const val ACTION_TOGGLE_MUTE = "com.example.action.MIC_TOGGLE_MUTE"
+        const val ACTION_TOGGLE_SPEAKER = "com.example.action.MIC_TOGGLE_SPEAKER"
+
+        fun start(context: Context) {
+            val intent = Intent(context, RemoteMicService::class.java).apply { action = ACTION_START }
+            ContextCompat.startForegroundService(context, intent)
+        }
+
+        fun stop(context: Context) {
+            val intent = Intent(context, RemoteMicService::class.java).apply { action = ACTION_STOP }
+            context.startService(intent)
+        }
+
+        fun toggleMute(context: Context) {
+            val intent = Intent(context, RemoteMicService::class.java).apply { action = ACTION_TOGGLE_MUTE }
+            context.startService(intent)
+        }
+
+        fun toggleSpeaker(context: Context) {
+            val intent = Intent(context, RemoteMicService::class.java).apply { action = ACTION_TOGGLE_SPEAKER }
+            context.startService(intent)
+        }
+    }
+
+    private var audioManager: AudioManager? = null
+    private var previousAudioMode: Int = AudioManager.MODE_NORMAL
+    private var micMuted: Boolean = false
+    private var speakerOn: Boolean = true
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        when (intent?.action) {
+            ACTION_STOP -> {
+                stopMicExchange()
+                return START_NOT_STICKY
+            }
+            ACTION_TOGGLE_MUTE -> {
+                micMuted = !micMuted
+                (application as? DroidLinkApp)?.webRtcHost?.setMicMuted(micMuted)
+                ServiceStateBus.updateMicExchangeState(active = true, muted = micMuted, speakerOn = speakerOn)
+                ServiceStateBus.setLastWebEvent(if (micMuted) "Remote Mic muted" else "Remote Mic live")
+            }
+            ACTION_TOGGLE_SPEAKER -> {
+                speakerOn = !speakerOn
+                applyAudioRouting(speakerOn)
+                ServiceStateBus.updateMicExchangeState(active = true, muted = micMuted, speakerOn = speakerOn)
+                ServiceStateBus.setLastWebEvent(if (speakerOn) "Speakerphone ON" else "Speakerphone OFF")
+            }
+            ACTION_START -> {
+                if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO)
+                    != PackageManager.PERMISSION_GRANTED
+                ) {
+                    stopSelf()
+                    return START_NOT_STICKY
+                }
+                startForegroundInternal()
+                startMicExchange()
+            }
+        }
+        return START_NOT_STICKY
+    }
+
+    private fun startForegroundInternal() {
+        val stopIntent = Intent(this, RemoteMicService::class.java).apply { action = ACTION_STOP }
+        val notification = NotificationHelper.buildSessionNotification(
+            context = this,
+            title = "DroidLink Remote Mic Exchange",
+            text = "Two-way WebRTC microphone & speaker audio active",
+            stopIntent = stopIntent,
+            requestCode = NotificationHelper.NOTIF_ID_REMOTE_MIC
+        )
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            startForeground(
+                NotificationHelper.NOTIF_ID_REMOTE_MIC,
+                notification,
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
+            )
+        } else {
+            startForeground(NotificationHelper.NOTIF_ID_REMOTE_MIC, notification)
+        }
+    }
+
+    private fun startMicExchange() {
+        val am = getSystemService(Context.AUDIO_SERVICE) as AudioManager
+        audioManager = am
+        previousAudioMode = am.mode
+        am.mode = AudioManager.MODE_IN_COMMUNICATION
+        applyAudioRouting(speakerOn)
+
+        val host = (application as? DroidLinkApp)?.webRtcHost
+        host?.ensureInitialized()
+        host?.setMicMuted(micMuted)
+
+        ServiceStateBus.updateMicExchangeState(active = true, muted = micMuted, speakerOn = speakerOn)
+        ServiceStateBus.setLastWebEvent("Remote Mic Exchange active")
+    }
+
+    private fun applyAudioRouting(useSpeaker: Boolean) {
+        val am = audioManager ?: (getSystemService(Context.AUDIO_SERVICE) as AudioManager)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            if (useSpeaker) {
+                val speakerDevice = am.availableCommunicationDevices.firstOrNull {
+                    it.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER
+                }
+                if (speakerDevice != null) {
+                    am.setCommunicationDevice(speakerDevice)
+                }
+            } else {
+                am.clearCommunicationDevice()
+            }
+        } else {
+            @Suppress("DEPRECATION")
+            am.isSpeakerphoneOn = useSpeaker
+        }
+    }
+
+    private fun stopMicExchange() {
+        (application as? DroidLinkApp)?.webRtcHost?.closeChannel("mic")
+        audioManager?.let { am ->
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                runCatching { am.clearCommunicationDevice() }
+            } else {
+                @Suppress("DEPRECATION")
+                am.isSpeakerphoneOn = false
+            }
+            runCatching { am.mode = previousAudioMode }
+        }
+        audioManager = null
+        ServiceStateBus.updateMicExchangeState(active = false)
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        stopSelf()
+    }
+
+    override fun onDestroy() {
+        (application as? DroidLinkApp)?.webRtcHost?.closeChannel("mic")
+        audioManager?.let { am ->
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                runCatching { am.clearCommunicationDevice() }
+            }
+            runCatching { am.mode = previousAudioMode }
+        }
+        ServiceStateBus.updateMicExchangeState(active = false)
+        super.onDestroy()
+    }
+}

@@ -1,0 +1,340 @@
+package com.example.ui.screens
+
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.GraphicEq
+import androidx.compose.material.icons.filled.Language
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.ScreenShare
+import androidx.compose.material.icons.filled.TouchApp
+import androidx.compose.material.icons.filled.Videocam
+import androidx.compose.material3.Button
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.dp
+import com.example.data.prefs.AppSettings
+import com.example.service.LiveSessionState
+import com.example.service.ServiceStateBus
+import com.example.ui.LocalizedText
+
+@Composable
+fun PortalScreen(
+    strings: LocalizedText,
+    liveState: LiveSessionState,
+    settings: AppSettings,
+    onTogglePortal: () -> Unit,
+    onRegeneratePin: () -> Unit,
+    onOpenQrScanner: () -> Unit,
+    onCopiedMessage: (String) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val context = LocalContext.current
+    val displayUrl = liveState.portalUrl
+        ?: "http://${liveState.localIpAddress}:${settings.portalPort}"
+    val qrPayload = remember(displayUrl, settings.pairedAccountEmail, settings.pairingPin) {
+        "droidlink://pair?url=${android.net.Uri.encode(displayUrl)}" +
+            "&email=${android.net.Uri.encode(settings.pairedAccountEmail)}" +
+            "&code=${android.net.Uri.encode(settings.pairingPin)}"
+    }
+    val qrBitmap = remember(qrPayload) {
+        com.example.web.QrCodeGenerator.toBitmap(qrPayload, 360)?.let { bmp ->
+            bmp.asImageBitmap()
+        }
+    }
+
+    Box(
+        modifier = modifier.fillMaxSize(),
+        contentAlignment = Alignment.TopCenter
+    ) {
+        LazyColumn(
+            modifier = Modifier
+                .widthIn(max = 680.dp)
+                .fillMaxSize(),
+            contentPadding = PaddingValues(16.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp)
+        ) {
+            item {
+                ConsoleCard(
+                    isActive = liveState.isPortalRunning,
+                    accentColor = MaterialTheme.colorScheme.secondary
+                ) {
+                    CardSectionHeader(
+                        icon = Icons.Filled.Language,
+                        title = strings.portalInstructionsTitle,
+                        subtitle = strings.portalInstructionsBody,
+                        isActive = liveState.isPortalRunning,
+                        activeLabel = "LIVE",
+                        inactiveLabel = "OFF",
+                        accentColor = MaterialTheme.colorScheme.secondary
+                    )
+
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = displayUrl,
+                                style = MaterialTheme.typography.titleMedium,
+                                color = MaterialTheme.colorScheme.secondary
+                            )
+                            Text(
+                                text = "${strings.pairingPin}: ${settings.pairingPin}",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                            if (settings.deviceName.isNotBlank() || settings.deviceId.isNotBlank()) {
+                                Text(
+                                    text = "${strings.deviceIdLabel}: ${settings.deviceName} (${settings.deviceId.ifBlank { "auto" }})",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            if (settings.pairedAccountEmail.isNotBlank()) {
+                                Text(
+                                    text = "${strings.pairedAccountLabel}: ${settings.pairedAccountEmail}",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                            if (settings.vercelRelayUrl.isNotBlank()) {
+                                Text(
+                                    text = "Vercel Cloud: ${settings.vercelRelayUrl} (${if (liveState.vercelConnected) "CONNECTED" else "CONNECTING..."})",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = if (liveState.vercelConnected) MaterialTheme.colorScheme.primary
+                                    else MaterialTheme.colorScheme.tertiary
+                                )
+                            }
+                            if (qrBitmap != null) {
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = androidx.compose.ui.graphics.Color.White,
+                                    modifier = Modifier
+                                        .align(Alignment.CenterHorizontally)
+                                        .padding(vertical = 6.dp)
+                                ) {
+                                    androidx.compose.foundation.Image(
+                                        bitmap = qrBitmap,
+                                        contentDescription = "DroidLink QR Code",
+                                        modifier = Modifier
+                                            .size(150.dp)
+                                            .padding(8.dp)
+                                    )
+                                }
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                FilledTonalButton(
+                                    onClick = {
+                                        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                        cm.setPrimaryClip(ClipData.newPlainText("DroidLink URL", displayUrl))
+                                        onCopiedMessage("Copied $displayUrl")
+                                    },
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(48.dp)
+                                        .testTag("portal_copy_url_button")
+                                ) {
+                                    Icon(Icons.Filled.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(strings.copyUrl)
+                                }
+                                FilledTonalButton(
+                                    onClick = onRegeneratePin,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(48.dp)
+                                        .testTag("portal_regen_pin_button")
+                                ) {
+                                    Icon(Icons.Filled.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text("New PIN")
+                                }
+                            }
+                        }
+                    }
+
+                    Button(
+                        onClick = onOpenQrScanner,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("portal_scan_qr_button")
+                    ) {
+                        Text(strings.scanQrBtn)
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Button(
+                            onClick = onTogglePortal,
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .testTag("portal_screen_toggle_button")
+                        ) {
+                            Text(if (liveState.isPortalRunning) strings.stopPortal else strings.startPortal)
+                        }
+                        if (liveState.isPortalRunning) {
+                            FilledTonalButton(
+                                onClick = {
+                                    val localUrl = "http://127.0.0.1:${settings.portalPort}"
+                                    runCatching {
+                                        context.startActivity(
+                                            android.content.Intent(
+                                                android.content.Intent.ACTION_VIEW,
+                                                android.net.Uri.parse(localUrl)
+                                            ).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                                        )
+                                    }
+                                },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
+                                    .testTag("portal_open_browser_button")
+                            ) {
+                                Text(strings.openWebsiteLabel)
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Live Screen Mirror Preview
+            item {
+                ConsoleCard(
+                    isActive = liveState.isScreenMonitoring,
+                    accentColor = MaterialTheme.colorScheme.secondary
+                ) {
+                    CardSectionHeader(
+                        icon = Icons.Filled.ScreenShare,
+                        title = strings.liveScreenPreview,
+                        subtitle = when {
+                            liveState.webrtcScreenConnected -> "Streaming live via WebRTC PeerConnection"
+                            liveState.isScreenMonitoring -> "Ready on WebRTC & /api/screen/stream"
+                            else -> "Inactive"
+                        },
+                        isActive = liveState.isScreenMonitoring,
+                        activeLabel = if (liveState.webrtcScreenConnected) "WEBRTC" else "LIVE",
+                        inactiveLabel = "IDLE",
+                        accentColor = MaterialTheme.colorScheme.secondary
+                    )
+                    LiveJpegPreviewBox(
+                        isActive = liveState.isScreenMonitoring,
+                        frameProvider = { ServiceStateBus.latestScreenFrame },
+                        emptyIcon = Icons.Filled.ScreenShare,
+                        emptyLabel = strings.liveScreenPreview
+                    )
+                }
+            }
+
+            // Live Camera Feed Preview
+            item {
+                ConsoleCard(
+                    isActive = liveState.isCameraStreaming,
+                    accentColor = MaterialTheme.colorScheme.primary
+                ) {
+                    CardSectionHeader(
+                        icon = Icons.Filled.Videocam,
+                        title = strings.liveCameraPreview,
+                        subtitle = when {
+                            liveState.webrtcCameraConnected -> "Streaming live via WebRTC PeerConnection"
+                            liveState.isCameraStreaming -> "Ready on WebRTC & /api/camera/stream"
+                            else -> "Inactive"
+                        },
+                        isActive = liveState.isCameraStreaming,
+                        activeLabel = if (liveState.webrtcCameraConnected) "WEBRTC" else "LIVE",
+                        inactiveLabel = "IDLE",
+                        accentColor = MaterialTheme.colorScheme.primary
+                    )
+                    LiveJpegPreviewBox(
+                        isActive = liveState.isCameraStreaming,
+                        frameProvider = { ServiceStateBus.latestCameraFrame },
+                        emptyIcon = Icons.Filled.Videocam,
+                        emptyLabel = strings.liveCameraPreview
+                    )
+                }
+            }
+
+            // Remote Control Telemetry
+            item {
+                ConsoleCard(
+                    isActive = liveState.isAccessibilityEnabled,
+                    accentColor = MaterialTheme.colorScheme.primary
+                ) {
+                    CardSectionHeader(
+                        icon = Icons.Filled.TouchApp,
+                        title = strings.remoteControlTitle,
+                        subtitle = buildString {
+                            append(liveState.lastWebEvent ?: "Commands executed: ${liveState.remoteControlCommandCount}")
+                            if (liveState.webrtcControlConnected) {
+                                append(" • DataChannel Connected")
+                            }
+                        },
+                        isActive = liveState.isAccessibilityEnabled,
+                        activeLabel = "${liveState.remoteControlCommandCount} CMD",
+                        inactiveLabel = "DISABLED"
+                    )
+                }
+            }
+
+            // Remote Mic Audio Telemetry
+            item {
+                ConsoleCard(
+                    isActive = liveState.isMicExchangeActive,
+                    accentColor = MaterialTheme.colorScheme.tertiary
+                ) {
+                    CardSectionHeader(
+                        icon = Icons.Filled.GraphicEq,
+                        title = strings.remoteMicTitle,
+                        subtitle = when {
+                            liveState.webrtcMicConnected -> "WebRTC two-way audio connected • ${if (liveState.isMicMuted) "Muted" else "Live"}"
+                            liveState.isMicExchangeActive -> "Listening on WebRTC mic channel"
+                            else -> "Inactive"
+                        },
+                        isActive = liveState.isMicExchangeActive,
+                        activeLabel = if (liveState.webrtcMicConnected) "WEBRTC" else "MIC LIVE",
+                        inactiveLabel = "IDLE",
+                        accentColor = MaterialTheme.colorScheme.tertiary
+                    )
+                }
+            }
+        }
+    }
+}

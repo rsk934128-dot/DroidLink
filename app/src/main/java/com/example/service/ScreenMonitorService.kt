@@ -1,0 +1,266 @@
+package com.example.service
+
+import android.app.Activity
+import android.app.Service
+import android.content.Context
+import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.graphics.ImageFormat
+import android.graphics.Rect
+import android.graphics.YuvImage
+import android.hardware.display.DisplayManager
+import android.hardware.display.VirtualDisplay
+import android.media.projection.MediaProjection
+import android.media.projection.MediaProjectionManager
+import android.os.Build
+import android.os.Handler
+import android.os.HandlerThread
+import android.os.IBinder
+import android.util.DisplayMetrics
+import android.view.Surface
+import android.view.WindowManager
+import androidx.core.content.ContextCompat
+import com.example.DroidLinkApp
+import org.webrtc.SurfaceTextureHelper
+import org.webrtc.VideoFrame
+import java.io.ByteArrayOutputStream
+
+class ScreenMonitorService : Service() {
+
+    companion object {
+        const val ACTION_START = "com.example.action.SCREEN_START"
+        const val ACTION_STOP = "com.example.action.SCREEN_STOP"
+        const val EXTRA_RESULT_CODE = "extra_result_code"
+        const val EXTRA_RESULT_DATA = "extra_result_data"
+
+        fun start(context: Context, resultCode: Int, data: Intent) {
+            val intent = Intent(context, ScreenMonitorService::class.java).apply {
+                action = ACTION_START
+                putExtra(EXTRA_RESULT_CODE, resultCode)
+                putExtra(EXTRA_RESULT_DATA, data)
+            }
+            ContextCompat.startForegroundService(context, intent)
+        }
+
+        fun stop(context: Context) {
+            val intent = Intent(context, ScreenMonitorService::class.java).apply {
+                action = ACTION_STOP
+            }
+            context.startService(intent)
+        }
+    }
+
+    private var mediaProjection: MediaProjection? = null
+    private var virtualDisplay: VirtualDisplay? = null
+    private var surfaceTextureHelper: SurfaceTextureHelper? = null
+    private var projectionSurface: Surface? = null
+    private var handlerThread: HandlerThread? = null
+    private var handler: Handler? = null
+    @Volatile
+    private var lastJpegEmitMs: Long = 0L
+
+    private var captureWidth: Int = 720
+    private var captureHeight: Int = 1280
+    private var captureDpi: Int = DisplayMetrics.DENSITY_DEFAULT
+
+    private val projectionCallback = object : MediaProjection.Callback() {
+        override fun onStop() {
+            stopScreenCapture()
+        }
+
+        override fun onCapturedContentResize(width: Int, height: Int) {
+            if (width > 0 && height > 0) {
+                val scale = (720f / width.toFloat()).coerceAtMost(1f)
+                val targetW = ((width * scale).toInt().coerceAtLeast(320)) and 1.inv()
+                val targetH = ((height * scale).toInt().coerceAtLeast(480)) and 1.inv()
+                if (targetW != captureWidth || targetH != captureHeight) {
+                    captureWidth = targetW
+                    captureHeight = targetH
+                    recreateVirtualDisplay()
+                }
+            }
+        }
+    }
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        when (intent?.action) {
+            ACTION_STOP -> {
+                stopScreenCapture()
+                return START_NOT_STICKY
+            }
+            ACTION_START -> {
+                startForegroundInternal()
+                val resultCode = intent.getIntExtra(EXTRA_RESULT_CODE, Activity.RESULT_CANCELED)
+                val resultData: Intent? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    intent.getParcelableExtra(EXTRA_RESULT_DATA, Intent::class.java)
+                } else {
+                    @Suppress("DEPRECATION")
+                    intent.getParcelableExtra(EXTRA_RESULT_DATA)
+                }
+                if (resultCode != Activity.RESULT_OK || resultData == null) {
+                    stopScreenCapture()
+                    return START_NOT_STICKY
+                }
+                startProjection(resultCode, resultData)
+            }
+        }
+        return START_NOT_STICKY
+    }
+
+    private fun startForegroundInternal() {
+        val stopIntent = Intent(this, ScreenMonitorService::class.java).apply { action = ACTION_STOP }
+        val notification = NotificationHelper.buildSessionNotification(
+            context = this,
+            title = "DroidLink Screen Monitor",
+            text = "WebRTC screen sharing is active for Web Console",
+            stopIntent = stopIntent,
+            requestCode = NotificationHelper.NOTIF_ID_SCREEN_MONITOR
+        )
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            startForeground(
+                NotificationHelper.NOTIF_ID_SCREEN_MONITOR,
+                notification,
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
+            )
+        } else {
+            startForeground(NotificationHelper.NOTIF_ID_SCREEN_MONITOR, notification)
+        }
+    }
+
+    private fun startProjection(resultCode: Int, data: Intent) {
+        val manager = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+        val projection = manager.getMediaProjection(resultCode, data) ?: run {
+            stopScreenCapture()
+            return
+        }
+        mediaProjection = projection
+
+        val wm = getSystemService(Context.WINDOW_SERVICE) as WindowManager
+        val (fullW, fullH, dpi) = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val bounds = wm.maximumWindowMetrics.bounds
+            Triple(bounds.width(), bounds.height(), resources.configuration.densityDpi)
+        } else {
+            val dm = DisplayMetrics()
+            @Suppress("DEPRECATION")
+            wm.defaultDisplay.getRealMetrics(dm)
+            Triple(dm.widthPixels, dm.heightPixels, dm.densityDpi)
+        }
+
+        val scale = (720f / fullW.coerceAtLeast(1).toFloat()).coerceAtMost(1f)
+        captureWidth = ((fullW * scale).toInt().coerceAtLeast(360)) and 1.inv()
+        captureHeight = ((fullH * scale).toInt().coerceAtLeast(640)) and 1.inv()
+        captureDpi = dpi
+
+        handlerThread = HandlerThread("ScreenMonitorThread").apply { start() }
+        handler = Handler(handlerThread!!.looper)
+
+        // Android 14+ requires registering MediaProjection.Callback BEFORE createVirtualDisplay()
+        projection.registerCallback(projectionCallback, handler)
+
+        val webRtcHost = (application as DroidLinkApp).webRtcHost
+        val sth = webRtcHost.createSurfaceTextureHelper("DroidLinkScreenSTH")
+        surfaceTextureHelper = sth
+        sth.setTextureSize(captureWidth, captureHeight)
+        sth.startListening { frame ->
+            webRtcHost.pushScreenFrame(frame)
+            val now = System.currentTimeMillis()
+            if (now - lastJpegEmitMs >= 130L) {
+                lastJpegEmitMs = now
+                encodeI420FrameToJpeg(frame)?.let { jpeg ->
+                    ServiceStateBus.updateScreenFrame(jpeg)
+                }
+            }
+        }
+
+        projectionSurface = Surface(sth.surfaceTexture)
+        virtualDisplay = projection.createVirtualDisplay(
+            "DroidLinkScreenMirror",
+            captureWidth,
+            captureHeight,
+            captureDpi,
+            DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
+            projectionSurface,
+            null,
+            handler
+        )
+        ServiceStateBus.updateScreenMonitorState(true, fullW, fullH)
+    }
+
+    private fun encodeI420FrameToJpeg(frame: VideoFrame): ByteArray? {
+        val i420 = runCatching { frame.buffer.toI420() }.getOrNull() ?: return null
+        return try {
+            val w = i420.width
+            val h = i420.height
+            val ySize = w * h
+            val nv21 = ByteArray(ySize + ySize / 2)
+
+            val yBuf = i420.dataY.duplicate()
+            val uBuf = i420.dataU.duplicate()
+            val vBuf = i420.dataV.duplicate()
+            val yStride = i420.strideY
+            val uStride = i420.strideU
+            val vStride = i420.strideV
+
+            for (row in 0 until h) {
+                yBuf.position(row * yStride)
+                yBuf.get(nv21, row * w, w)
+            }
+            val cw = w / 2
+            val ch = h / 2
+            var uvIdx = ySize
+            for (row in 0 until ch) {
+                val uRowStart = row * uStride
+                val vRowStart = row * vStride
+                for (col in 0 until cw) {
+                    nv21[uvIdx++] = vBuf.get(vRowStart + col)
+                    nv21[uvIdx++] = uBuf.get(uRowStart + col)
+                }
+            }
+
+            val out = ByteArrayOutputStream()
+            YuvImage(nv21, ImageFormat.NV21, w, h, null).compressToJpeg(Rect(0, 0, w, h), 62, out)
+            out.toByteArray()
+        } catch (_: Exception) {
+            null
+        } finally {
+            i420.release()
+        }
+    }
+
+    private fun recreateVirtualDisplay() {
+        handler?.post {
+            val sth = surfaceTextureHelper ?: return@post
+            sth.setTextureSize(captureWidth, captureHeight)
+            virtualDisplay?.resize(captureWidth, captureHeight, captureDpi)
+        }
+    }
+
+    private fun stopScreenCapture() {
+        runCatching { surfaceTextureHelper?.stopListening() }
+        runCatching { virtualDisplay?.release() }
+        virtualDisplay = null
+        runCatching { projectionSurface?.release() }
+        projectionSurface = null
+        runCatching { surfaceTextureHelper?.dispose() }
+        surfaceTextureHelper = null
+        runCatching { mediaProjection?.unregisterCallback(projectionCallback) }
+        runCatching { mediaProjection?.stop() }
+        mediaProjection = null
+        runCatching { handlerThread?.quitSafely() }
+        handlerThread = null
+        handler = null
+
+        (application as? DroidLinkApp)?.webRtcHost?.closeChannel("screen")
+        ServiceStateBus.updateScreenMonitorState(false)
+        ServiceStateBus.clearScreenFrame()
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        stopSelf()
+    }
+
+    override fun onDestroy() {
+        stopScreenCapture()
+        super.onDestroy()
+    }
+}

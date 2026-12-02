@@ -1,0 +1,1323 @@
+<!DOCTYPE html>
+<html lang="bn">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>DroidLink — Vercel Cloud WebRTC Console</title>
+  <script src="https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.min.js" defer></script>
+  <style>
+    :root {
+      --bg: #070b14;
+      --bg-elevated: #0f1626;
+      --surface: #131d32;
+      --card: #19253f;
+      --border: #253554;
+      --emerald: #00e5a3;
+      --emerald-dim: rgba(0, 229, 163, 0.14);
+      --cyan: #38bdf8;
+      --cyan-dim: rgba(56, 189, 248, 0.14);
+      --rose: #fb7185;
+      --rose-dim: rgba(251, 113, 133, 0.15);
+      --text: #f1f5f9;
+      --muted: #94a3b8;
+      --radius: 16px;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Noto Sans Bengali", sans-serif;
+      background:
+        radial-gradient(circle at 12% 10%, rgba(0, 229, 163, 0.08), transparent 36%),
+        radial-gradient(circle at 88% 15%, rgba(56, 189, 248, 0.10), transparent 38%),
+        var(--bg);
+      color: var(--text);
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+    }
+    .topbar {
+      position: sticky; top: 0; z-index: 30;
+      backdrop-filter: blur(14px);
+      background: rgba(11, 16, 29, 0.9);
+      border-bottom: 1px solid var(--border);
+      padding: 12px 24px;
+      display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px;
+    }
+    .brand { display: flex; align-items: center; gap: 12px; }
+    .brand-logo {
+      width: 38px; height: 38px; border-radius: 12px;
+      background: linear-gradient(135deg, var(--emerald), var(--cyan));
+      display: grid; place-items: center; color: #06211a; font-weight: 800; font-size: 1.05rem;
+    }
+    .brand-text h1 { font-size: 1.12rem; font-weight: 700; }
+    .brand-text p { font-size: 0.78rem; color: var(--muted); }
+    .telemetry-strip { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+    .pill {
+      display: inline-flex; align-items: center; gap: 6px;
+      padding: 6px 12px; border-radius: 999px; font-size: 0.78rem; font-weight: 600;
+      background: var(--surface); border: 1px solid var(--border); color: var(--muted);
+    }
+    .pill.live { background: var(--emerald-dim); border-color: rgba(0, 229, 163, 0.4); color: var(--emerald); }
+    .pill.cyan { background: var(--cyan-dim); border-color: rgba(56, 189, 248, 0.4); color: var(--cyan); }
+    .dot { width: 7px; height: 7px; border-radius: 50%; background: currentColor; box-shadow: 0 0 8px currentColor; }
+
+    input[type="password"], input[type="text"], input[type="email"], input[type="search"] {
+      background: var(--bg); color: var(--text); border: 1px solid var(--border);
+      border-radius: 10px; padding: 10px 12px; font-size: 0.92rem; outline: none; width: 100%;
+    }
+    input:focus { border-color: var(--cyan); }
+    button {
+      background: var(--card); color: var(--text); border: 1px solid var(--border);
+      border-radius: 10px; padding: 9px 14px; font-weight: 600; font-size: 0.85rem; cursor: pointer;
+    }
+    button:hover { border-color: var(--cyan); }
+    button.primary { background: linear-gradient(135deg, var(--emerald), #00bf88); color: #04281d; border: none; }
+    button.cyan-btn { background: var(--cyan-dim); border-color: rgba(56, 189, 248, 0.42); color: var(--cyan); }
+    button.danger { background: var(--rose-dim); border-color: rgba(251, 113, 133, 0.45); color: var(--rose); }
+
+    .shell {
+      max-width: 1380px; width: 100%; margin: 20px auto; padding: 0 20px 30px;
+      display: grid; grid-template-columns: 245px 1fr; gap: 20px; flex: 1;
+    }
+    @media (max-width: 860px) {
+      .shell { grid-template-columns: 1fr; }
+      .sidebar { flex-direction: row !important; overflow-x: auto; }
+    }
+    .sidebar {
+      background: var(--bg-elevated); border: 1px solid var(--border);
+      border-radius: var(--radius); padding: 12px; display: flex; flex-direction: column; gap: 8px; height: fit-content;
+    }
+    .nav-btn {
+      width: 100%; text-align: left; padding: 12px 14px; border-radius: 12px;
+      background: transparent; border: 1px solid transparent; color: var(--muted); font-size: 0.92rem; white-space: nowrap;
+    }
+    .nav-btn.active { background: var(--emerald-dim); border-color: rgba(0, 229, 163, 0.35); color: var(--emerald); }
+
+    .tab-pane { display: none; flex-direction: column; gap: 18px; }
+    .tab-pane.active { display: flex; }
+    .card {
+      background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius);
+      padding: 18px; display: flex; flex-direction: column; gap: 14px;
+    }
+    .card-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+    .card-title { font-size: 1.05rem; font-weight: 700; }
+    .card-sub { font-size: 0.82rem; color: var(--muted); }
+
+    .viewport {
+      position: relative; background: #050811; border: 1px solid var(--border); border-radius: 14px;
+      min-height: 420px; max-height: 620px; display: flex; align-items: center; justify-content: center;
+      overflow: hidden; user-select: none;
+    }
+    .viewport video {
+      max-width: 100%; max-height: 600px; object-fit: contain; cursor: crosshair; touch-action: none;
+    }
+    .tap-ripple {
+      position: absolute; width: 26px; height: 26px; border-radius: 50%;
+      border: 2px solid var(--emerald); background: rgba(0, 229, 163, 0.25);
+      transform: translate(-50%, -50%) scale(0.4); animation: rippleOut 0.5s ease-out forwards; pointer-events: none;
+    }
+    @keyframes rippleOut { to { transform: translate(-50%, -50%) scale(1.6); opacity: 0; } }
+    .empty-box { text-align: center; color: var(--muted); padding: 28px; line-height: 1.6; max-width: 420px; font-size: 0.9rem; }
+    .btn-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+
+    .qr-wrap {
+      display: flex; flex-wrap: wrap; align-items: center; gap: 20px;
+      background: var(--card); border: 1px solid var(--border); border-radius: 14px; padding: 18px;
+    }
+    .qr-frame { background: #fff; padding: 12px; border-radius: 14px; display: inline-flex; }
+    .qr-frame img { width: 200px; height: 200px; display: block; }
+
+    .rec-list { display: flex; flex-direction: column; gap: 10px; }
+    .rec-card {
+      background: var(--card); border: 1px solid var(--border); border-radius: 14px; padding: 14px;
+      display: flex; flex-direction: column; gap: 10px;
+    }
+    .rec-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; }
+    audio { width: 100%; height: 36px; }
+
+    .diag-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 12px; }
+    .diag-item {
+      background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 14px;
+      display: flex; flex-direction: column; gap: 6px;
+    }
+    .diag-label { font-size: 0.78rem; color: var(--muted); }
+    .diag-val { font-size: 0.96rem; font-weight: 700; font-family: monospace; word-break: break-all; }
+    .device-select {
+      background: var(--card); color: var(--text); border: 1px solid var(--border);
+      border-radius: 999px; padding: 6px 12px; font-size: 0.8rem; font-weight: 600; outline: none; max-width: 220px;
+    }
+    .device-select:focus { border-color: var(--emerald); }
+    .fleet-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 12px; }
+    .fleet-card {
+      background: var(--card); border: 1px solid var(--border); border-radius: 14px; padding: 14px;
+      display: flex; flex-direction: column; gap: 10px;
+    }
+    .fleet-card.selected { border-color: var(--emerald); box-shadow: 0 0 0 1px rgba(0, 229, 163, 0.25); }
+
+    .auth-overlay {
+      position: fixed; inset: 0; z-index: 50; background: rgba(5, 8, 17, 0.95);
+      backdrop-filter: blur(12px); display: none; align-items: center; justify-content: center; padding: 20px;
+    }
+    .auth-overlay.visible { display: flex; }
+    .auth-card {
+      width: 100%; max-width: 430px; background: var(--surface); border: 1px solid var(--border);
+      border-radius: 22px; padding: 26px; display: flex; flex-direction: column; gap: 14px;
+    }
+    .auth-tabs { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+    .auth-tab {
+      background: var(--card); border: 1px solid var(--border); color: var(--muted); padding: 9px 8px; border-radius: 10px; font-size: 0.85rem;
+    }
+    .auth-tab.active { background: var(--emerald-dim); border-color: var(--emerald); color: var(--emerald); }
+    .auth-form { display: flex; flex-direction: column; gap: 10px; }
+    .auth-error { color: var(--rose); font-size: 0.83rem; min-height: 18px; }
+    .toast {
+      position: fixed; bottom: 20px; right: 20px; z-index: 60; background: var(--card); border: 1px solid var(--emerald);
+      color: var(--text); padding: 10px 16px; border-radius: 12px; font-size: 0.88rem; opacity: 0; pointer-events: none; transition: opacity 0.2s;
+    }
+    .toast.show { opacity: 1; }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-logo">DL</div>
+      <div class="brand-text">
+        <h1>DroidLink Vercel WebRTC</h1>
+        <p id="deviceSummary">Waiting for paired Android host...</p>
+      </div>
+    </div>
+
+    <div class="telemetry-strip">
+      <select id="deviceSelector" class="device-select" onchange="selectDevice(this.value)" title="Select Mobile Device">
+        <option value="">No Devices Paired</option>
+      </select>
+      <span id="connPill" class="pill"><span class="dot"></span><span id="connLabel">Device Offline</span></span>
+      <span id="webrtcPill" class="pill"><span class="dot"></span><span id="webrtcLabel">WebRTC: Standby</span></span>
+      <span id="accountPill" class="pill cyan">Not Signed In</span>
+      <span id="batPill" class="pill">--%</span>
+    </div>
+
+    <div class="btn-row">
+      <button onclick="toggleLang()" id="langBtn">EN</button>
+      <button class="danger" onclick="logout()" id="logoutBtn" style="display:none;" data-i18n="btnLogout">লগআউট</button>
+    </div>
+  </header>
+
+  <div class="shell">
+    <aside class="sidebar">
+      <button class="nav-btn active" onclick="switchTab('pair', this)" data-i18n="tabPair">QR কানেক্ট ও অ্যাকাউন্ট</button>
+      <button class="nav-btn" onclick="switchTab('screen', this)" data-i18n="tabScreen">WebRTC স্ক্রিন ও কন্ট্রোল</button>
+      <button class="nav-btn" onclick="switchTab('camera', this)" data-i18n="tabCamera">WebRTC রিমোট ক্যামেরা</button>
+      <button class="nav-btn" onclick="switchTab('mic', this)" data-i18n="tabMic">মাইক্রোফোন এক্সচেঞ্জ</button>
+      <button class="nav-btn" onclick="switchTab('recordings', this)" data-i18n="tabRec">কল রেকর্ডিং</button>
+      <button class="nav-btn" onclick="switchTab('device', this)" data-i18n="tabDevice">ডিভাইস ও Vercel স্ট্যাটাস</button>
+    </aside>
+
+    <main>
+      <!-- TAB 0: QR Pairing -->
+      <section id="tab-pair" class="tab-pane active">
+        <div class="card">
+          <div class="card-head">
+            <div>
+              <div class="card-title" data-i18n="qrTitle">Vercel ওয়েবসাইটের সাথে মোবাইল QR স্ক্যান করে কানেক্ট করুন</div>
+              <div class="card-sub" data-i18n="qrSub">যে কোনো ইন্টারনেট নেটওয়ার্ক থেকে কন্ট্রোল করতে মোবাইল অ্যাপের QR স্ক্যানার দিয়ে নিচের কোডটি স্ক্যান করুন</div>
+            </div>
+            <span id="pairedBadge" class="pill">Checking...</span>
+          </div>
+
+          <div class="qr-wrap">
+            <div class="qr-frame">
+              <img id="pairQrImg" alt="Vercel Pairing QR" />
+            </div>
+            <div style="flex:1; min-width:220px; display:flex; flex-direction:column; gap:10px;">
+              <div>
+                <div class="card-sub" data-i18n="lblAccount">লগইন করা জিমেইল</div>
+                <strong id="qrAccountEmail" style="color:var(--emerald); font-size:1.05rem;">--</strong>
+              </div>
+              <div>
+                <div class="card-sub" data-i18n="lblPairCode">পেয়ারিং কোড (PIN)</div>
+                <strong id="qrPairCode" style="font-family:monospace; font-size:1.35rem; letter-spacing:3px; color:var(--cyan);">------</strong>
+              </div>
+              <div>
+                <div class="card-sub">Vercel Cloud URL</div>
+                <strong id="vercelOriginText" style="font-family:monospace; font-size:0.9rem; color:var(--text);">--</strong>
+              </div>
+              <p class="card-sub" data-i18n="qrGuide">
+                ১. মোবাইলে DroidLink অ্যাপ খুলুন → "QR স্ক্যান করে কানেক্ট" এ ট্যাপ করুন।
+                ২. এই QR স্ক্যান করলেই Vercel URL, জিমেইল এবং PIN অটো সেট হয়ে যাবে।
+              </p>
+            </div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <div>
+              <div class="card-title" data-i18n="fleetTitle">সংযুক্ত ডিভাইসসমূহ (Multi-Device Fleet)</div>
+              <div class="card-sub" data-i18n="fleetSub">একই জিমেইল অ্যাকাউন্টের অধীনে যুক্ত সকল মোবাইল ডিভাইস — যেকোনো একটি সিলেক্ট করে রিমোট কন্ট্রোল করুন</div>
+            </div>
+            <span id="fleetCountBadge" class="pill cyan">0 Devices</span>
+          </div>
+          <div id="deviceFleetGrid" class="fleet-grid"></div>
+        </div>
+      </section>
+
+      <!-- TAB 1: Screen Monitor & Touch Control -->
+      <section id="tab-screen" class="tab-pane">
+        <div class="card">
+          <div class="card-head">
+            <div>
+              <div class="card-title" data-i18n="screenTitle">WebRTC লাইভ স্ক্রিন ও রিমোট কন্ট্রোল</div>
+              <div class="card-sub" data-i18n="screenSub">রিয়েল-টাইম WebRTC ভিডিও + DataChannel দিয়ে সরাসরি ক্লিক (Tap) ও সোয়াইপ কন্ট্রোল</div>
+            </div>
+            <div class="btn-row">
+              <span id="screenStatusBadge" class="pill">Offline</span>
+              <button class="primary" onclick="sendCloudCommand({type:'screen_start'})" data-i18n="btnStartScreen">স্ক্রিন শেয়ার অনুরোধ</button>
+              <button class="cyan-btn" onclick="startWebRtcOffer('screen')">↻ WebRTC</button>
+              <button class="danger" onclick="sendCloudCommand({type:'screen_stop'})" data-i18n="btnStopScreen">বন্ধ</button>
+            </div>
+          </div>
+
+          <div class="viewport" id="screenViewport">
+            <video id="screenVideo" autoplay playsinline muted style="display:none;"></video>
+            <div id="screenEmpty" class="empty-box" data-i18n="screenEmpty">
+              মোবাইলের স্ক্রিন WebRTC দিয়ে লাইভ দেখতে "স্ক্রিন শেয়ার অনুরোধ" বাটনে ক্লিক করুন।
+            </div>
+          </div>
+
+          <div class="btn-row">
+            <button class="cyan-btn" onclick="sendRemoteNav('BACK')">◀ Back</button>
+            <button class="cyan-btn" onclick="sendRemoteNav('HOME')">● Home</button>
+            <button class="cyan-btn" onclick="sendRemoteNav('RECENTS')">▢ Recents</button>
+            <button class="cyan-btn" onclick="sendRemoteNav('NOTIFICATIONS')">🔔 Notifications</button>
+            <span id="controlBadge" class="pill" style="margin-left:auto;">Accessibility: --</span>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 2: Remote Camera -->
+      <section id="tab-camera" class="tab-pane">
+        <div class="card">
+          <div class="card-head">
+            <div>
+              <div class="card-title" data-i18n="camTitle">WebRTC রিমোট ক্যামেরা স্টুডিও</div>
+              <div class="card-sub" data-i18n="camSub">Vercel WebRTC সিগন্যালিংয়ের মাধ্যমে লাইভ ক্যামেরা, ফ্ল্যাশ ও লেন্স পরিবর্তন</div>
+            </div>
+            <div class="btn-row">
+              <span id="camStatusBadge" class="pill">Offline</span>
+              <button class="primary" onclick="sendCloudCommand({type:'camera_start'})" data-i18n="btnStartCam">ক্যামেরা চালু</button>
+              <button class="cyan-btn" onclick="startWebRtcOffer('camera')">↻ WebRTC</button>
+              <button class="danger" onclick="sendCloudCommand({type:'camera_stop'})" data-i18n="btnStopCam">বন্ধ</button>
+            </div>
+          </div>
+
+          <div class="viewport">
+            <video id="cameraVideo" autoplay playsinline style="display:none;"></video>
+            <div id="cameraEmpty" class="empty-box" data-i18n="camEmpty">
+              ক্যামেরা চালু হলে এখানে WebRTC রিয়েল-টাইম ভিডিও ফিড দেখা যাবে।
+            </div>
+          </div>
+
+          <div class="btn-row">
+            <button class="cyan-btn" onclick="sendCloudCommand({type:'camera_switch'})" data-i18n="btnFlipCam">সামনে / পেছনে লেন্স</button>
+            <button class="cyan-btn" onclick="sendCloudCommand({type:'camera_torch'})" data-i18n="btnFlash">ফ্ল্যাশলাইট টগল</button>
+            <label class="pill" style="cursor:pointer;">
+              <input type="checkbox" id="camAudioToggle" onchange="if(rtcPeers.camera.pc) startWebRtcOffer('camera')" />
+              <span data-i18n="lblLiveAudio">লাইভ মাইক অডিও</span>
+            </label>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 2b: Remote Microphone Exchange -->
+      <section id="tab-mic" class="tab-pane">
+        <div class="card">
+          <div class="card-head">
+            <div>
+              <div class="card-title" data-i18n="micTitle">WebRTC রিমোট মাইক্রোফোন এক্সচেঞ্জ</div>
+              <div class="card-sub" data-i18n="micSub">Vercel WebRTC রিলে দিয়ে মোবাইলের মাইক শুনুন ও ব্রাউজার থেকে কথা বলুন (Two-Way)</div>
+            </div>
+            <div class="btn-row">
+              <span id="micStatusBadge" class="pill">Offline</span>
+              <button class="primary" onclick="sendCloudCommand({type:'mic_start'})" data-i18n="btnStartMic">মাইক চালু</button>
+              <button class="cyan-btn" onclick="startWebRtcOffer('mic')">↻ WebRTC</button>
+              <button class="danger" onclick="sendCloudCommand({type:'mic_stop'})" data-i18n="btnStopMic">বন্ধ</button>
+            </div>
+          </div>
+
+          <div style="background:#050811; border:1px solid var(--border); border-radius:14px; padding:16px; display:flex; flex-direction:column; gap:12px;">
+            <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;">
+              <span id="micWaveLabel" class="card-sub" data-i18n="micIdleMsg">মাইক্রোফোন এক্সচেঞ্জ চালু করলে লাইভ অডিও ওয়েভ দেখা যাবে</span>
+              <span id="micIntercomBadge" class="pill">Intercom: Off</span>
+            </div>
+            <canvas id="micWaveCanvas" width="760" height="160" style="width:100%; height:160px; border-radius:10px; background:#091020; display:block;"></canvas>
+            <audio id="remoteMicAudio" controls autoplay playsinline></audio>
+          </div>
+
+          <div class="btn-row">
+            <button class="primary" id="intercomBtn" onclick="toggleIntercom()" data-i18n="btnIntercomOff">🎙️ কথা বলুন (Talk to Phone)</button>
+            <button class="cyan-btn" id="phoneMuteBtn" onclick="sendCloudCommand({type:'mic_mute'})" data-i18n="btnMutePhone">ফোন মাইক মিউট</button>
+            <button class="cyan-btn" id="phoneSpeakerBtn" onclick="sendCloudCommand({type:'mic_speaker'})" data-i18n="btnToggleSpeaker">স্পিকারফোন: ON</button>
+            <button class="cyan-btn" id="clipRecBtn" onclick="toggleMicClipRecord()" data-i18n="btnRecordClip">অডিও ক্লিপ রেকর্ড (.webm)</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 3: Call Recordings -->
+      <section id="tab-recordings" class="tab-pane">
+        <div class="card">
+          <div class="card-head">
+            <div>
+              <div class="card-title" data-i18n="recTitle">ক্লাউড কল রেকর্ডিং আর্কাইভ</div>
+              <div class="card-sub" data-i18n="recSub">কল শেষ হলেই মোবাইল থেকে এই Vercel সাইটে সিঙ্ক হয় • এখান থেকে শুনুন ও ডাউনলোড করুন</div>
+            </div>
+            <div class="btn-row">
+              <button class="primary" onclick="sendCloudCommand({type:'rec_start', mode:'ONLINE_VOIP'})" data-i18n="btnStartRec">রেকর্ডিং শুরু</button>
+              <button class="danger" onclick="sendCloudCommand({type:'rec_stop'})" data-i18n="btnStopRec">বন্ধ ও সিঙ্ক</button>
+              <button onclick="loadRecordings()">↻</button>
+            </div>
+          </div>
+
+          <input type="search" id="recSearch" placeholder="Search title / mode..." oninput="renderRecordings()" />
+          <div id="recList" class="rec-list"></div>
+        </div>
+      </section>
+
+      <!-- TAB 4: Diagnostics -->
+      <section id="tab-device" class="tab-pane">
+        <div class="card">
+          <div class="card-head">
+            <div>
+              <div class="card-title" data-i18n="devTitle">ডিভাইস ও Vercel হোস্টিং স্ট্যাটাস</div>
+              <div class="card-sub" data-i18n="devSub">মোবাইল হোস্ট ও WebRTC সংযোগের বিস্তারিত অবস্থা</div>
+            </div>
+          </div>
+          <div class="diag-grid" id="diagGrid"></div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- Auth Modal -->
+  <div id="authModal" class="auth-overlay visible">
+    <div class="auth-card">
+      <div style="text-align:center;">
+        <h2 data-i18n="authHeading">DroidLink Vercel লগইন</h2>
+        <p class="card-sub" data-i18n="authSub">জিমেইল ও পাসওয়ার্ড দিয়ে নতুন একাউন্ট তৈরি করুন বা লগইন করুন</p>
+      </div>
+      <div class="auth-tabs">
+        <button class="auth-tab active" id="tabBtnLogin" onclick="setAuthMode('login')" data-i18n="authTabLogin">লগইন</button>
+        <button class="auth-tab" id="tabBtnRegister" onclick="setAuthMode('register')" data-i18n="authTabRegister">নতুন একাউন্ট</button>
+      </div>
+      <form class="auth-form" onsubmit="submitAuth(event)">
+        <input id="authName" type="text" placeholder="Your Name (আপনার নাম)" style="display:none;" />
+        <input id="authEmail" type="email" placeholder="example@gmail.com" autocomplete="email" required />
+        <input id="authPassword" type="password" placeholder="Password (কমপক্ষে ৬ অক্ষর)" autocomplete="current-password" required />
+        <div id="authError" class="auth-error"></div>
+        <button type="submit" class="primary" id="authSubmitBtn" data-i18n="authBtnLogin">লগইন করুন</button>
+      </form>
+    </div>
+  </div>
+
+  <div id="toast" class="toast"></div>
+
+  <script>
+    const i18n = {
+      bn: {
+        tabPair: 'QR কানেক্ট ও অ্যাকাউন্ট',
+        tabScreen: 'WebRTC স্ক্রিন ও কন্ট্রোল',
+        tabCamera: 'WebRTC রিমোট ক্যামেরা',
+        tabMic: 'মাইক্রোফোন এক্সচেঞ্জ',
+        tabRec: 'কল রেকর্ডিং',
+        tabDevice: 'ডিভাইস ও Vercel স্ট্যাটাস',
+        btnLogout: 'লগআউট',
+        micTitle: 'WebRTC রিমোট মাইক্রোফোন এক্সচেঞ্জ',
+        micSub: 'Vercel WebRTC রিলে দিয়ে মোবাইলের মাইক শুনুন ও ব্রাউজার থেকে কথা বলুন (Two-Way)',
+        btnStartMic: 'মাইক চালু',
+        btnStopMic: 'বন্ধ',
+        micIdleMsg: 'মাইক্রোফোন এক্সচেঞ্জ চালু করলে লাইভ অডিও ওয়েভ দেখা যাবে',
+        btnIntercomOff: '🎙️ কথা বলুন (Talk to Phone)',
+        btnIntercomOn: '🔴 কথা বলা বন্ধ করুন',
+        btnMutePhone: 'ফোন মাইক মিউট',
+        btnToggleSpeaker: 'স্পিকারফোন টগল',
+        btnRecordClip: 'অডিও ক্লিপ রেকর্ড (.webm)',
+        btnStopClip: '⏹️ ক্লিপ সেভ করুন',
+        qrTitle: 'Vercel ওয়েবসাইটের সাথে মোবাইল QR স্ক্যান করে কানেক্ট করুন',
+        qrSub: 'যেকোনো ইন্টারনেট নেটওয়ার্ক থেকে কন্ট্রোল করতে মোবাইল অ্যাপের QR স্ক্যানার দিয়ে নিচের কোডটি স্ক্যান করুন',
+        fleetTitle: 'সংযুক্ত ডিভাইসসমূহ (Multi-Device Fleet)',
+        fleetSub: 'একই জিমেইল অ্যাকাউন্টের অধীনে যুক্ত সকল মোবাইল ডিভাইস — যেকোনো একটি সিলেক্ট করে রিমোট কন্ট্রোল করুন',
+        lblAccount: 'লগইন করা জিমেইল',
+        lblPairCode: 'পেয়ারিং কোড (PIN)',
+        qrGuide: '১. মোবাইলে DroidLink অ্যাপ খুলুন → "QR স্ক্যান করে কানেক্ট" এ ট্যাপ করুন। ২. এই QR স্ক্যান করলেই Vercel URL, জিমেইল এবং PIN অটো সেট হয়ে যাবে।',
+        screenTitle: 'WebRTC লাইভ স্ক্রিন ও রিমোট কন্ট্রোল',
+        screenSub: 'রিয়েল-টাইম WebRTC ভিডিও + DataChannel দিয়ে সরাসরি ক্লিক (Tap) ও সোয়াইপ কন্ট্রোল',
+        btnStartScreen: 'স্ক্রিন শেয়ার অনুরোধ',
+        btnStopScreen: 'বন্ধ',
+        screenEmpty: 'মোবাইলের স্ক্রিন WebRTC দিয়ে লাইভ দেখতে "স্ক্রিন শেয়ার অনুরোধ" বাটনে ক্লিক করুন।',
+        camTitle: 'WebRTC রিমোট ক্যামেরা স্টুডিও',
+        camSub: 'Vercel WebRTC সিগন্যালিংয়ের মাধ্যমে লাইভ ক্যামেরা, ফ্ল্যাশ ও লেন্স পরিবর্তন',
+        btnStartCam: 'ক্যামেরা চালু',
+        btnStopCam: 'বন্ধ',
+        camEmpty: 'ক্যামেরা চালু হলে এখানে WebRTC রিয়েল-টাইম ভিডিও ফিড দেখা যাবে।',
+        btnFlipCam: 'সামনে / পেছনে লেন্স',
+        btnFlash: 'ফ্ল্যাশলাইট টগল',
+        lblLiveAudio: 'লাইভ মাইক অডিও',
+        recTitle: 'ক্লাউড কল রেকর্ডিং আর্কাইভ',
+        recSub: 'কল শেষ হলেই মোবাইল থেকে এই Vercel সাইটে সিঙ্ক হয় • এখান থেকে শুনুন ও ডাউনলোড করুন',
+        btnStartRec: 'রেকর্ডিং শুরু',
+        btnStopRec: 'বন্ধ ও সিঙ্ক',
+        devTitle: 'ডিভাইস ও Vercel হোস্টিং স্ট্যাটাস',
+        devSub: 'মোবাইল হোস্ট ও WebRTC সংযোগের বিস্তারিত অবস্থা',
+        authHeading: 'DroidLink Vercel লগইন',
+        authSub: 'জিমেইল ও পাসওয়ার্ড দিয়ে নতুন একাউন্ট তৈরি করুন বা লগইন করুন',
+        authTabLogin: 'লগইন',
+        authTabRegister: 'নতুন একাউন্ট',
+        authBtnLogin: 'লগইন করুন',
+        authBtnRegister: 'নতুন একাউন্ট তৈরি করুন'
+      },
+      en: {
+        tabPair: 'QR Connect & Account',
+        tabScreen: 'WebRTC Screen & Control',
+        tabCamera: 'WebRTC Remote Camera',
+        tabMic: 'Microphone Exchange',
+        tabRec: 'Call Recordings',
+        tabDevice: 'Device & Vercel Status',
+        btnLogout: 'Logout',
+        micTitle: 'WebRTC Remote Microphone Exchange',
+        micSub: 'Listen to phone mic live & speak back to phone speakerphone over Vercel WebRTC',
+        btnStartMic: 'Start Mic',
+        btnStopMic: 'Stop',
+        micIdleMsg: 'Start Mic Exchange to view real-time audio waveform',
+        btnIntercomOff: '🎙️ Talk to Phone (Intercom)',
+        btnIntercomOn: '🔴 Stop Talking',
+        btnMutePhone: 'Mute Phone Mic',
+        btnToggleSpeaker: 'Toggle Speakerphone',
+        btnRecordClip: 'Record Clip (.webm)',
+        btnStopClip: '⏹️ Save Clip',
+        qrTitle: 'Scan QR on Mobile Device to Connect via Vercel',
+        qrSub: 'Scan this QR code from the DroidLink mobile app to connect over the internet',
+        fleetTitle: 'Connected Devices (Multi-Device Fleet)',
+        fleetSub: 'Pair multiple Android phones with the same Gmail QR and switch between them anytime',
+        lblAccount: 'Signed-in Gmail',
+        lblPairCode: 'Pairing Code (PIN)',
+        qrGuide: '1. Open DroidLink on mobile → Tap "Scan QR to Connect". 2. Scan this QR to configure Vercel URL, Gmail & PIN automatically.',
+        screenTitle: 'WebRTC Live Screen & Remote Control',
+        screenSub: 'Real-time WebRTC video + DataChannel for instant Tap, Swipe & Navigation control',
+        btnStartScreen: 'Request Screen Share',
+        btnStopScreen: 'Stop',
+        screenEmpty: 'Click "Request Screen Share" to start WebRTC mirroring from your phone.',
+        camTitle: 'WebRTC Remote Camera Studio',
+        camSub: 'Live WebRTC camera via Vercel signaling, optional mic audio, flip & torch',
+        btnStartCam: 'Start Camera',
+        btnStopCam: 'Stop',
+        camEmpty: 'Start camera to stream real-time WebRTC video over Vercel signaling.',
+        btnFlipCam: 'Flip Front/Back',
+        btnFlash: 'Toggle Flash',
+        lblLiveAudio: 'Live Mic Audio',
+        recTitle: 'Cloud Call Recordings Archive',
+        recSub: 'Automatically uploaded after calls end • Stream or download .m4a',
+        btnStartRec: 'Start Recording',
+        btnStopRec: 'Stop & Sync',
+        devTitle: 'Device & Vercel Hosting Status',
+        devSub: 'Live telemetry and WebRTC peer state',
+        authHeading: 'DroidLink Vercel Sign In',
+        authSub: 'Create a new account or sign in with your Gmail and password',
+        authTabLogin: 'Login',
+        authTabRegister: 'Sign Up',
+        authBtnLogin: 'Log In',
+        authBtnRegister: 'Create Account'
+      }
+    };
+
+    let lang = 'bn';
+    let authMode = 'login';
+    let authToken = '';
+    let dragStart = null;
+    let allRecordings = [];
+    let lastRttMs = null;
+    let selectedDeviceId = '';
+    let knownDevices = [];
+
+    const rtcPeers = {
+      control: { pc: null, dc: null, sessionId: null, pingTimer: null },
+      screen: { pc: null, sessionId: null },
+      camera: { pc: null, sessionId: null },
+      mic: { pc: null, sessionId: null, audioTransceiver: null }
+    };
+
+    let intercomStream = null;
+    let clipRecorder = null;
+    let clipChunks = [];
+    let waveAnimId = null;
+    let audioCtx = null;
+
+    const screenVideo = document.getElementById('screenVideo');
+    const cameraVideo = document.getElementById('cameraVideo');
+    const remoteMicAudio = document.getElementById('remoteMicAudio');
+
+    function applyLang() {
+      const dict = i18n[lang] || i18n.bn;
+      document.querySelectorAll('[data-i18n]').forEach(el => {
+        const key = el.getAttribute('data-i18n');
+        if (dict[key]) el.textContent = dict[key];
+      });
+      document.getElementById('langBtn').textContent = lang === 'bn' ? 'EN' : 'বাংলা';
+      document.getElementById('authSubmitBtn').textContent = authMode === 'register' ? dict.authBtnRegister : dict.authBtnLogin;
+    }
+    function toggleLang() { lang = lang === 'bn' ? 'en' : 'bn'; applyLang(); }
+
+    function setAuthMode(mode) {
+      authMode = mode;
+      document.getElementById('tabBtnLogin').classList.toggle('active', mode === 'login');
+      document.getElementById('tabBtnRegister').classList.toggle('active', mode === 'register');
+      document.getElementById('authName').style.display = mode === 'register' ? 'block' : 'none';
+      document.getElementById('authError').textContent = '';
+      applyLang();
+    }
+    applyLang();
+
+    function authHeaders() {
+      const h = { 'Content-Type': 'application/json' };
+      if (authToken) h['Authorization'] = 'Bearer ' + authToken;
+      return h;
+    }
+
+    function showToast(msg) {
+      const t = document.getElementById('toast');
+      t.textContent = msg;
+      t.classList.add('show');
+      setTimeout(() => t.classList.remove('show'), 2800);
+    }
+
+    function switchTab(name, btn) {
+      document.querySelectorAll('.tab-pane').forEach(p => p.classList.remove('active'));
+      document.querySelectorAll('.nav-btn').forEach(b => b.classList.remove('active'));
+      document.getElementById('tab-' + name).classList.add('active');
+      if (btn) btn.classList.add('active');
+    }
+
+    async function submitAuth(e) {
+      e.preventDefault();
+      const errEl = document.getElementById('authError');
+      errEl.textContent = '';
+      const payload = {
+        name: document.getElementById('authName').value.trim(),
+        email: document.getElementById('authEmail').value.trim(),
+        password: document.getElementById('authPassword').value
+      };
+      const res = await fetch(`/api/auth?action=${authMode}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload)
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        errEl.textContent = data.error || 'Authentication failed';
+        return;
+      }
+      authToken = data.token || '';
+      onSignedIn(data);
+    }
+
+    function onSignedIn(user) {
+      document.getElementById('authModal').classList.remove('visible');
+      document.getElementById('logoutBtn').style.display = 'inline-block';
+      document.getElementById('accountPill').textContent = user.email;
+      document.getElementById('qrAccountEmail').textContent = user.email;
+      document.getElementById('qrPairCode').textContent = user.pairCode || '------';
+      document.getElementById('vercelOriginText').textContent = window.location.origin;
+      loadQrCode();
+      pollStatus();
+      loadRecordings();
+    }
+
+    async function loadQrCode() {
+      const res = await fetch('/api/pair', { headers: authHeaders() });
+      if (!res.ok) return;
+      const data = await res.json();
+      document.getElementById('qrAccountEmail').textContent = data.email;
+      document.getElementById('qrPairCode').textContent = data.pairCode;
+      document.getElementById('vercelOriginText').textContent = data.origin;
+      if (typeof qrcode === 'function') {
+        const qr = qrcode(0, 'M');
+        qr.addData(data.qrPayload);
+        qr.make();
+        document.getElementById('pairQrImg').src = qr.createDataURL(6, 2);
+      }
+    }
+
+    async function logout() {
+      closeAllPeers();
+      await fetch('/api/auth?action=logout', { method: 'POST', headers: authHeaders() }).catch(() => {});
+      authToken = '';
+      document.getElementById('logoutBtn').style.display = 'none';
+      document.getElementById('authModal').classList.add('visible');
+    }
+
+    async function sendCloudCommand(cmd) {
+      const payload = { ...cmd };
+      if (!payload.deviceId && selectedDeviceId) {
+        payload.deviceId = selectedDeviceId;
+      }
+      const res = await fetch('/api/control', {
+        method: 'POST',
+        headers: authHeaders(),
+        body: JSON.stringify(payload)
+      });
+      if (res.status === 401) {
+        document.getElementById('authModal').classList.add('visible');
+        return;
+      }
+      const data = await res.json().catch(() => ({}));
+      if (data.message) showToast(data.message);
+    }
+
+    function selectDevice(deviceId) {
+      if (!deviceId || deviceId === selectedDeviceId) return;
+      selectedDeviceId = deviceId;
+      closeAllPeers();
+      pollStatus();
+      showToast('Switched active device');
+    }
+
+    async function renameDevice(deviceId, currentName) {
+      const next = window.prompt('Enter new device alias:', currentName || '');
+      if (!next || !next.trim()) return;
+      await sendCloudCommand({ type: 'rename_device', deviceId, name: next.trim() });
+      setTimeout(pollStatus, 300);
+    }
+
+    async function removeDevice(deviceId) {
+      const res = await fetch('/api/device?action=remove', {
+        method: 'POST',
+        headers: authHeaders(),
+        body: JSON.stringify({ deviceId })
+      });
+      if (res.ok) {
+        if (selectedDeviceId === deviceId) {
+          selectedDeviceId = '';
+          closeAllPeers();
+        }
+        showToast('Device removed from fleet');
+        pollStatus();
+      }
+    }
+
+    function sendRemoteNav(action) {
+      const dc = rtcPeers.control.dc;
+      if (dc && dc.readyState === 'open') {
+        dc.send(JSON.stringify({ type: 'action', action }));
+      } else {
+        sendCloudCommand({ type: 'action', action });
+      }
+    }
+
+    // -------- WebRTC over Vercel Signaling --------
+    function updateWebRtcPill() {
+      const pill = document.getElementById('webrtcPill');
+      const lbl = document.getElementById('webrtcLabel');
+      const dcOpen = rtcPeers.control.dc && rtcPeers.control.dc.readyState === 'open';
+      const scr = rtcPeers.screen.pc && rtcPeers.screen.pc.connectionState === 'connected';
+      const cam = rtcPeers.camera.pc && rtcPeers.camera.pc.connectionState === 'connected';
+      const mic = rtcPeers.mic.pc && rtcPeers.mic.pc.connectionState === 'connected';
+      if (dcOpen || scr || cam || mic) {
+        pill.className = 'pill live';
+        lbl.textContent = lastRttMs !== null ? `WebRTC LIVE • ${lastRttMs}ms` : 'WebRTC LIVE';
+      } else {
+        pill.className = 'pill';
+        lbl.textContent = 'WebRTC: Standby';
+      }
+    }
+
+    async function startWebRtcOffer(channel) {
+      closePeer(channel, true);
+      const entry = rtcPeers[channel];
+      const pc = new RTCPeerConnection({
+        iceServers: [
+          { urls: 'stun:stun.l.google.com:19302' },
+          { urls: 'stun:stun1.l.google.com:19302' }
+        ]
+      });
+      entry.pc = pc;
+
+      if (channel === 'control') {
+        const dc = pc.createDataChannel('droidlink-control', { ordered: true });
+        entry.dc = dc;
+        dc.onopen = () => {
+          updateWebRtcPill();
+          entry.pingTimer = setInterval(() => {
+            if (dc.readyState === 'open') {
+              dc.send(JSON.stringify({ type: 'ping', ts: performance.now(), rtt: lastRttMs ?? -1 }));
+            }
+          }, 3000);
+        };
+        dc.onmessage = (ev) => {
+          try {
+            const msg = JSON.parse(ev.data);
+            if (msg.type === 'pong' && typeof msg.ts === 'number') {
+              lastRttMs = Math.max(1, Math.round(performance.now() - msg.ts));
+              updateWebRtcPill();
+            }
+          } catch {}
+        };
+        dc.onclose = () => updateWebRtcPill();
+      } else if (channel === 'mic') {
+        const tx = pc.addTransceiver('audio', { direction: 'sendrecv' });
+        entry.audioTransceiver = tx;
+        if (intercomStream && intercomStream.getAudioTracks()[0]) {
+          await tx.sender.replaceTrack(intercomStream.getAudioTracks()[0]).catch(() => {});
+        }
+        const stream = new MediaStream();
+        pc.ontrack = (ev) => {
+          remoteMicAudio.srcObject = (ev.streams && ev.streams[0]) ? ev.streams[0] : (stream.addTrack(ev.track), stream);
+          remoteMicAudio.play().catch(() => {});
+          startMicVisualizer(remoteMicAudio.srcObject);
+          updateWebRtcPill();
+        };
+      } else {
+        const videoEl = channel === 'screen' ? screenVideo : cameraVideo;
+        const emptyEl = document.getElementById(channel === 'screen' ? 'screenEmpty' : 'cameraEmpty');
+        const includeAudio = channel === 'camera' && document.getElementById('camAudioToggle').checked;
+        pc.addTransceiver('video', { direction: 'recvonly' });
+        if (includeAudio) pc.addTransceiver('audio', { direction: 'recvonly' });
+
+        const stream = new MediaStream();
+        pc.ontrack = (ev) => {
+          videoEl.srcObject = (ev.streams && ev.streams[0]) ? ev.streams[0] : (stream.addTrack(ev.track), stream);
+          videoEl.style.display = 'block';
+          emptyEl.style.display = 'none';
+          videoEl.play().catch(() => {});
+          updateWebRtcPill();
+        };
+      }
+
+      pc.onicecandidate = (e) => {
+        if (e.candidate && entry.sessionId) {
+          sendCloudCommand({
+            type: 'webrtc_ice',
+            sessionId: entry.sessionId,
+            candidate: e.candidate.candidate,
+            sdpMid: e.candidate.sdpMid,
+            sdpMLineIndex: e.candidate.sdpMLineIndex
+          });
+        }
+      };
+
+      pc.onconnectionstatechange = () => updateWebRtcPill();
+
+      const offer = await pc.createOffer();
+      await pc.setLocalDescription(offer);
+      const includeAudio = channel === 'mic' || (channel === 'camera' && document.getElementById('camAudioToggle').checked);
+      await sendCloudCommand({
+        type: 'webrtc_offer',
+        channel,
+        sdp: offer.sdp,
+        audio: includeAudio
+      });
+      showToast(`WebRTC ${channel} offer sent via Vercel`);
+    }
+
+    function closePeer(channel, preserveIntercom = false) {
+      const entry = rtcPeers[channel];
+      if (!entry) return;
+      if (entry.pingTimer) { clearInterval(entry.pingTimer); entry.pingTimer = null; }
+      if (entry.dc) { try { entry.dc.close(); } catch {} entry.dc = null; }
+      if (entry.pc) { try { entry.pc.close(); } catch {} entry.pc = null; }
+      entry.sessionId = null;
+      if (channel === 'screen') {
+        screenVideo.srcObject = null;
+        screenVideo.style.display = 'none';
+      } else if (channel === 'camera') {
+        cameraVideo.srcObject = null;
+        cameraVideo.style.display = 'none';
+      } else if (channel === 'mic') {
+        stopMicVisualizer();
+        if (!preserveIntercom) stopIntercom(true);
+        stopMicClipRecord();
+        remoteMicAudio.srcObject = null;
+        entry.audioTransceiver = null;
+      }
+      updateWebRtcPill();
+    }
+
+    async function toggleIntercom() {
+      const btn = document.getElementById('intercomBtn');
+      const badge = document.getElementById('micIntercomBadge');
+      if (intercomStream) {
+        await stopIntercom(false);
+        return;
+      }
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+        showToast('Microphone requires HTTPS');
+        return;
+      }
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        intercomStream = stream;
+        const track = stream.getAudioTracks()[0];
+        if (rtcPeers.mic.audioTransceiver && track) {
+          await rtcPeers.mic.audioTransceiver.sender.replaceTrack(track);
+        } else {
+          await startWebRtcOffer('mic');
+        }
+        btn.className = 'danger';
+        btn.textContent = i18n[lang].btnIntercomOn;
+        badge.className = 'pill live';
+        badge.textContent = 'Intercom: TALKING';
+        showToast('Two-way intercom active');
+      } catch (err) {
+        showToast('Mic access denied: ' + err.message);
+      }
+    }
+
+    async function stopIntercom(silent) {
+      if (rtcPeers.mic.audioTransceiver) {
+        await rtcPeers.mic.audioTransceiver.sender.replaceTrack(null).catch(() => {});
+      }
+      if (intercomStream) {
+        intercomStream.getTracks().forEach(t => t.stop());
+        intercomStream = null;
+      }
+      const btn = document.getElementById('intercomBtn');
+      const badge = document.getElementById('micIntercomBadge');
+      if (btn) {
+        btn.className = 'primary';
+        btn.textContent = i18n[lang].btnIntercomOff;
+      }
+      if (badge) {
+        badge.className = 'pill';
+        badge.textContent = 'Intercom: Off';
+      }
+      if (!silent) showToast('Intercom muted');
+    }
+
+    function startMicVisualizer(stream) {
+      stopMicVisualizer();
+      if (!stream) return;
+      const canvas = document.getElementById('micWaveCanvas');
+      const ctx = canvas.getContext('2d');
+      try {
+        const Ctx = window.AudioContext || window.webkitAudioContext;
+        audioCtx = new Ctx();
+        const src = audioCtx.createMediaStreamSource(stream);
+        const analyser = audioCtx.createAnalyser();
+        analyser.fftSize = 128;
+        src.connect(analyser);
+        const data = new Uint8Array(analyser.frequencyBinCount);
+        function draw() {
+          waveAnimId = requestAnimationFrame(draw);
+          analyser.getByteFrequencyData(data);
+          ctx.fillStyle = '#091020';
+          ctx.fillRect(0, 0, canvas.width, canvas.height);
+          const barW = canvas.width / data.length;
+          for (let i = 0; i < data.length; i++) {
+            const v = data[i] / 255;
+            const h = Math.max(4, v * (canvas.height - 20));
+            ctx.fillStyle = v > 0.55 ? '#00e5a3' : '#38bdf8';
+            ctx.fillRect(i * barW + 2, (canvas.height - h) / 2, Math.max(2, barW - 4), h);
+          }
+        }
+        draw();
+      } catch {}
+    }
+
+    function stopMicVisualizer() {
+      if (waveAnimId) { cancelAnimationFrame(waveAnimId); waveAnimId = null; }
+      if (audioCtx) { audioCtx.close().catch(() => {}); audioCtx = null; }
+      const canvas = document.getElementById('micWaveCanvas');
+      if (canvas) {
+        const ctx = canvas.getContext('2d');
+        ctx.fillStyle = '#091020';
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+      }
+    }
+
+    function toggleMicClipRecord() {
+      if (clipRecorder && clipRecorder.state === 'recording') {
+        stopMicClipRecord();
+        return;
+      }
+      const stream = remoteMicAudio.srcObject;
+      if (!stream) {
+        showToast('Start Mic Exchange first');
+        return;
+      }
+      clipChunks = [];
+      try {
+        clipRecorder = new MediaRecorder(stream);
+        clipRecorder.ondataavailable = (ev) => {
+          if (ev.data && ev.data.size > 0) clipChunks.push(ev.data);
+        };
+        clipRecorder.onstop = () => {
+          if (!clipChunks.length) return;
+          const blob = new Blob(clipChunks, { type: 'audio/webm' });
+          const url = URL.createObjectURL(blob);
+          const a = document.createElement('a');
+          a.href = url;
+          a.download = `droidlink_mic_${Date.now()}.webm`;
+          a.click();
+          setTimeout(() => URL.revokeObjectURL(url), 4000);
+          showToast('Audio clip saved (.webm)');
+        };
+        clipRecorder.start();
+        const btn = document.getElementById('clipRecBtn');
+        btn.className = 'danger';
+        btn.textContent = i18n[lang].btnStopClip;
+      } catch (e) {
+        showToast('Clip record unsupported: ' + e.message);
+      }
+    }
+
+    function stopMicClipRecord() {
+      if (clipRecorder && clipRecorder.state === 'recording') {
+        clipRecorder.stop();
+      }
+      clipRecorder = null;
+      const btn = document.getElementById('clipRecBtn');
+      if (btn) {
+        btn.className = 'cyan-btn';
+        btn.textContent = i18n[lang].btnRecordClip;
+      }
+    }
+
+    function closeAllPeers() {
+      closePeer('control');
+      closePeer('screen');
+      closePeer('camera');
+      closePeer('mic');
+    }
+
+    async function handleIncomingSignals(signals) {
+      for (const sig of signals) {
+        const entry = rtcPeers[sig.channel];
+        if (!entry || !entry.pc) continue;
+        if (sig.type === 'webrtc_answer' && sig.sdp) {
+          entry.sessionId = sig.sessionId;
+          await entry.pc.setRemoteDescription({ type: 'answer', sdp: sig.sdp }).catch(() => {});
+        } else if (sig.type === 'webrtc_ice' && sig.candidate) {
+          await entry.pc.addIceCandidate({
+            candidate: sig.candidate,
+            sdpMid: sig.sdpMid,
+            sdpMLineIndex: sig.sdpMLineIndex
+          }).catch(() => {});
+        }
+      }
+    }
+
+    // Touch/swipe handler on live WebRTC screen
+    screenVideo.addEventListener('pointerdown', (e) => {
+      const r = screenVideo.getBoundingClientRect();
+      if (!r.width || !r.height) return;
+      dragStart = { x: (e.clientX - r.left) / r.width, y: (e.clientY - r.top) / r.height, px: e.clientX, py: e.clientY };
+    });
+    screenVideo.addEventListener('pointerup', (e) => {
+      if (!dragStart) return;
+      const r = screenVideo.getBoundingClientRect();
+      const endX = (e.clientX - r.left) / r.width;
+      const endY = (e.clientY - r.top) / r.height;
+      const vp = document.getElementById('screenViewport');
+      const vpr = vp.getBoundingClientRect();
+      const el = document.createElement('div');
+      el.className = 'tap-ripple';
+      el.style.left = (e.clientX - vpr.left) + 'px';
+      el.style.top = (e.clientY - vpr.top) + 'px';
+      vp.appendChild(el);
+      setTimeout(() => el.remove(), 520);
+
+      const dist = Math.hypot(e.clientX - dragStart.px, e.clientY - dragStart.py);
+      const cmd = dist > 16
+        ? { type: 'swipe', x1: dragStart.x, y1: dragStart.y, x2: endX, y2: endY, duration: 260 }
+        : { type: 'tap', x: endX, y: endY };
+
+      const dc = rtcPeers.control.dc;
+      if (dc && dc.readyState === 'open') dc.send(JSON.stringify(cmd));
+      else sendCloudCommand(cmd);
+      dragStart = null;
+    });
+
+    function renderFleet(devices, activeId) {
+      const selector = document.getElementById('deviceSelector');
+      const prev = selector.value;
+      selector.textContent = '';
+      if (!devices.length) {
+        const opt = document.createElement('option');
+        opt.value = '';
+        opt.textContent = 'No Devices Paired';
+        selector.appendChild(opt);
+      } else {
+        devices.forEach((dev) => {
+          const opt = document.createElement('option');
+          opt.value = dev.deviceId;
+          const statusDot = dev.online ? '🟢' : '⚪';
+          opt.textContent = `${statusDot} ${dev.deviceName || dev.deviceModel} (${dev.batteryPercent ?? 0}%)`;
+          selector.appendChild(opt);
+        });
+        selector.value = activeId || devices[0].deviceId;
+      }
+
+      const badge = document.getElementById('fleetCountBadge');
+      const onlineCount = devices.filter(x => x.online).length;
+      badge.textContent = `${onlineCount}/${devices.length} Online`;
+      badge.className = onlineCount > 0 ? 'pill live' : 'pill';
+
+      const grid = document.getElementById('deviceFleetGrid');
+      grid.textContent = '';
+      if (!devices.length) {
+        const empty = document.createElement('div');
+        empty.className = 'empty-box';
+        empty.textContent = 'Scan the QR code above from one or more Android phones to manage them here.';
+        grid.appendChild(empty);
+        return;
+      }
+
+      devices.forEach((dev) => {
+        const isSelected = dev.deviceId === activeId;
+        const card = document.createElement('div');
+        card.className = 'fleet-card' + (isSelected ? ' selected' : '');
+
+        const top = document.createElement('div');
+        top.className = 'rec-head';
+        const titleWrap = document.createElement('div');
+        const nameEl = document.createElement('strong');
+        nameEl.textContent = dev.deviceName || dev.deviceModel || 'Android Device';
+        const metaEl = document.createElement('div');
+        metaEl.className = 'card-sub';
+        metaEl.textContent = `${dev.deviceModel || 'Android'} • ID: ${dev.deviceId}`;
+        titleWrap.appendChild(nameEl);
+        titleWrap.appendChild(metaEl);
+
+        const stPill = document.createElement('span');
+        stPill.className = dev.online ? 'pill live' : 'pill';
+        stPill.textContent = dev.online ? `ONLINE • ${dev.batteryPercent ?? 0}%` : 'OFFLINE';
+        top.appendChild(titleWrap);
+        top.appendChild(stPill);
+
+        const flagsRow = document.createElement('div');
+        flagsRow.className = 'btn-row';
+        [['SCREEN', dev.screenMonitoring], ['CAM', dev.cameraStreaming], ['MIC', dev.micActive], ['TOUCH', dev.accessibilityReady]].forEach(([lbl, on]) => {
+          const p = document.createElement('span');
+          p.className = on ? 'pill cyan' : 'pill';
+          p.textContent = lbl;
+          flagsRow.appendChild(p);
+        });
+
+        const actions = document.createElement('div');
+        actions.className = 'btn-row';
+        const selBtn = document.createElement('button');
+        selBtn.className = isSelected ? 'primary' : 'cyan-btn';
+        selBtn.textContent = isSelected ? '✓ Active Target' : 'Connect';
+        selBtn.onclick = () => selectDevice(dev.deviceId);
+
+        const renBtn = document.createElement('button');
+        renBtn.textContent = 'Rename';
+        renBtn.onclick = () => renameDevice(dev.deviceId, dev.deviceName || dev.deviceModel);
+
+        const rmBtn = document.createElement('button');
+        rmBtn.className = 'danger';
+        rmBtn.textContent = 'Remove';
+        rmBtn.onclick = () => removeDevice(dev.deviceId);
+
+        actions.appendChild(selBtn);
+        actions.appendChild(renBtn);
+        actions.appendChild(rmBtn);
+
+        card.appendChild(top);
+        card.appendChild(flagsRow);
+        card.appendChild(actions);
+        grid.appendChild(card);
+      });
+    }
+
+    async function pollStatus() {
+      try {
+        const qs = selectedDeviceId ? `&deviceId=${encodeURIComponent(selectedDeviceId)}` : '';
+        const res = await fetch('/api/device?action=status' + qs, { headers: authHeaders() });
+        if (res.status === 401) return;
+        const data = await res.json();
+
+        knownDevices = data.devices || [];
+        if (data.activeDeviceId) {
+          selectedDeviceId = data.activeDeviceId;
+        }
+        renderFleet(knownDevices, selectedDeviceId);
+
+        if (data.signals && data.signals.length) {
+          await handleIncomingSignals(data.signals);
+        }
+
+        const connPill = document.getElementById('connPill');
+        const connLabel = document.getElementById('connLabel');
+        const pairedBadge = document.getElementById('pairedBadge');
+        const d = data.device;
+
+        if (data.online && d) {
+          connPill.className = 'pill live';
+          connLabel.textContent = 'Host Online';
+          pairedBadge.className = 'pill live';
+          pairedBadge.textContent = `${d.deviceName || d.deviceModel} (${knownDevices.filter(x => x.online).length} live)`;
+          document.getElementById('deviceSummary').textContent = `${d.deviceName || d.deviceModel} • ${d.deviceModel} • ${d.androidVersion}`;
+          document.getElementById('batPill').textContent = `${d.isCharging ? '⚡' : '🔋'} ${d.batteryPercent}%`;
+
+          if (!rtcPeers.control.pc) startWebRtcOffer('control');
+
+          const scrBadge = document.getElementById('screenStatusBadge');
+          const scrEmpty = document.getElementById('screenEmpty');
+          if (d.screenMonitoring) {
+            scrBadge.className = 'pill live';
+            scrBadge.textContent = 'WebRTC LIVE';
+            scrEmpty.style.display = 'none';
+            if (!rtcPeers.screen.pc) startWebRtcOffer('screen');
+          } else {
+            scrBadge.className = 'pill';
+            scrBadge.textContent = 'Offline';
+            scrEmpty.style.display = 'block';
+            if (rtcPeers.screen.pc) closePeer('screen');
+          }
+
+          const camBadge = document.getElementById('camStatusBadge');
+          const camEmpty = document.getElementById('cameraEmpty');
+          if (d.cameraStreaming) {
+            camBadge.className = 'pill live';
+            camBadge.textContent = `${d.cameraLens || 'BACK'} • WebRTC`;
+            camEmpty.style.display = 'none';
+            if (!rtcPeers.camera.pc) startWebRtcOffer('camera');
+          } else {
+            camBadge.className = 'pill';
+            camBadge.textContent = 'Offline';
+            camEmpty.style.display = 'block';
+            if (rtcPeers.camera.pc) closePeer('camera');
+          }
+
+          const micBadge = document.getElementById('micStatusBadge');
+          const micWaveLabel = document.getElementById('micWaveLabel');
+          const muteBtn = document.getElementById('phoneMuteBtn');
+          const spkBtn = document.getElementById('phoneSpeakerBtn');
+          if (d.micActive) {
+            micBadge.className = 'pill live';
+            micBadge.textContent = d.webrtcMicConnected ? 'WebRTC LIVE' : 'MIC ACTIVE';
+            micWaveLabel.textContent = (d.micMuted ? 'Phone Mic: MUTED' : 'Phone Mic: LIVE') + ' • ' + (d.speakerphoneOn ? 'Speakerphone ON' : 'Earpiece');
+            muteBtn.textContent = d.micMuted ? 'Unmute Phone Mic' : 'Mute Phone Mic';
+            spkBtn.textContent = d.speakerphoneOn ? 'Speakerphone: ON' : 'Speakerphone: OFF';
+            if (!rtcPeers.mic.pc) startWebRtcOffer('mic');
+          } else {
+            micBadge.className = 'pill';
+            micBadge.textContent = 'Offline';
+            micWaveLabel.textContent = i18n[lang].micIdleMsg;
+            if (rtcPeers.mic.pc) closePeer('mic');
+          }
+
+          const ctrlBadge = document.getElementById('controlBadge');
+          ctrlBadge.className = d.accessibilityReady ? 'pill live' : 'pill';
+          ctrlBadge.textContent = d.accessibilityReady ? 'Touch Control: READY' : 'Accessibility: OFF';
+
+          renderDiag([
+            ['Hosting Platform', 'Vercel Serverless'],
+            ['Storage Mode', data.storageMode],
+            ['Active Device', `${d.deviceName || d.deviceModel} (${d.deviceId || 'default'})`],
+            ['Paired Fleet', `${knownDevices.length} device(s)`],
+            ['Device Model', d.deviceModel],
+            ['Android OS', d.androidVersion],
+            ['Battery', `${d.batteryPercent}%`],
+            ['Accessibility', d.accessibilityReady ? 'ACTIVE' : 'DISABLED'],
+            ['Mic Exchange', d.micActive ? (d.micMuted ? 'MUTED' : 'LIVE') : 'IDLE'],
+            ['Speakerphone', d.speakerphoneOn ? 'ON' : 'OFF'],
+            ['WebRTC Latency', lastRttMs !== null ? `${lastRttMs} ms` : '--'],
+            ['Last Event', d.lastWebEvent || 'None']
+          ]);
+        } else {
+          connPill.className = 'pill';
+          connLabel.textContent = 'Device Offline';
+          pairedBadge.className = 'pill';
+          pairedBadge.textContent = knownDevices.length ? `${knownDevices.length} Paired (Offline)` : 'Waiting Phone Heartbeat';
+          renderDiag([
+            ['Hosting Platform', 'Vercel Serverless'],
+            ['Storage Mode', data.storageMode || 'memory'],
+            ['Paired Fleet', `${knownDevices.length} device(s)`],
+            ['Phone Host', 'Offline — Scan QR from DroidLink app']
+          ]);
+        }
+      } catch (_e) {}
+    }
+
+    function renderDiag(pairs) {
+      const grid = document.getElementById('diagGrid');
+      grid.textContent = '';
+      pairs.forEach(([k, v]) => {
+        const item = document.createElement('div');
+        item.className = 'diag-item';
+        const lbl = document.createElement('span');
+        lbl.className = 'diag-label';
+        lbl.textContent = k;
+        const val = document.createElement('span');
+        val.className = 'diag-val';
+        val.textContent = String(v);
+        item.appendChild(lbl);
+        item.appendChild(val);
+        grid.appendChild(item);
+      });
+    }
+
+    async function loadRecordings() {
+      const res = await fetch('/api/recordings', { headers: authHeaders() });
+      if (!res.ok) return;
+      allRecordings = await res.json();
+      renderRecordings();
+    }
+
+    function renderRecordings() {
+      const q = (document.getElementById('recSearch').value || '').toLowerCase();
+      const filtered = allRecordings.filter(item =>
+        !q ||
+        (item.title || '').toLowerCase().includes(q) ||
+        (item.callMode || '').toLowerCase().includes(q) ||
+        (item.deviceName || '').toLowerCase().includes(q)
+      );
+      const container = document.getElementById('recList');
+      container.textContent = '';
+      if (!filtered.length) {
+        const empty = document.createElement('div');
+        empty.className = 'empty-box';
+        empty.textContent = 'No synced recordings yet.';
+        container.appendChild(empty);
+        return;
+      }
+      filtered.forEach(item => {
+        const audioUrl = `/api/recordings?action=audio&id=${encodeURIComponent(item.id)}`;
+        const card = document.createElement('div');
+        card.className = 'rec-card';
+        const head = document.createElement('div');
+        head.className = 'rec-head';
+        const info = document.createElement('div');
+        const t = document.createElement('strong');
+        t.textContent = item.title || 'Call Recording';
+        const sub = document.createElement('div');
+        sub.className = 'card-sub';
+        const devLabel = item.deviceName ? `${item.deviceName} • ` : '';
+        sub.textContent = `${devLabel}${item.callMode} • ${Math.round((item.durationMs || 0) / 1000)}s`;
+        info.appendChild(t);
+        info.appendChild(sub);
+        const badge = document.createElement('span');
+        badge.className = 'pill live';
+        badge.textContent = item.deviceName ? item.deviceName : 'CLOUD SYNCED';
+        head.appendChild(info);
+        head.appendChild(badge);
+        const audio = document.createElement('audio');
+        audio.controls = true;
+        audio.preload = 'none';
+        audio.src = audioUrl;
+        card.appendChild(head);
+        card.appendChild(audio);
+        container.appendChild(card);
+      });
+    }
+
+    // Boot session check
+    fetch('/api/auth', { headers: authHeaders() })
+      .then(r => r.ok ? r.json() : null)
+      .then(user => { if (user && user.email) onSignedIn(user); })
+      .catch(() => {});
+
+    setInterval(pollStatus, 2200);
+    setInterval(loadRecordings, 10000);
+  </script>
+</body>
+</html>

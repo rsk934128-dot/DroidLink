@@ -1,0 +1,8 @@
+<resources>
+    <string name="app_name">DroidLink</string>
+    <string name="accessibility_service_label">DroidLink Remote Control</string>
+    <string name="accessibility_service_description">Allows DroidLink Web Console to perform tap, swipe, and navigation gestures when remote screen control is enabled by the user.</string>
+    <string name="notification_channel_id">droidlink_active_session</string>
+    <string name="notification_channel_name">Active Remote &amp; Recording Sessions</string>
+    <string name="notification_channel_desc">Shows transparent status while call recording, remote camera, screen monitor, or web portal is running.</string>
+</resources>

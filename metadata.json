@@ -1,0 +1,6 @@
+{
+  "name": "DroidLink",
+  "description": "Remote device console for call recording sync, live camera access, screen monitoring, and web-based screen control.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

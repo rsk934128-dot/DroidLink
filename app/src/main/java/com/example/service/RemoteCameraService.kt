@@ -1,0 +1,314 @@
+package com.example.service
+
+import android.Manifest
+import android.app.Service
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.content.pm.ServiceInfo
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.ImageFormat
+import android.graphics.Matrix
+import android.graphics.Rect
+import android.graphics.YuvImage
+import android.os.Build
+import android.os.IBinder
+import android.util.Size
+import androidx.camera.core.Camera
+import androidx.camera.core.CameraSelector
+import androidx.camera.core.ImageAnalysis
+import androidx.camera.core.ImageProxy
+import androidx.camera.core.resolutionselector.ResolutionSelector
+import androidx.camera.core.resolutionselector.ResolutionStrategy
+import androidx.camera.lifecycle.ProcessCameraProvider
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleOwner
+import androidx.lifecycle.LifecycleRegistry
+import com.example.DroidLinkApp
+import java.io.ByteArrayOutputStream
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
+
+class RemoteCameraService : Service(), LifecycleOwner {
+
+    companion object {
+        const val ACTION_START = "com.example.action.CAMERA_START"
+        const val ACTION_STOP = "com.example.action.CAMERA_STOP"
+        const val ACTION_SWITCH = "com.example.action.CAMERA_SWITCH"
+        const val ACTION_TOGGLE_TORCH = "com.example.action.CAMERA_TORCH"
+
+        fun start(context: Context) {
+            val intent = Intent(context, RemoteCameraService::class.java).apply { action = ACTION_START }
+            ContextCompat.startForegroundService(context, intent)
+        }
+
+        fun stop(context: Context) {
+            val intent = Intent(context, RemoteCameraService::class.java).apply { action = ACTION_STOP }
+            context.startService(intent)
+        }
+
+        fun switchLens(context: Context) {
+            val intent = Intent(context, RemoteCameraService::class.java).apply { action = ACTION_SWITCH }
+            context.startService(intent)
+        }
+
+        fun toggleTorch(context: Context) {
+            val intent = Intent(context, RemoteCameraService::class.java).apply { action = ACTION_TOGGLE_TORCH }
+            context.startService(intent)
+        }
+    }
+
+    private lateinit var lifecycleRegistry: LifecycleRegistry
+    override val lifecycle: Lifecycle get() = lifecycleRegistry
+
+    private lateinit var cameraExecutor: ExecutorService
+    private var cameraProvider: ProcessCameraProvider? = null
+    private var camera: Camera? = null
+    private var lensFacing: Int = CameraSelector.LENS_FACING_BACK
+    private var torchEnabled: Boolean = false
+    @Volatile
+    private var lastJpegEmitMs: Long = 0L
+
+    override fun onCreate() {
+        super.onCreate()
+        lifecycleRegistry = LifecycleRegistry(this)
+        lifecycleRegistry.currentState = Lifecycle.State.CREATED
+        cameraExecutor = Executors.newSingleThreadExecutor()
+        (application as? DroidLinkApp)?.webRtcHost?.ensureInitialized()
+    }
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        when (intent?.action) {
+            ACTION_STOP -> {
+                stopCameraAndService()
+                return START_NOT_STICKY
+            }
+            ACTION_SWITCH -> {
+                lensFacing = if (lensFacing == CameraSelector.LENS_FACING_BACK) {
+                    CameraSelector.LENS_FACING_FRONT
+                } else {
+                    CameraSelector.LENS_FACING_BACK
+                }
+                torchEnabled = false
+                bindCamera()
+                ServiceStateBus.setLastWebEvent("Camera switched")
+            }
+            ACTION_TOGGLE_TORCH -> {
+                torchEnabled = !torchEnabled
+                camera?.cameraControl?.enableTorch(torchEnabled)
+                ServiceStateBus.updateCameraState(true, lensFacing, torchEnabled)
+                ServiceStateBus.setLastWebEvent("Torch ${if (torchEnabled) "ON" else "OFF"}")
+            }
+            ACTION_START -> {
+                if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA)
+                    != PackageManager.PERMISSION_GRANTED
+                ) {
+                    stopSelf()
+                    return START_NOT_STICKY
+                }
+                startForegroundInternal()
+                lifecycleRegistry.currentState = Lifecycle.State.STARTED
+                lifecycleRegistry.currentState = Lifecycle.State.RESUMED
+                startCameraProvider()
+            }
+        }
+        return START_NOT_STICKY
+    }
+
+    private fun startForegroundInternal() {
+        val stopIntent = Intent(this, RemoteCameraService::class.java).apply { action = ACTION_STOP }
+        val notification = NotificationHelper.buildSessionNotification(
+            context = this,
+            title = "DroidLink Remote Camera",
+            text = "WebRTC live camera stream active for Web Console",
+            stopIntent = stopIntent,
+            requestCode = NotificationHelper.NOTIF_ID_REMOTE_CAMERA
+        )
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            startForeground(
+                NotificationHelper.NOTIF_ID_REMOTE_CAMERA,
+                notification,
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA
+            )
+        } else {
+            startForeground(NotificationHelper.NOTIF_ID_REMOTE_CAMERA, notification)
+        }
+    }
+
+    private fun startCameraProvider() {
+        val future = ProcessCameraProvider.getInstance(this)
+        future.addListener({
+            cameraProvider = future.get()
+            bindCamera()
+        }, ContextCompat.getMainExecutor(this))
+    }
+
+    private fun bindCamera() {
+        val provider = cameraProvider ?: return
+        val selector = CameraSelector.Builder()
+            .requireLensFacing(lensFacing)
+            .build()
+
+        val resolutionSelector = ResolutionSelector.Builder()
+            .setResolutionStrategy(
+                ResolutionStrategy(
+                    Size(640, 480),
+                    ResolutionStrategy.FALLBACK_RULE_CLOSEST_HIGHER_THEN_LOWER
+                )
+            )
+            .build()
+
+        val analysis = ImageAnalysis.Builder()
+            .setResolutionSelector(resolutionSelector)
+            .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
+            .build()
+
+        val webRtcHost = (application as? DroidLinkApp)?.webRtcHost
+
+        analysis.setAnalyzer(cameraExecutor) { imageProxy ->
+            try {
+                val nv21 = yuv420ToNv21(imageProxy)
+                val rotation = imageProxy.imageInfo.rotationDegrees
+
+                // Push full-framerate frame to WebRTC PeerConnection
+                webRtcHost?.pushCameraNv21Frame(
+                    nv21 = nv21,
+                    width = imageProxy.width,
+                    height = imageProxy.height,
+                    rotationDegrees = rotation
+                )
+
+                // Throttled JPEG frame (~10 fps) for snapshot download, local preview & MJPEG fallback
+                val now = System.currentTimeMillis()
+                if (now - lastJpegEmitMs >= 100L) {
+                    lastJpegEmitMs = now
+                    nv21ToJpeg(nv21, imageProxy.width, imageProxy.height, rotation)?.let { jpeg ->
+                        ServiceStateBus.updateCameraFrame(jpeg)
+                    }
+                }
+            } catch (_: Exception) {
+            } finally {
+                imageProxy.close()
+            }
+        }
+
+        try {
+            provider.unbindAll()
+            camera = provider.bindToLifecycle(this, selector, analysis)
+            ServiceStateBus.updateCameraState(
+                streaming = true,
+                lensFacing = lensFacing,
+                torch = torchEnabled
+            )
+        } catch (_: Exception) {
+            ServiceStateBus.updateCameraState(false)
+        }
+    }
+
+    private fun nv21ToJpeg(nv21: ByteArray, width: Int, height: Int, rotation: Int): ByteArray? {
+        return try {
+            val yuvImage = YuvImage(nv21, ImageFormat.NV21, width, height, null)
+            val rawOut = ByteArrayOutputStream()
+            yuvImage.compressToJpeg(Rect(0, 0, width, height), 72, rawOut)
+            val rawBytes = rawOut.toByteArray()
+            if (rotation == 0) {
+                rawBytes
+            } else {
+                val bmp = BitmapFactory.decodeByteArray(rawBytes, 0, rawBytes.size)
+                val matrix = Matrix().apply { postRotate(rotation.toFloat()) }
+                val rotated = Bitmap.createBitmap(bmp, 0, 0, bmp.width, bmp.height, matrix, true)
+                bmp.recycle()
+                val rotatedOut = ByteArrayOutputStream()
+                rotated.compress(Bitmap.CompressFormat.JPEG, 72, rotatedOut)
+                rotated.recycle()
+                rotatedOut.toByteArray()
+            }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun yuv420ToNv21(image: ImageProxy): ByteArray {
+        val width = image.width
+        val height = image.height
+        val yPlane = image.planes[0]
+        val uPlane = image.planes[1]
+        val vPlane = image.planes[2]
+
+        val yBuffer = yPlane.buffer.duplicate()
+        val uBuffer = uPlane.buffer.duplicate()
+        val vBuffer = vPlane.buffer.duplicate()
+
+        val ySize = width * height
+        val nv21 = ByteArray(ySize + ySize / 2)
+
+        val yRowStride = yPlane.rowStride
+        val yPixelStride = yPlane.pixelStride
+        if (yRowStride == width && yPixelStride == 1) {
+            yBuffer.get(nv21, 0, ySize)
+        } else {
+            var pos = 0
+            val rowBuf = ByteArray(yRowStride)
+            for (row in 0 until height) {
+                val toRead = minOf(yRowStride, yBuffer.remaining())
+                yBuffer.get(rowBuf, 0, toRead)
+                if (yPixelStride == 1) {
+                    System.arraycopy(rowBuf, 0, nv21, pos, width)
+                    pos += width
+                } else {
+                    for (col in 0 until width) {
+                        nv21[pos++] = rowBuf[col * yPixelStride]
+                    }
+                }
+            }
+        }
+
+        val chromaHeight = height / 2
+        val chromaWidth = width / 2
+        val vRowStride = vPlane.rowStride
+        val uRowStride = uPlane.rowStride
+        val vPixelStride = vPlane.pixelStride
+        val uPixelStride = uPlane.pixelStride
+
+        var uvPos = ySize
+        val vRow = ByteArray(vRowStride)
+        val uRow = ByteArray(uRowStride)
+        for (row in 0 until chromaHeight) {
+            val vRead = minOf(vRowStride, vBuffer.remaining())
+            val uRead = minOf(uRowStride, uBuffer.remaining())
+            vBuffer.get(vRow, 0, vRead)
+            uBuffer.get(uRow, 0, uRead)
+            for (col in 0 until chromaWidth) {
+                nv21[uvPos++] = vRow[col * vPixelStride]
+                nv21[uvPos++] = uRow[col * uPixelStride]
+            }
+        }
+        return nv21
+    }
+
+    private fun stopCameraAndService() {
+        runCatching { cameraProvider?.unbindAll() }
+        camera = null
+        (application as? DroidLinkApp)?.webRtcHost?.closeChannel("camera")
+        ServiceStateBus.updateCameraState(false)
+        ServiceStateBus.clearCameraFrame()
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        stopSelf()
+    }
+
+    override fun onDestroy() {
+        runCatching { cameraProvider?.unbindAll() }
+        if (::lifecycleRegistry.isInitialized) {
+            lifecycleRegistry.currentState = Lifecycle.State.DESTROYED
+        }
+        cameraExecutor.shutdown()
+        (application as? DroidLinkApp)?.webRtcHost?.closeChannel("camera")
+        ServiceStateBus.updateCameraState(false)
+        ServiceStateBus.clearCameraFrame()
+        super.onDestroy()
+    }
+}

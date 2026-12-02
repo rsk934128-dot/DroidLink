@@ -1,0 +1,97 @@
+const crypto = require('crypto');
+const {
+  getJson,
+  setJson,
+  hashPassword,
+  verifyPassword,
+  signSession,
+  requireUser,
+  readJsonBody,
+  setSessionCookie,
+  clearSessionCookie,
+  normalizeEmail
+} = require('./_lib/store');
+
+module.exports = async function handler(req, res) {
+  const action = (req.query?.action || '').toLowerCase();
+
+  if (req.method === 'GET') {
+    const session = requireUser(req);
+    if (!session) {
+      return res.status(401).json({ error: 'Authentication required' });
+    }
+    const user = await getJson(`user:${session.email}`);
+    return res.status(200).json({
+      email: session.email,
+      displayName: user?.displayName || session.displayName || session.email.split('@')[0],
+      pairCode: user?.pairCode || session.pairCode || '482910'
+    });
+  }
+
+  if (req.method !== 'POST') {
+    return res.status(405).json({ error: 'Method not allowed' });
+  }
+
+  if (action === 'logout') {
+    clearSessionCookie(res);
+    return res.status(200).json({ ok: true });
+  }
+
+  const body = await readJsonBody(req);
+  const email = normalizeEmail(body.email);
+  const password = String(body.password || '');
+
+  if (action === 'register') {
+    if (!email || !email.includes('@') || !email.includes('.')) {
+      return res.status(400).json({ error: 'Valid Gmail address required' });
+    }
+    if (password.length < 6) {
+      return res.status(400).json({ error: 'Password must be at least 6 characters' });
+    }
+    const existing = await getJson(`user:${email}`);
+    if (existing) {
+      return res.status(400).json({ error: 'Account already exists for this Gmail' });
+    }
+    const displayName = String(body.name || '').trim() || email.split('@')[0];
+    const pairCode = String(crypto.randomInt(100000, 999999));
+    const user = {
+      email,
+      displayName,
+      passwordHash: hashPassword(password),
+      pairCode,
+      createdAt: Date.now()
+    };
+    await setJson(`user:${email}`, user);
+
+    const token = signSession({
+      email,
+      displayName,
+      pairCode,
+      exp: Date.now() + 1000 * 60 * 60 * 24 * 7
+    });
+    setSessionCookie(res, token, req);
+    return res.status(200).json({ token, email, displayName, pairCode });
+  }
+
+  if (action === 'login') {
+    const user = await getJson(`user:${email}`);
+    if (!user || !verifyPassword(password, user.passwordHash)) {
+      return res.status(401).json({ error: 'Invalid Gmail or password' });
+    }
+    const token = signSession({
+      email: user.email,
+      displayName: user.displayName,
+      pairCode: user.pairCode,
+      exp: Date.now() + 1000 * 60 * 60 * 24 * 7
+    });
+    setSessionCookie(res, token, req);
+    return res.status(200).json({
+      token,
+      email: user.email,
+      displayName: user.displayName,
+      pairCode: user.pairCode
+    });
+  }
+
+  return res.status(400).json({ error: 'Unknown auth action' });
+};

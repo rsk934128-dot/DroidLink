@@ -1,0 +1,370 @@
+package com.example.ui.screens
+
+import android.content.Intent
+import android.provider.Settings
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.CloudUpload
+import androidx.compose.material.icons.filled.Security
+import androidx.compose.material.icons.filled.Translate
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.dp
+import com.example.data.prefs.AppSettings
+import com.example.ui.LocalizedText
+import com.example.ui.PermissionSnapshot
+import com.example.ui.UiFeedback
+
+@Composable
+fun SettingsScreen(
+    strings: LocalizedText,
+    settings: AppSettings,
+    permissions: PermissionSnapshot,
+    feedback: UiFeedback,
+    onSaveConfig: (url: String, port: String, pin: String, vercelUrl: String, deviceName: String) -> Unit,
+    onTestConnection: (url: String, pin: String) -> Unit,
+    onToggleRequirePin: (Boolean) -> Unit,
+    onToggleAlwaysOn: (Boolean) -> Unit,
+    onToggleLanguage: () -> Unit,
+    onRequestPermissions: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val context = LocalContext.current
+    var urlInput by remember { mutableStateOf(settings.websiteUploadUrl) }
+    var vercelInput by remember { mutableStateOf(settings.vercelRelayUrl) }
+    var deviceNameInput by remember { mutableStateOf(settings.deviceName) }
+    var portInput by remember { mutableStateOf(settings.portalPort.toString()) }
+    var pinInput by remember { mutableStateOf(settings.pairingPin) }
+
+    LaunchedEffect(settings) {
+        if (urlInput.isEmpty() && settings.websiteUploadUrl.isNotEmpty()) {
+            urlInput = settings.websiteUploadUrl
+        }
+        if (vercelInput.isEmpty() && settings.vercelRelayUrl.isNotEmpty()) {
+            vercelInput = settings.vercelRelayUrl
+        }
+        if (deviceNameInput.isEmpty() && settings.deviceName.isNotEmpty()) {
+            deviceNameInput = settings.deviceName
+        }
+        portInput = settings.portalPort.toString()
+        pinInput = settings.pairingPin
+    }
+
+    Box(
+        modifier = modifier.fillMaxSize(),
+        contentAlignment = Alignment.TopCenter
+    ) {
+        LazyColumn(
+            modifier = Modifier
+                .widthIn(max = 680.dp)
+                .fillMaxSize(),
+            contentPadding = PaddingValues(16.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp)
+        ) {
+            // Website Upload & Portal Settings
+            item {
+                ConsoleCard(
+                    isActive = settings.websiteUploadUrl.isNotBlank(),
+                    accentColor = MaterialTheme.colorScheme.secondary
+                ) {
+                    CardSectionHeader(
+                        icon = Icons.Filled.CloudUpload,
+                        title = strings.settingsTitle,
+                        subtitle = strings.websiteEndpointHint,
+                        isActive = settings.websiteUploadUrl.isNotBlank(),
+                        activeLabel = "SET",
+                        inactiveLabel = "LOCAL",
+                        accentColor = MaterialTheme.colorScheme.secondary
+                    )
+
+                    OutlinedTextField(
+                        value = deviceNameInput,
+                        onValueChange = { deviceNameInput = it },
+                        label = { Text(strings.deviceNameLabel) },
+                        supportingText = {
+                            if (settings.deviceId.isNotBlank()) {
+                                Text("${strings.deviceIdLabel}: ${settings.deviceId}")
+                            }
+                        },
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("device_name_input")
+                    )
+
+                    OutlinedTextField(
+                        value = vercelInput,
+                        onValueChange = { vercelInput = it },
+                        label = { Text(strings.vercelUrlLabel) },
+                        placeholder = { Text(strings.vercelUrlHint) },
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("vercel_relay_url_input")
+                    )
+
+                    OutlinedTextField(
+                        value = urlInput,
+                        onValueChange = { urlInput = it },
+                        label = { Text(strings.websiteEndpointLabel) },
+                        placeholder = { Text(strings.websiteEndpointHint) },
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("website_url_input")
+                    )
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        OutlinedTextField(
+                            value = portInput,
+                            onValueChange = { portInput = it.filter(Char::isDigit).take(5) },
+                            label = { Text(strings.portalPortLabel) },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            singleLine = true,
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("portal_port_input")
+                        )
+                        OutlinedTextField(
+                            value = pinInput,
+                            onValueChange = { pinInput = it.filter(Char::isDigit).take(8) },
+                            label = { Text(strings.pairingPin) },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            singleLine = true,
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("pairing_pin_input")
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = strings.requirePinLabel,
+                            style = MaterialTheme.typography.bodyLarge,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Switch(
+                            checked = settings.requirePinForWebControl,
+                            onCheckedChange = onToggleRequirePin,
+                            modifier = Modifier.testTag("require_pin_switch")
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = strings.alwaysOnHostLabel,
+                                style = MaterialTheme.typography.bodyLarge
+                            )
+                            Text(
+                                text = strings.alwaysOnHostDesc,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Switch(
+                            checked = settings.keepAlwaysOn,
+                            onCheckedChange = onToggleAlwaysOn,
+                            modifier = Modifier.testTag("settings_always_on_switch")
+                        )
+                    }
+
+                    if (!feedback.testConnectionResult.isNullOrBlank()) {
+                        Text(
+                            text = feedback.testConnectionResult,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.secondary
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        FilledTonalButton(
+                            onClick = {
+                                val probeTarget = urlInput.ifBlank {
+                                    vercelInput.trim().trimEnd('/').takeIf { it.isNotBlank() }?.let { "$it/api/health" }.orEmpty()
+                                }
+                                onTestConnection(probeTarget, pinInput)
+                            },
+                            enabled = !feedback.isTestingConnection,
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .testTag("test_website_url_button")
+                        ) {
+                            if (feedback.isTestingConnection) {
+                                CircularProgressIndicator(modifier = Modifier.height(18.dp))
+                            } else {
+                                Text(strings.testConnection)
+                            }
+                        }
+                        Button(
+                            onClick = { onSaveConfig(urlInput, portInput, pinInput, vercelInput, deviceNameInput) },
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .testTag("save_settings_button")
+                        ) {
+                            Text(strings.saveSettings)
+                        }
+                    }
+                }
+            }
+
+            // Language Preference
+            item {
+                ConsoleCard {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Translate,
+                                contentDescription = strings.languageLabel,
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                            Text(
+                                text = strings.languageLabel,
+                                style = MaterialTheme.typography.bodyLarge
+                            )
+                        }
+                        FilledTonalButton(
+                            onClick = onToggleLanguage,
+                            modifier = Modifier
+                                .height(48.dp)
+                                .testTag("settings_language_button")
+                        ) {
+                            Text(if (settings.useBengaliUi) "বাংলা → EN" else "English → বাংলা")
+                        }
+                    }
+                }
+            }
+
+            // Permissions Checklist
+            item {
+                ConsoleCard(
+                    isActive = permissions.camera && permissions.microphone && permissions.accessibility
+                ) {
+                    CardSectionHeader(
+                        icon = Icons.Filled.Security,
+                        title = strings.permissionsTitle,
+                        subtitle = "Camera, Mic, Phone State, Notifications, Accessibility",
+                        isActive = permissions.camera && permissions.microphone,
+                        activeLabel = "OK",
+                        inactiveLabel = "CHECK"
+                    )
+
+                    PermissionRow("Camera (Remote Camera)", permissions.camera, strings)
+                    PermissionRow("Microphone (Call Recording)", permissions.microphone, strings)
+                    PermissionRow("Phone State (Auto Call Detect)", permissions.phoneState, strings)
+                    PermissionRow("Notifications (Session Status)", permissions.notifications, strings)
+                    PermissionRow("Accessibility (Screen Control)", permissions.accessibility, strings)
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Button(
+                            onClick = onRequestPermissions,
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .testTag("grant_runtime_permissions_button")
+                        ) {
+                            Text(strings.grantPermission)
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                context.startActivity(
+                                    Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).apply {
+                                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                    }
+                                )
+                            },
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .testTag("settings_accessibility_button")
+                        ) {
+                            Text("Accessibility")
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PermissionRow(
+    label: String,
+    granted: Boolean,
+    strings: LocalizedText
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodyMedium,
+            modifier = Modifier.weight(1f)
+        )
+        Spacer(modifier = Modifier.width(8.dp))
+        StatusPill(
+            text = if (granted) strings.granted else strings.missing,
+            active = granted,
+            accentColor = if (granted) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.tertiary
+        )
+    }
+}

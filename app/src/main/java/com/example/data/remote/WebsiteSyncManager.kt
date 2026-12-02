@@ -1,0 +1,207 @@
+package com.example.data.remote
+
+import android.content.Context
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
+import com.example.data.local.CallRecordingDao
+import com.example.data.model.CallRecordingEntity
+import com.example.data.model.SyncStatus
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.MultipartBody
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.asRequestBody
+import org.json.JSONObject
+import java.io.File
+import java.util.concurrent.TimeUnit
+
+sealed class UploadResult {
+    data class Success(val remoteUrl: String?, val responseCode: Int) : UploadResult()
+    data class Failure(val reason: String) : UploadResult()
+}
+
+class WebsiteSyncManager(
+    private val context: Context,
+    private val dao: CallRecordingDao
+) {
+    private val client = OkHttpClient.Builder()
+        .connectTimeout(20, TimeUnit.SECONDS)
+        .writeTimeout(90, TimeUnit.SECONDS)
+        .readTimeout(30, TimeUnit.SECONDS)
+        .build()
+
+    fun isNetworkAvailable(): Boolean {
+        val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+        val network = cm.activeNetwork ?: return false
+        val caps = cm.getNetworkCapabilities(network) ?: return false
+        return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+    }
+
+    suspend fun testEndpoint(url: String, token: String): Result<String> = withContext(Dispatchers.IO) {
+        if (url.isBlank()) {
+            return@withContext Result.failure(IllegalArgumentException("Website URL is empty"))
+        }
+        return@withContext try {
+            val request = Request.Builder()
+                .url(url)
+                .header("Authorization", "Bearer $token")
+                .header("X-DroidLink-Probe", "1")
+                .get()
+                .build()
+            client.newCall(request).execute().use { response ->
+                Result.success("HTTP ${response.code} ${response.message}")
+            }
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun uploadRecording(
+        recording: CallRecordingEntity,
+        websiteUrl: String,
+        token: String,
+        accountEmail: String = "",
+        deviceId: String = "",
+        deviceName: String = ""
+    ): UploadResult = withContext(Dispatchers.IO) {
+        if (websiteUrl.isBlank()) {
+            val updated = recording.copy(
+                syncStatus = SyncStatus.PENDING.name,
+                errorMessage = "Website upload URL not configured (available on Local Web Portal)"
+            )
+            dao.update(updated)
+            return@withContext UploadResult.Failure("Website upload URL not configured")
+        }
+
+        if (!isNetworkAvailable()) {
+            dao.update(
+                recording.copy(
+                    syncStatus = SyncStatus.PENDING.name,
+                    errorMessage = "Offline — queued for automatic upload"
+                )
+            )
+            return@withContext UploadResult.Failure("No active internet connection")
+        }
+
+        val audioFile = File(recording.filePath)
+        if (!audioFile.exists() || audioFile.length() == 0L) {
+            dao.update(
+                recording.copy(
+                    syncStatus = SyncStatus.FAILED.name,
+                    errorMessage = "Audio file missing or empty"
+                )
+            )
+            return@withContext UploadResult.Failure("Audio file missing")
+        }
+
+        dao.update(recording.copy(syncStatus = SyncStatus.UPLOADING.name, errorMessage = null))
+
+        return@withContext try {
+            val metadataJson = JSONObject().apply {
+                put("id", recording.id)
+                put("title", recording.title)
+                put("phoneNumber", recording.phoneNumber)
+                put("callMode", recording.callMode)
+                put("durationMs", recording.durationMs)
+                put("fileSizeBytes", audioFile.length())
+                put("createdAt", recording.createdAt)
+                if (deviceId.isNotBlank()) put("deviceId", deviceId)
+                if (deviceName.isNotBlank()) put("deviceName", deviceName)
+            }.toString()
+
+            val body = MultipartBody.Builder()
+                .setType(MultipartBody.FORM)
+                .addFormDataPart("metadata", metadataJson)
+                .addFormDataPart("callMode", recording.callMode)
+                .addFormDataPart("phoneNumber", recording.phoneNumber)
+                .addFormDataPart("durationMs", recording.durationMs.toString())
+                .addFormDataPart(
+                    "audio",
+                    audioFile.name,
+                    audioFile.asRequestBody("audio/mp4".toMediaType())
+                )
+                .build()
+
+            val request = Request.Builder()
+                .url(websiteUrl)
+                .header("Authorization", "Bearer $token")
+                .apply {
+                    if (accountEmail.isNotBlank()) header("X-DroidLink-Email", accountEmail)
+                    if (deviceId.isNotBlank()) header("X-DroidLink-Device-Id", deviceId)
+                }
+                .post(body)
+                .build()
+
+            client.newCall(request).execute().use { response ->
+                val rawBody = response.body?.string().orEmpty()
+                if (response.isSuccessful) {
+                    val parsedUrl = try {
+                        JSONObject(rawBody).optString("url").takeIf { it.isNotBlank() }
+                    } catch (_: Exception) {
+                        null
+                    }
+                    dao.update(
+                        recording.copy(
+                            syncStatus = SyncStatus.SYNCED.name,
+                            remoteUrl = parsedUrl ?: websiteUrl,
+                            errorMessage = null
+                        )
+                    )
+                    UploadResult.Success(parsedUrl ?: websiteUrl, response.code)
+                } else {
+                    val msg = "HTTP ${response.code}: ${rawBody.take(120).ifBlank { response.message }}"
+                    dao.update(
+                        recording.copy(
+                            syncStatus = SyncStatus.FAILED.name,
+                            errorMessage = msg,
+                            retryCount = recording.retryCount + 1
+                        )
+                    )
+                    UploadResult.Failure(msg)
+                }
+            }
+        } catch (e: Exception) {
+            val msg = e.localizedMessage ?: "Network upload failed"
+            dao.update(
+                recording.copy(
+                    syncStatus = SyncStatus.FAILED.name,
+                    errorMessage = msg,
+                    retryCount = recording.retryCount + 1
+                )
+            )
+            UploadResult.Failure(msg)
+        }
+    }
+
+    suspend fun syncPendingQueue(
+        websiteUrl: String,
+        token: String,
+        accountEmail: String = "",
+        deviceId: String = "",
+        deviceName: String = ""
+    ): Int {
+        if (websiteUrl.isBlank() || !isNetworkAvailable()) return 0
+        val pending = dao.getPendingOrFailed()
+        var syncedCount = 0
+        for (item in pending) {
+            if (uploadRecording(item, websiteUrl, token, accountEmail, deviceId, deviceName) is UploadResult.Success) {
+                syncedCount++
+            }
+        }
+        return syncedCount
+    }
+
+    fun registerNetworkAutoSync(onNetworkAvailable: () -> Unit): ConnectivityManager.NetworkCallback {
+        val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+        val callback = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) {
+                onNetworkAvailable()
+            }
+        }
+        cm.registerDefaultNetworkCallback(callback)
+        return callback
+    }
+}
