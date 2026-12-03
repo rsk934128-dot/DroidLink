@@ -1,4 +1,6 @@
-const { getJson, setJson, pushQueue, requireUser, readJsonBody } = require('./_lib/store');
+const { getJson, setJson, pushQueue, requireUser, readJsonBody } = require('../_lib/store');
+
+const ONLINE_WINDOW_MS = 35000;
 
 function cleanDeviceId(raw) {
   return String(raw || '').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 48);
@@ -23,7 +25,7 @@ module.exports = async function handler(req, res) {
   const devices = (await getJson(`devices:${session.email}`)) || [];
   if (!targetDeviceId) {
     const now = Date.now();
-    const online = devices.find((d) => now - Number(d.updatedAt || 0) < 18000);
+    const online = devices.find((d) => now - Number(d.updatedAt || 0) < ONLINE_WINDOW_MS);
     targetDeviceId = (online || devices[0])?.deviceId || 'default';
   }
 

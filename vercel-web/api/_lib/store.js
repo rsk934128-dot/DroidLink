@@ -4,10 +4,17 @@ const KV_URL = process.env.KV_REST_API_URL || process.env.UPSTASH_REDIS_REST_URL
 const KV_TOKEN = process.env.KV_REST_API_TOKEN || process.env.UPSTASH_REDIS_REST_TOKEN || '';
 
 const memStore = globalThis.__droidlinkMem || (globalThis.__droidlinkMem = new Map());
-const fallbackSecret = globalThis.__droidlinkSecret || (globalThis.__droidlinkSecret = crypto.randomBytes(32).toString('hex'));
 
 function getSessionSecret() {
-  return process.env.SESSION_SECRET || fallbackSecret;
+  if (process.env.SESSION_SECRET && process.env.SESSION_SECRET.trim()) {
+    return process.env.SESSION_SECRET.trim();
+  }
+  const seed =
+    process.env.VERCEL_PROJECT_ID ||
+    process.env.VERCEL_URL ||
+    process.env.KV_REST_API_URL ||
+    'droidlink-cloud-session-secret-v1';
+  return crypto.createHash('sha256').update(`droidlink:${seed}`).digest('hex');
 }
 
 function isKvEnabled() {
@@ -63,6 +70,14 @@ async function setJson(key, value, ttlSeconds = 0) {
     val: JSON.parse(serialized),
     exp: ttlSeconds > 0 ? Date.now() + ttlSeconds * 1000 : 0
   });
+}
+
+async function deleteJson(key) {
+  if (isKvEnabled()) {
+    await kvCmd(['DEL', key]);
+    return;
+  }
+  memStore.delete(key);
 }
 
 async function pushQueue(key, item, ttlSeconds = 120) {
@@ -136,6 +151,9 @@ function extractToken(req) {
   if (auth.toLowerCase().startsWith('bearer ')) {
     return auth.slice(7).trim();
   }
+  if (req.query && typeof req.query.token === 'string' && req.query.token.trim()) {
+    return req.query.token.trim();
+  }
   const cookie = req.headers.cookie || '';
   for (const part of cookie.split(';')) {
     const t = part.trim();
@@ -154,7 +172,16 @@ function requireUser(req) {
 }
 
 async function readJsonBody(req, maxBytes = 512 * 1024) {
-  if (req.body && typeof req.body === 'object') return req.body;
+  if (req.body && typeof req.body === 'object' && !Buffer.isBuffer(req.body)) {
+    return req.body;
+  }
+  if (typeof req.body === 'string' && req.body.length) {
+    try {
+      return JSON.parse(req.body);
+    } catch {
+      return {};
+    }
+  }
   const raw = await readRawBody(req, maxBytes);
   if (!raw.length) return {};
   try {
@@ -165,6 +192,8 @@ async function readJsonBody(req, maxBytes = 512 * 1024) {
 }
 
 function readRawBody(req, maxBytes = 4 * 1024 * 1024) {
+  if (Buffer.isBuffer(req.body)) return Promise.resolve(req.body);
+  if (typeof req.body === 'string') return Promise.resolve(Buffer.from(req.body));
   return new Promise((resolve, reject) => {
     const chunks = [];
     let total = 0;
@@ -207,6 +236,7 @@ module.exports = {
   isKvEnabled,
   getJson,
   setJson,
+  deleteJson,
   pushQueue,
   drainQueue,
   hashPassword,

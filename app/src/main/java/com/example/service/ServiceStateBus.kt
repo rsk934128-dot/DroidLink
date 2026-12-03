@@ -32,6 +32,7 @@ data class LiveSessionState(
     val webrtcRttMs: Long? = null,
     val vercelConnected: Boolean = false,
     val vercelRelayHost: String? = null,
+    val vercelStatusMessage: String? = null,
     val isMicExchangeActive: Boolean = false,
     val isMicMuted: Boolean = false,
     val isSpeakerphoneOn: Boolean = true,
@@ -155,8 +156,14 @@ object ServiceStateBus {
         _state.update { it.copy(webrtcRttMs = rttMs) }
     }
 
-    fun updateVercelRelayState(connected: Boolean, host: String?) {
-        _state.update { it.copy(vercelConnected = connected, vercelRelayHost = host) }
+    fun updateVercelRelayState(connected: Boolean, host: String?, statusMessage: String? = null) {
+        _state.update {
+            it.copy(
+                vercelConnected = connected,
+                vercelRelayHost = host,
+                vercelStatusMessage = statusMessage
+            )
+        }
     }
 
     fun updateMicExchangeState(active: Boolean, muted: Boolean? = null, speakerOn: Boolean? = null) {

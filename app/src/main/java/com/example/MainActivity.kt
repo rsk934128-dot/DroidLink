@@ -527,6 +527,9 @@ private fun DroidLinkAuthenticatedShell(
                         QrScannerScreen(
                             strings = strings,
                             hasCameraPermission = permissions.camera,
+                            initialEmail = settings.pairedAccountEmail.ifBlank { userEmail },
+                            initialPin = settings.pairingPin,
+                            initialVercelUrl = settings.vercelRelayUrl,
                             onRequestCameraPermission = {
                                 allRuntimePermissionsLauncher.launch(arrayOf(Manifest.permission.CAMERA))
                             },

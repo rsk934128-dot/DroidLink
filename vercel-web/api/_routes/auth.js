@@ -10,7 +10,7 @@ const {
   setSessionCookie,
   clearSessionCookie,
   normalizeEmail
-} = require('./_lib/store');
+} = require('../_lib/store');
 
 module.exports = async function handler(req, res) {
   const action = (req.query?.action || '').toLowerCase();
@@ -38,6 +38,43 @@ module.exports = async function handler(req, res) {
   }
 
   const body = await readJsonBody(req);
+
+  if (action === 'set-pin') {
+    const session = requireUser(req);
+    if (!session) {
+      return res.status(401).json({ error: 'Authentication required' });
+    }
+    const newPin = String(body.pairCode || '').replace(/\D/g, '').slice(0, 8);
+    if (newPin.length < 4) {
+      return res.status(400).json({ error: 'PIN must be at least 4 digits' });
+    }
+    const existing = (await getJson(`user:${session.email}`)) || {
+      email: session.email,
+      displayName: session.displayName || session.email.split('@')[0],
+      createdAt: Date.now()
+    };
+    const updatedUser = {
+      ...existing,
+      pairCode: newPin
+    };
+    await setJson(`user:${session.email}`, updatedUser);
+
+    const token = signSession({
+      email: updatedUser.email,
+      displayName: updatedUser.displayName,
+      pairCode: newPin,
+      exp: Date.now() + 1000 * 60 * 60 * 24 * 7
+    });
+    setSessionCookie(res, token, req);
+    return res.status(200).json({
+      ok: true,
+      token,
+      email: updatedUser.email,
+      displayName: updatedUser.displayName,
+      pairCode: newPin
+    });
+  }
+
   const email = normalizeEmail(body.email);
   const password = String(body.password || '');
 
@@ -53,7 +90,8 @@ module.exports = async function handler(req, res) {
       return res.status(400).json({ error: 'Account already exists for this Gmail' });
     }
     const displayName = String(body.name || '').trim() || email.split('@')[0];
-    const pairCode = String(crypto.randomInt(100000, 999999));
+    const requestedPin = String(body.pairCode || '').replace(/\D/g, '').slice(0, 8);
+    const pairCode = requestedPin.length >= 4 ? requestedPin : String(crypto.randomInt(100000, 999999));
     const user = {
       email,
       displayName,

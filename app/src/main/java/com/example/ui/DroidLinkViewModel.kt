@@ -157,6 +157,15 @@ class DroidLinkViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
+    private fun normalizeOriginUrl(raw: String): String {
+        val trimmed = raw.trim().trimEnd('/')
+        if (!trimmed.startsWith("http://") && !trimmed.startsWith("https://")) return trimmed
+        val uri = runCatching { android.net.Uri.parse(trimmed) }.getOrNull() ?: return trimmed
+        val scheme = uri.scheme ?: return trimmed
+        val authority = uri.authority ?: return trimmed
+        return "$scheme://$authority"
+    }
+
     fun authenticateWithGmailPassword(
         email: String,
         password: String,
@@ -166,7 +175,7 @@ class DroidLinkViewModel(application: Application) : AndroidViewModel(applicatio
         onResult: (Result<String>) -> Unit
     ) {
         val cleanEmail = email.trim().lowercase()
-        val cleanVercel = vercelUrl.trim().trimEnd('/')
+        val cleanVercel = normalizeOriginUrl(vercelUrl)
         val useBn = settings.value.useBengaliUi
 
         if (!cleanEmail.contains("@") || !cleanEmail.contains(".")) {
@@ -266,9 +275,7 @@ class DroidLinkViewModel(application: Application) : AndroidViewModel(applicatio
             }
 
             if (outcome.isSuccess) {
-                runCatching {
-                    if (!liveState.value.isPortalRunning) WebPortalService.start(app)
-                }
+                runCatching { WebPortalService.start(app) }
             }
             onResult(outcome)
         }
@@ -384,7 +391,7 @@ class DroidLinkViewModel(application: Application) : AndroidViewModel(applicatio
                 val uri = android.net.Uri.parse(trimmed)
                 val email = uri.getQueryParameter("email").orEmpty().trim().lowercase()
                 val code = uri.getQueryParameter("code").orEmpty().trim()
-                val url = uri.getQueryParameter("url").orEmpty().trim().trimEnd('/')
+                val url = normalizeOriginUrl(uri.getQueryParameter("url").orEmpty())
                 viewModelScope.launch {
                     if (email.isNotBlank()) repo.updatePairedAccountEmail(email)
                     if (code.isNotBlank()) repo.updatePin(code)
@@ -396,7 +403,7 @@ class DroidLinkViewModel(application: Application) : AndroidViewModel(applicatio
                             repo.updateWebsiteUrl("$url/api/recordings")
                         }
                     }
-                    if (!liveState.value.isPortalRunning) WebPortalService.start(app)
+                    runCatching { WebPortalService.start(app) }
                     ServiceStateBus.setLastWebEvent("QR Paired: ${email.ifBlank { "Website" }}")
                     showMessage("Connected to ${email.ifBlank { "Website" }}")
                 }
@@ -405,7 +412,7 @@ class DroidLinkViewModel(application: Application) : AndroidViewModel(applicatio
                 val json = org.json.JSONObject(trimmed)
                 val email = json.optString("email", "").trim().lowercase()
                 val code = json.optString("code", "").trim()
-                val url = json.optString("url", "").trim().trimEnd('/')
+                val url = normalizeOriginUrl(json.optString("url", ""))
                 viewModelScope.launch {
                     if (email.isNotBlank()) repo.updatePairedAccountEmail(email)
                     if (code.isNotBlank()) repo.updatePin(code)
@@ -413,16 +420,16 @@ class DroidLinkViewModel(application: Application) : AndroidViewModel(applicatio
                         repo.updateVercelRelayUrl(url)
                         repo.updateWebsiteUrl("$url/api/recordings")
                     }
-                    if (!liveState.value.isPortalRunning) WebPortalService.start(app)
+                    runCatching { WebPortalService.start(app) }
                     showMessage("Connected to ${email.ifBlank { "Website" }}")
                 }
                 true
             } else if (trimmed.startsWith("http://") || trimmed.startsWith("https://")) {
-                val clean = trimmed.trimEnd('/')
+                val clean = normalizeOriginUrl(trimmed)
                 viewModelScope.launch {
                     repo.updateVercelRelayUrl(clean)
                     repo.updateWebsiteUrl("$clean/api/recordings")
-                    if (!liveState.value.isPortalRunning) WebPortalService.start(app)
+                    runCatching { WebPortalService.start(app) }
                     showMessage("Vercel URL paired")
                 }
                 true
@@ -435,7 +442,7 @@ class DroidLinkViewModel(application: Application) : AndroidViewModel(applicatio
     fun connectManualPairing(email: String, pin: String, vercelUrl: String = "") {
         val cleanEmail = email.trim().lowercase()
         val cleanPin = pin.trim()
-        val cleanVercel = vercelUrl.trim().trimEnd('/')
+        val cleanVercel = normalizeOriginUrl(vercelUrl)
         if (!cleanEmail.contains("@")) {
             showMessage("Enter a valid Gmail address")
             return
@@ -449,7 +456,7 @@ class DroidLinkViewModel(application: Application) : AndroidViewModel(applicatio
                 repo.updateVercelRelayUrl(cleanVercel)
                 repo.updateWebsiteUrl("$cleanVercel/api/recordings")
             }
-            if (!liveState.value.isPortalRunning) WebPortalService.start(app)
+            runCatching { WebPortalService.start(app) }
             ServiceStateBus.setLastWebEvent("Paired: $cleanEmail")
             showMessage("Connected to $cleanEmail")
         }
@@ -467,7 +474,7 @@ class DroidLinkViewModel(application: Application) : AndroidViewModel(applicatio
             if (deviceName.isNotBlank()) {
                 repo.updateDeviceName(deviceName)
             }
-            val cleanVercel = vercelUrl.trim().trimEnd('/')
+            val cleanVercel = normalizeOriginUrl(vercelUrl)
             repo.updateVercelRelayUrl(cleanVercel)
             val resolvedUploadUrl = if (url.isBlank() && cleanVercel.isNotBlank()) {
                 "$cleanVercel/api/recordings"
@@ -477,6 +484,7 @@ class DroidLinkViewModel(application: Application) : AndroidViewModel(applicatio
             repo.updateWebsiteUrl(resolvedUploadUrl)
             portText.toIntOrNull()?.let { repo.updatePortalPort(it) }
             if (pinText.isNotBlank()) repo.updatePin(pinText)
+            runCatching { WebPortalService.start(app) }
             showMessage("Settings saved")
         }
     }
@@ -484,6 +492,7 @@ class DroidLinkViewModel(application: Application) : AndroidViewModel(applicatio
     fun regeneratePin() {
         viewModelScope.launch {
             val newPin = repo.regeneratePin()
+            runCatching { WebPortalService.start(app) }
             showMessage("New PIN: $newPin")
         }
     }

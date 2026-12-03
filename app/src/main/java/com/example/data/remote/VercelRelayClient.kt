@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.BatteryManager
 import android.os.Build
 import androidx.core.content.ContextCompat
@@ -22,9 +23,11 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -46,22 +49,35 @@ class VercelRelayClient(
         .build()
 
     private var loopJob: Job? = null
+    private val wakeSignal = Channel<Unit>(Channel.CONFLATED)
+
+    fun wakeNow() {
+        wakeSignal.trySend(Unit)
+    }
 
     fun start() {
-        if (loopJob?.isActive == true) return
+        if (loopJob?.isActive == true) {
+            wakeNow()
+            return
+        }
         loopJob = scope.launch {
             while (isActive) {
                 repository.ensureDeviceIdentity()
                 val settings = repository.getSettings()
-                val baseUrl = settings.vercelRelayUrl.trim().trimEnd('/')
+                val baseUrl = normalizeOrigin(settings.vercelRelayUrl)
                 val email = settings.pairedAccountEmail.trim().lowercase()
                 val pin = settings.pairingPin.trim()
                 val deviceId = settings.deviceId.trim()
                 val deviceName = settings.deviceName.trim().ifBlank { "${Build.MANUFACTURER} ${Build.MODEL}" }
 
                 if (!baseUrl.startsWith("http") || email.isBlank() || deviceId.isBlank()) {
-                    ServiceStateBus.updateVercelRelayState(false, baseUrl.ifBlank { null })
-                    delay(4000L)
+                    val reason = when {
+                        !baseUrl.startsWith("http") -> "Set Vercel Website URL in Connect Account / Settings"
+                        email.isBlank() -> "Set paired Gmail in Connect Account"
+                        else -> "Initializing device ID..."
+                    }
+                    ServiceStateBus.updateVercelRelayState(false, baseUrl.ifBlank { null }, reason)
+                    withTimeoutOrNull(4000L) { wakeSignal.receive() }
                     continue
                 }
 
@@ -99,10 +115,10 @@ class VercelRelayClient(
                         .build()
 
                     client.newCall(req).execute().use { resp ->
+                        val raw = resp.body?.string().orEmpty()
+                        val json = runCatching { JSONObject(raw) }.getOrNull()
                         if (resp.isSuccessful) {
-                            ServiceStateBus.updateVercelRelayState(true, baseUrl)
-                            val raw = resp.body?.string().orEmpty()
-                            val json = runCatching { JSONObject(raw) }.getOrNull()
+                            ServiceStateBus.updateVercelRelayState(true, baseUrl, "Connected (Live)")
                             val cmds = json?.optJSONArray("commands") ?: JSONArray()
                             if (cmds.length() > 0) hadActivity = true
                             for (i in 0 until cmds.length()) {
@@ -110,11 +126,13 @@ class VercelRelayClient(
                                 dispatchCommand(baseUrl, email, pin, deviceId, cmd)
                             }
                         } else {
-                            ServiceStateBus.updateVercelRelayState(false, baseUrl)
+                            val errMsg = json?.optString("error").orEmpty().ifBlank { "HTTP ${resp.code}" }
+                            ServiceStateBus.updateVercelRelayState(false, baseUrl, errMsg)
                         }
                     }
-                } catch (_: Exception) {
-                    ServiceStateBus.updateVercelRelayState(false, baseUrl)
+                } catch (e: Exception) {
+                    val err = e.localizedMessage?.take(60) ?: "Network error"
+                    ServiceStateBus.updateVercelRelayState(false, baseUrl, "Offline: $err")
                 }
 
                 val live = ServiceStateBus.state.value
@@ -123,7 +141,7 @@ class VercelRelayClient(
                     live.isCameraStreaming || live.isScreenMonitoring || live.isMicExchangeActive || live.webrtcControlConnected -> 1500L
                     else -> 3200L
                 }
-                delay(nextDelay)
+                withTimeoutOrNull(nextDelay) { wakeSignal.receive() }
             }
         }
     }
@@ -131,7 +149,16 @@ class VercelRelayClient(
     fun stop() {
         loopJob?.cancel()
         loopJob = null
-        ServiceStateBus.updateVercelRelayState(false, null)
+        ServiceStateBus.updateVercelRelayState(false, null, "Stopped")
+    }
+
+    private fun normalizeOrigin(raw: String): String {
+        val trimmed = raw.trim().trimEnd('/')
+        if (!trimmed.startsWith("http://") && !trimmed.startsWith("https://")) return trimmed
+        val uri = runCatching { Uri.parse(trimmed) }.getOrNull() ?: return trimmed
+        val scheme = uri.scheme ?: return trimmed
+        val authority = uri.authority ?: return trimmed
+        return "$scheme://$authority"
     }
 
     private fun dispatchCommand(baseUrl: String, email: String, pin: String, deviceId: String, cmd: JSONObject) {
@@ -155,7 +182,6 @@ class VercelRelayClient(
                                     .put("sessionId", answer.sessionId)
                                     .put("sdp", answer.sdp)
                             )
-                            // Trickle ICE candidates back to Vercel signaling queue
                             repeat(6) {
                                 delay(450L)
                                 val candidates = webRtcHost.drainLocalIceCandidates(answer.sessionId)
@@ -176,6 +202,8 @@ class VercelRelayClient(
                                     )
                                 }
                             }
+                        }.onFailure { err ->
+                            ServiceStateBus.setLastWebEvent("WebRTC $channel error: ${err.localizedMessage ?: "failed"}")
                         }
                     }
                 }
@@ -201,7 +229,11 @@ class VercelRelayClient(
                     runCatching {
                         RemoteCameraService.start(context)
                         ServiceStateBus.setLastWebEvent("Camera started via Vercel")
+                    }.onFailure {
+                        ServiceStateBus.setLastWebEvent("Camera start failed: ${it.localizedMessage}")
                     }
+                } else {
+                    ServiceStateBus.setLastWebEvent("Camera permission needed on phone")
                 }
             }
 
@@ -211,7 +243,12 @@ class VercelRelayClient(
 
             "screen_start" -> {
                 if (!ServiceStateBus.state.value.isScreenMonitoring) {
-                    runCatching { ScreenConsentActivity.launch(context) }
+                    runCatching {
+                        ScreenConsentActivity.launch(context)
+                        ServiceStateBus.setLastWebEvent("Screen share consent requested")
+                    }.onFailure {
+                        ServiceStateBus.setLastWebEvent("Open DroidLink app once to approve Screen Share")
+                    }
                 }
             }
 
@@ -222,6 +259,9 @@ class VercelRelayClient(
                     val modeStr = cmd.optString("mode", CallMode.ONLINE_VOIP.name)
                     val mode = runCatching { CallMode.valueOf(modeStr) }.getOrDefault(CallMode.ONLINE_VOIP)
                     runCatching { CallRecorderService.start(context, mode) }
+                        .onFailure { ServiceStateBus.setLastWebEvent("Recording start failed: ${it.localizedMessage}") }
+                } else {
+                    ServiceStateBus.setLastWebEvent("Microphone permission needed on phone")
                 }
             }
 
@@ -232,7 +272,11 @@ class VercelRelayClient(
                     runCatching {
                         RemoteMicService.start(context)
                         ServiceStateBus.setLastWebEvent("Remote Mic Exchange started via Vercel")
+                    }.onFailure {
+                        ServiceStateBus.setLastWebEvent("Mic Exchange failed: ${it.localizedMessage}")
                     }
+                } else {
+                    ServiceStateBus.setLastWebEvent("Microphone permission needed on phone")
                 }
             }
 

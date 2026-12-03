@@ -442,11 +442,18 @@ fun DashboardScreen(
                                         color = MaterialTheme.colorScheme.onPrimaryContainer
                                     )
                                 }
-                                if (settings.vercelRelayUrl.isNotBlank()) {
+                                if (settings.vercelRelayUrl.isNotBlank() || !liveState.vercelStatusMessage.isNullOrBlank()) {
+                                    val relayStatus = liveState.vercelStatusMessage
+                                        ?: if (liveState.vercelConnected) "LIVE" else "SYNCING"
                                     Text(
-                                        text = "Vercel: ${settings.vercelRelayUrl} • ${if (liveState.vercelConnected) "LIVE" else "SYNCING"}",
+                                        text = if (settings.vercelRelayUrl.isNotBlank()) {
+                                            "Vercel: ${settings.vercelRelayUrl} • $relayStatus"
+                                        } else {
+                                            "Vercel: $relayStatus"
+                                        },
                                         style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onPrimaryContainer
+                                        color = if (liveState.vercelConnected) MaterialTheme.colorScheme.onPrimaryContainer
+                                        else MaterialTheme.colorScheme.error
                                     )
                                 }
                                 Text(

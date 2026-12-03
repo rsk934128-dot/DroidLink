@@ -65,6 +65,9 @@ import java.util.concurrent.Executors
 fun QrScannerScreen(
     strings: LocalizedText,
     hasCameraPermission: Boolean,
+    initialEmail: String = "",
+    initialPin: String = "",
+    initialVercelUrl: String = "",
     onRequestCameraPermission: () -> Unit,
     onQrScanned: (String) -> Unit,
     onManualPair: (email: String, pin: String, vercelUrl: String) -> Unit,
@@ -77,9 +80,9 @@ fun QrScannerScreen(
     val lifecycleOwner = LocalLifecycleOwner.current
     var showQrCamera by remember { mutableStateOf(false) }
     var alreadyDetected by remember { mutableStateOf(false) }
-    var emailInput by remember { mutableStateOf("") }
-    var pinInput by remember { mutableStateOf("") }
-    var vercelUrlInput by remember { mutableStateOf("") }
+    var emailInput by remember(initialEmail) { mutableStateOf(initialEmail) }
+    var pinInput by remember(initialPin) { mutableStateOf(initialPin) }
+    var vercelUrlInput by remember(initialVercelUrl) { mutableStateOf(initialVercelUrl) }
 
     val cameraExecutor = remember { Executors.newSingleThreadExecutor() }
     val barcodeScanner = remember {

@@ -353,11 +353,19 @@
               </div>
               <div>
                 <div class="card-sub" data-i18n="lblPairCode">পেয়ারিং কোড (PIN)</div>
-                <strong id="qrPairCode" style="font-family:monospace; font-size:1.35rem; letter-spacing:3px; color:var(--cyan);">------</strong>
+                <div class="btn-row" style="margin-top:4px;">
+                  <strong id="qrPairCode" style="font-family:monospace; font-size:1.35rem; letter-spacing:3px; color:var(--cyan);">------</strong>
+                  <input id="pinOverrideInput" type="text" inputmode="numeric" maxlength="8" placeholder="PIN (e.g. 482910)" style="width:140px; padding:6px 10px; font-size:0.84rem;" />
+                  <button type="button" class="cyan-btn" onclick="updateWebsitePin()" data-i18n="btnMatchPin">PIN মেলান</button>
+                </div>
               </div>
               <div>
                 <div class="card-sub">Vercel Cloud URL</div>
-                <strong id="vercelOriginText" style="font-family:monospace; font-size:0.9rem; color:var(--text);">--</strong>
+                <div class="btn-row" style="margin-top:4px;">
+                  <strong id="vercelOriginText" style="font-family:monospace; font-size:0.9rem; color:var(--text);">--</strong>
+                  <button type="button" onclick="copyVercelUrl()" data-i18n="btnCopyOrigin">URL কপি</button>
+                  <button type="button" class="primary" onclick="pollStatus(true)" data-i18n="btnCheckConn">↻ সংযোগ দেখুন</button>
+                </div>
               </div>
               <p class="card-sub" data-i18n="qrGuide">
                 ১. মোবাইলে DroidLink অ্যাপ খুলুন → "QR স্ক্যান করে কানেক্ট" এ ট্যাপ করুন।
@@ -513,6 +521,7 @@
               <div class="card-title" data-i18n="devTitle">ডিভাইস ও Vercel হোস্টিং স্ট্যাটাস</div>
               <div class="card-sub" data-i18n="devSub">মোবাইল হোস্ট ও WebRTC সংযোগের বিস্তারিত অবস্থা</div>
             </div>
+            <button type="button" class="cyan-btn" onclick="pollStatus(true)" data-i18n="btnCheckConn">↻ সংযোগ দেখুন</button>
           </div>
           <div class="diag-grid" id="diagGrid"></div>
         </div>
@@ -611,7 +620,10 @@
         tileCamTitle: 'রিমোট ক্যামেরা স্টুডিও',
         tileCamDesc: 'সামনে/পেছনে ক্যামেরা, লাইভ ভিডিও ও ফ্ল্যাশ',
         tileMicTitle: 'মাইক্রোফোন ও কল রেকর্ড',
-        tileMicDesc: 'টু-ওয়ে অডিও এক্সচেঞ্জ ও কল রেকর্ডিং শুনুন'
+        tileMicDesc: 'টু-ওয়ে অডিও এক্সচেঞ্জ ও কল রেকর্ডিং শুনুন',
+        btnMatchPin: 'PIN মেলান',
+        btnCopyOrigin: 'URL কপি',
+        btnCheckConn: '↻ সংযোগ দেখুন'
       },
       en: {
         tabPair: 'QR Connect & Account',
@@ -672,13 +684,17 @@
         tileCamTitle: 'Remote Camera Studio',
         tileCamDesc: 'Stream front/back camera video & toggle flash',
         tileMicTitle: 'Microphone & Call Archive',
-        tileMicDesc: 'Two-way live audio exchange & call recordings'
+        tileMicDesc: 'Two-way live audio exchange & call recordings',
+        btnMatchPin: 'Match PIN',
+        btnCopyOrigin: 'Copy URL',
+        btnCheckConn: '↻ Check Status'
       }
     };
 
+    const TOKEN_STORAGE_KEY = 'droidlink_auth_token';
     let lang = 'bn';
     let authMode = 'login';
-    let authToken = '';
+    let authToken = localStorage.getItem(TOKEN_STORAGE_KEY) || '';
     let dragStart = null;
     let allRecordings = [];
     let lastRttMs = null;
@@ -763,6 +779,7 @@
         return;
       }
       authToken = data.token || '';
+      if (authToken) localStorage.setItem(TOKEN_STORAGE_KEY, authToken);
       onSignedIn(data);
     }
 
@@ -772,6 +789,8 @@
       document.getElementById('accountPill').textContent = user.email;
       document.getElementById('qrAccountEmail').textContent = user.email;
       document.getElementById('qrPairCode').textContent = user.pairCode || '------';
+      const pinInput = document.getElementById('pinOverrideInput');
+      if (pinInput && !pinInput.value) pinInput.value = user.pairCode || '';
       document.getElementById('vercelOriginText').textContent = window.location.origin;
       loadQrCode();
       pollStatus();
@@ -793,10 +812,47 @@
       }
     }
 
+    async function updateWebsitePin() {
+      const input = document.getElementById('pinOverrideInput');
+      const cleaned = (input?.value || '').replace(/\D/g, '').slice(0, 8);
+      if (cleaned.length < 4) {
+        showToast(lang === 'bn' ? 'কমপক্ষে ৪ সংখ্যার PIN লিখুন' : 'Enter at least a 4-digit PIN');
+        return;
+      }
+      const res = await fetch('/api/auth?action=set-pin', {
+        method: 'POST',
+        headers: authHeaders(),
+        body: JSON.stringify({ pairCode: cleaned })
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        showToast(data.error || 'Failed to update PIN');
+        return;
+      }
+      if (data.token) {
+        authToken = data.token;
+        localStorage.setItem(TOKEN_STORAGE_KEY, authToken);
+      }
+      document.getElementById('qrPairCode').textContent = data.pairCode || cleaned;
+      input.value = data.pairCode || cleaned;
+      await loadQrCode();
+      showToast(lang === 'bn' ? `ওয়েবসাইট PIN আপডেট হয়েছে: ${cleaned}` : `Website PIN updated: ${cleaned}`);
+    }
+
+    function copyVercelUrl() {
+      const origin = document.getElementById('vercelOriginText').textContent || window.location.origin;
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(origin).then(() => showToast('Copied: ' + origin)).catch(() => showToast(origin));
+      } else {
+        showToast(origin);
+      }
+    }
+
     async function logout() {
       closeAllPeers();
       await fetch('/api/auth?action=logout', { method: 'POST', headers: authHeaders() }).catch(() => {});
       authToken = '';
+      localStorage.removeItem(TOKEN_STORAGE_KEY);
       document.getElementById('logoutBtn').style.display = 'none';
       document.getElementById('authModal').classList.add('visible');
     }
@@ -812,6 +868,8 @@
         body: JSON.stringify(payload)
       });
       if (res.status === 401) {
+        authToken = '';
+        localStorage.removeItem(TOKEN_STORAGE_KEY);
         document.getElementById('authModal').classList.add('visible');
         return;
       }
@@ -1212,7 +1270,23 @@
       if (!devices.length) {
         const empty = document.createElement('div');
         empty.className = 'empty-box';
-        empty.textContent = 'Scan the QR code above from one or more Android phones to manage them here.';
+        empty.style.maxWidth = '100%';
+        empty.style.textAlign = 'left';
+        const curEmail = document.getElementById('qrAccountEmail').textContent || '--';
+        const curPin = document.getElementById('qrPairCode').textContent || '------';
+        const curUrl = document.getElementById('vercelOriginText').textContent || window.location.origin;
+        const h = document.createElement('strong');
+        h.style.color = '#fbbf24';
+        h.textContent = lang === 'bn'
+          ? 'এখনও কোনো মোবাইল ডিভাইস থেকে সংকেত (Heartbeat) আসেনি'
+          : 'Waiting for first heartbeat from your Android phone';
+        const p = document.createElement('p');
+        p.style.marginTop = '8px';
+        p.textContent = lang === 'bn'
+          ? `ফোনের DroidLink অ্যাপে "অ্যাকাউন্ট কানেক্ট করুন" বাটনে গিয়ে QR স্ক্যান করুন অথবা ম্যানুয়ালি বসান — Gmail: ${curEmail} • PIN: ${curPin} • Vercel URL: ${curUrl}`
+          : `Open DroidLink on your phone → tap "Connect Account" → scan the QR above or enter Gmail: ${curEmail} • PIN: ${curPin} • Vercel URL: ${curUrl}`;
+        empty.appendChild(h);
+        empty.appendChild(p);
         grid.appendChild(empty);
         return;
       }
@@ -1285,18 +1359,35 @@
       });
     }
 
-    async function pollStatus() {
+    async function pollStatus(manual = false) {
       try {
         const qs = selectedDeviceId ? `&deviceId=${encodeURIComponent(selectedDeviceId)}` : '';
         const res = await fetch('/api/device?action=status' + qs, { headers: authHeaders() });
-        if (res.status === 401) return;
+        if (res.status === 401) {
+          if (authToken) {
+            authToken = '';
+            localStorage.removeItem(TOKEN_STORAGE_KEY);
+          }
+          document.getElementById('authModal').classList.add('visible');
+          return;
+        }
         const data = await res.json();
 
         knownDevices = data.devices || [];
         if (data.activeDeviceId) {
           selectedDeviceId = data.activeDeviceId;
         }
+        if (data.pairCode) {
+          document.getElementById('qrPairCode').textContent = data.pairCode;
+        }
         renderFleet(knownDevices, selectedDeviceId);
+        if (manual) {
+          showToast(
+            data.online
+              ? (lang === 'bn' ? 'মোবাইল ডিভাইস অনলাইন ও সংযুক্ত!' : 'Mobile device is Online & Connected!')
+              : (lang === 'bn' ? 'অপেক্ষা করছে: ফোনে Vercel URL ও PIN সেট করুন' : 'Waiting: set Vercel URL & PIN on phone')
+          );
+        }
 
         if (data.signals && data.signals.length) {
           await handleIncomingSignals(data.signals);
@@ -1439,7 +1530,8 @@
         return;
       }
       filtered.forEach(item => {
-        const audioUrl = `/api/recordings?action=audio&id=${encodeURIComponent(item.id)}`;
+        const tokenQs = authToken ? `&token=${encodeURIComponent(authToken)}` : '';
+        const audioUrl = `/api/recordings?action=audio&id=${encodeURIComponent(item.id)}${tokenQs}`;
         const card = document.createElement('div');
         card.className = 'rec-card';
         const head = document.createElement('div');
@@ -1470,7 +1562,13 @@
 
     // Boot session check
     fetch('/api/auth', { headers: authHeaders() })
-      .then(r => r.ok ? r.json() : null)
+      .then(r => {
+        if (r.status === 401 && authToken) {
+          authToken = '';
+          localStorage.removeItem(TOKEN_STORAGE_KEY);
+        }
+        return r.ok ? r.json() : null;
+      })
       .then(user => { if (user && user.email) onSignedIn(user); })
       .catch(() => {});
 

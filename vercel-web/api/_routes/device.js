@@ -1,24 +1,41 @@
 const {
   getJson,
   setJson,
+  deleteJson,
   pushQueue,
   drainQueue,
   requireUser,
   readJsonBody,
   normalizeEmail,
   isKvEnabled
-} = require('./_lib/store');
+} = require('../_lib/store');
 
-const ONLINE_WINDOW_MS = 18000;
+const ONLINE_WINDOW_MS = 35000;
 const REGISTRY_TTL_SEC = 60 * 60 * 24 * 7;
 
 async function verifyDeviceAuth(email, pin) {
-  if (!email || !pin) return false;
+  if (!email || !pin) {
+    return { ok: false, code: 'MISSING_CREDENTIALS', message: 'Missing Gmail or Pairing PIN' };
+  }
   const user = await getJson(`user:${email}`);
   if (user) {
-    return user.pairCode === pin;
+    if (user.pairCode === pin) {
+      return { ok: true };
+    }
+    return {
+      ok: false,
+      code: 'PIN_MISMATCH',
+      message: 'Pairing PIN mismatch — match the 6-digit PIN shown on Website'
+    };
   }
-  return !isKvEnabled() && pin.length >= 4;
+  if (!isKvEnabled() && pin.length >= 4) {
+    return { ok: true };
+  }
+  return {
+    ok: false,
+    code: 'ACCOUNT_NOT_FOUND',
+    message: 'Account not registered on this Website yet'
+  };
 }
 
 function cleanDeviceId(raw) {
@@ -64,10 +81,14 @@ module.exports = async function handler(req, res) {
       ? now - Number(activeStatus.updatedAt || 0) < ONLINE_WINDOW_MS
       : false;
 
+    const user = await getJson(`user:${session.email}`);
+
     return res.status(200).json({
       online,
       activeDeviceId,
+      pairCode: user?.pairCode || session.pairCode || '482910',
       storageMode: isKvEnabled() ? 'vercel-kv' : 'memory',
+      serverTime: now,
       device: activeStatus,
       devices,
       signals
@@ -82,8 +103,9 @@ module.exports = async function handler(req, res) {
       ? auth.slice(7).trim()
       : String(body.pairCode || '').trim();
 
-    if (!(await verifyDeviceAuth(email, pin))) {
-      return res.status(401).json({ error: 'Invalid device Gmail or Pairing PIN' });
+    const check = await verifyDeviceAuth(email, pin);
+    if (!check.ok) {
+      return res.status(401).json({ error: check.message, errorCode: check.code });
     }
 
     const deviceId = cleanDeviceId(req.headers['x-droidlink-device-id'] || body.deviceId);
@@ -129,8 +151,9 @@ module.exports = async function handler(req, res) {
       ? auth.slice(7).trim()
       : String(body.pairCode || '').trim();
 
-    if (!(await verifyDeviceAuth(email, pin))) {
-      return res.status(401).json({ error: 'Invalid device credentials' });
+    const check = await verifyDeviceAuth(email, pin);
+    if (!check.ok) {
+      return res.status(401).json({ error: check.message, errorCode: check.code });
     }
 
     const deviceId = cleanDeviceId(req.headers['x-droidlink-device-id'] || body.deviceId);
@@ -152,7 +175,7 @@ module.exports = async function handler(req, res) {
     const existing = (await getJson(`devices:${session.email}`)) || [];
     const filtered = existing.filter((d) => d.deviceId !== targetId);
     await setJson(`devices:${session.email}`, filtered, REGISTRY_TTL_SEC);
-    await setJson(`status:${session.email}:${targetId}`, null, 1);
+    await deleteJson(`status:${session.email}:${targetId}`);
     return res.status(200).json({ ok: true, removed: targetId, devicesCount: filtered.length });
   }
 

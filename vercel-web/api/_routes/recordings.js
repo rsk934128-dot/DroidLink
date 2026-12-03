@@ -6,7 +6,7 @@ const {
   readRawBody,
   normalizeEmail,
   isKvEnabled
-} = require('./_lib/store');
+} = require('../_lib/store');
 
 function parseMultipart(buffer, contentType) {
   const match = /boundary=([^;]+)/i.exec(contentType || '');

@@ -129,9 +129,15 @@ fun PortalScreen(
                                     color = MaterialTheme.colorScheme.primary
                                 )
                             }
-                            if (settings.vercelRelayUrl.isNotBlank()) {
+                            if (settings.vercelRelayUrl.isNotBlank() || !liveState.vercelStatusMessage.isNullOrBlank()) {
+                                val relayStatus = liveState.vercelStatusMessage
+                                    ?: if (liveState.vercelConnected) "CONNECTED" else "CONNECTING..."
                                 Text(
-                                    text = "Vercel Cloud: ${settings.vercelRelayUrl} (${if (liveState.vercelConnected) "CONNECTED" else "CONNECTING..."})",
+                                    text = if (settings.vercelRelayUrl.isNotBlank()) {
+                                        "Vercel Cloud: ${settings.vercelRelayUrl} ($relayStatus)"
+                                    } else {
+                                        "Vercel Cloud: $relayStatus"
+                                    },
                                     style = MaterialTheme.typography.labelMedium,
                                     color = if (liveState.vercelConnected) MaterialTheme.colorScheme.primary
                                     else MaterialTheme.colorScheme.tertiary

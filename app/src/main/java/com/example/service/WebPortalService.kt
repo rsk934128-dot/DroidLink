@@ -55,13 +55,18 @@ class WebPortalService : Service() {
                 explicitlyStopped = false
                 val app = application as DroidLinkApp
                 val port = runBlocking { app.repository.getSettings().portalPort }
-                val server = webServer ?: LocalWebPortalServer(this, app.repository, app.webRtcHost).also {
-                    webServer = it
-                }
-                val url = try {
-                    server.start(port)
-                } catch (_: Exception) {
-                    server.start(port + 1)
+                val existingServer = webServer
+                val url = if (existingServer != null) {
+                    ServiceStateBus.state.value.portalUrl ?: "http://${ServiceStateBus.state.value.localIpAddress}:$port"
+                } else {
+                    val server = LocalWebPortalServer(this, app.repository, app.webRtcHost).also {
+                        webServer = it
+                    }
+                    try {
+                        server.start(port)
+                    } catch (_: Exception) {
+                        server.start(port + 1)
+                    }
                 }
                 val relay = vercelRelay ?: VercelRelayClient(this, app.repository, app.webRtcHost).also {
                     vercelRelay = it

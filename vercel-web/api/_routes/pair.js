@@ -1,4 +1,4 @@
-const { getJson, requireUser } = require('./_lib/store');
+const { getJson, requireUser } = require('../_lib/store');
 
 module.exports = async function handler(req, res) {
   const session = requireUser(req);
