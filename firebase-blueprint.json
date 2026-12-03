@@ -1,0 +1,137 @@
+{
+  "entities": {
+    "CloudDeviceRecord": {
+      "title": "CloudDeviceRecord",
+      "description": "Paired Android host device profile and telemetry summary synced to Firestore",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID"
+        },
+        "deviceName": {
+          "type": "string",
+          "description": "User-facing device alias"
+        },
+        "deviceModel": {
+          "type": "string",
+          "description": "Hardware manufacturer and model"
+        },
+        "androidVersion": {
+          "type": "string",
+          "description": "Android OS version string"
+        },
+        "online": {
+          "type": "boolean",
+          "description": "Whether the host device is online"
+        },
+        "batteryPercent": {
+          "type": "integer",
+          "description": "Current battery percentage (0-100)"
+        },
+        "accessibilityReady": {
+          "type": "boolean",
+          "description": "Whether remote Accessibility control is enabled"
+        },
+        "vercelUrl": {
+          "type": "string",
+          "description": "Optional Vercel Cloud Console URL"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when device was first registered (FieldValue.serverTimestamp())"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when device record was last updated (FieldValue.serverTimestamp())"
+        }
+      },
+      "required": [
+        "userId",
+        "deviceName",
+        "deviceModel",
+        "androidVersion",
+        "online",
+        "batteryPercent",
+        "accessibilityReady",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "CloudRecordingLog": {
+      "title": "CloudRecordingLog",
+      "description": "Call recording metadata and sync state mirrored to Firestore per user",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID"
+        },
+        "deviceId": {
+          "type": "string",
+          "description": "Source Android device identifier"
+        },
+        "deviceName": {
+          "type": "string",
+          "description": "Source Android device alias"
+        },
+        "title": {
+          "type": "string",
+          "description": "Recording title or label"
+        },
+        "callMode": {
+          "type": "string",
+          "enum": ["OFFLINE_GSM", "ONLINE_VOIP"],
+          "description": "Call recording source mode"
+        },
+        "durationMs": {
+          "type": "integer",
+          "description": "Recording duration in milliseconds"
+        },
+        "fileSizeBytes": {
+          "type": "integer",
+          "description": "Audio file size in bytes"
+        },
+        "syncStatus": {
+          "type": "string",
+          "enum": ["PENDING", "SYNCED", "FAILED"],
+          "description": "Upload sync status with remote website"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when recording entry was created (FieldValue.serverTimestamp())"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when recording entry was last updated (FieldValue.serverTimestamp())"
+        }
+      },
+      "required": [
+        "userId",
+        "deviceId",
+        "deviceName",
+        "title",
+        "callMode",
+        "durationMs",
+        "fileSizeBytes",
+        "syncStatus",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}/devices/{deviceId}": {
+      "schema": { "$ref": "#/entities/CloudDeviceRecord" },
+      "description": "Per-user paired Android devices and live status summaries"
+    },
+    "/users/{userId}/recordings/{recordingId}": {
+      "schema": { "$ref": "#/entities/CloudRecordingLog" },
+      "description": "Per-user call recording cloud metadata logs"
+    }
+  }
+}

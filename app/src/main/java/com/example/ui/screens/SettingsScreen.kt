@@ -9,21 +9,29 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Logout
+import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.CloudUpload
+import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Translate
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -37,8 +45,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.prefs.AppSettings
+import com.example.data.remote.CloudDeviceRecord
+import com.example.data.remote.CloudUiState
 import com.example.ui.LocalizedText
 import com.example.ui.PermissionSnapshot
 import com.example.ui.UiFeedback
@@ -49,6 +60,12 @@ fun SettingsScreen(
     settings: AppSettings,
     permissions: PermissionSnapshot,
     feedback: UiFeedback,
+    firebaseEmail: String = "",
+    firebaseDisplayName: String = "",
+    cloudDevicesState: CloudUiState<List<CloudDeviceRecord>> = CloudUiState.Loading,
+    cloudRecordingsCount: Int = 0,
+    onRemoveCloudDevice: (String) -> Unit = {},
+    onFirebaseSignOut: () -> Unit = {},
     onSaveConfig: (url: String, port: String, pin: String, vercelUrl: String, deviceName: String) -> Unit,
     onTestConnection: (url: String, pin: String) -> Unit,
     onToggleRequirePin: (Boolean) -> Unit,
@@ -89,6 +106,141 @@ fun SettingsScreen(
             contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
+            // Firebase Cloud & Google Account
+            item {
+                ConsoleCard(
+                    isActive = firebaseEmail.isNotBlank(),
+                    accentColor = MaterialTheme.colorScheme.primary
+                ) {
+                    CardSectionHeader(
+                        icon = Icons.Filled.CloudDone,
+                        title = strings.firebaseCloudTitle,
+                        subtitle = if (firebaseEmail.isNotBlank()) {
+                            "${strings.firebaseSignedInAs}: $firebaseEmail"
+                        } else {
+                            strings.cloudSyncLoading
+                        },
+                        isActive = cloudDevicesState is CloudUiState.Success,
+                        activeLabel = strings.cloudSyncActive,
+                        inactiveLabel = "SYNC",
+                        accentColor = MaterialTheme.colorScheme.primary
+                    )
+
+                    if (firebaseDisplayName.isNotBlank() || cloudRecordingsCount > 0) {
+                        Text(
+                            text = buildString {
+                                if (firebaseDisplayName.isNotBlank()) append("$firebaseDisplayName • ")
+                                append("${strings.cloudRecordingsCountLabel}: $cloudRecordingsCount")
+                            },
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+
+                    Text(
+                        text = strings.cloudFleetTitle,
+                        style = MaterialTheme.typography.labelLarge
+                    )
+
+                    when (cloudDevicesState) {
+                        is CloudUiState.Loading -> {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                                Text(
+                                    text = strings.cloudSyncLoading,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                        is CloudUiState.Error -> {
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = MaterialTheme.colorScheme.errorContainer,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(
+                                    text = cloudDevicesState.message,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onErrorContainer,
+                                    modifier = Modifier.padding(10.dp)
+                                )
+                            }
+                        }
+                        is CloudUiState.Success -> {
+                            cloudDevicesState.data.forEach { dev ->
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = dev.deviceName,
+                                                style = MaterialTheme.typography.bodyLarge,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Text(
+                                                text = "${dev.deviceModel} • Android ${dev.androidVersion} • ${dev.batteryPercent}%",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                        StatusPill(
+                                            text = if (dev.online) strings.onlineBadge else strings.offlineBadge,
+                                            active = dev.online
+                                        )
+                                        if (dev.id.isNotBlank() && dev.id != settings.deviceId) {
+                                            IconButton(
+                                                onClick = { onRemoveCloudDevice(dev.id) },
+                                                modifier = Modifier
+                                                    .size(48.dp)
+                                                    .testTag("remove_cloud_device_${dev.id}")
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Filled.DeleteOutline,
+                                                    contentDescription = strings.cloudRemoveDeviceDesc,
+                                                    tint = MaterialTheme.colorScheme.error
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    OutlinedButton(
+                        onClick = onFirebaseSignOut,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("firebase_sign_out_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.Logout,
+                            contentDescription = strings.firebaseSignOutBtn,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(strings.firebaseSignOutBtn)
+                    }
+                }
+            }
+
             // Website Upload & Portal Settings
             item {
                 ConsoleCard(

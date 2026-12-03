@@ -5,6 +5,7 @@ import android.app.Activity
 import android.content.Context
 import android.content.pm.PackageManager
 import android.media.projection.MediaProjectionManager
+import android.os.BatteryManager
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -44,32 +45,47 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import androidx.credentials.CredentialManager
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
 import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import com.example.data.auth.authStateFlow
+import com.example.data.auth.signOutFromGoogle
 import com.example.data.model.CallMode
+import com.example.data.remote.CloudUiState
+import com.example.data.remote.FirebaseCloudRepository
 import com.example.ui.AppStrings
+import com.example.ui.CloudSyncViewModel
 import com.example.ui.DroidLinkViewModel
+import com.example.ui.screens.AuthScreen
 import com.example.ui.screens.DashboardScreen
 import com.example.ui.screens.PortalScreen
 import com.example.ui.screens.QrScannerScreen
 import com.example.ui.screens.RecordingsScreen
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.theme.DroidLinkTheme
+import com.google.firebase.Firebase
+import com.google.firebase.auth.auth
+import com.google.firebase.firestore.FirebaseFirestore
 
 object Routes {
     const val ROUTE_DASHBOARD = "dashboard"
@@ -99,21 +115,116 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun DroidLinkRoot(viewModel: DroidLinkViewModel = viewModel()) {
+    val settings by viewModel.settings.collectAsStateWithLifecycle()
+    val currentUser by Firebase.auth.authStateFlow()
+        .collectAsStateWithLifecycle(initialValue = Firebase.auth.currentUser)
+
+    val user = currentUser
+    if (user == null) {
+        AuthScreen(
+            useBengali = settings.useBengaliUi,
+            onToggleLanguage = { viewModel.toggleLanguage() },
+            onAuthSuccess = {}
+        )
+    } else {
+        key(user.uid) {
+            DroidLinkAuthenticatedShell(
+                viewModel = viewModel,
+                userId = user.uid,
+                userEmail = user.email.orEmpty(),
+                userDisplayName = user.displayName.orEmpty()
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun DroidLinkAuthenticatedShell(
+    viewModel: DroidLinkViewModel,
+    userId: String,
+    userEmail: String,
+    userDisplayName: String
+) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val navController = rememberNavController()
     val snackbarHostState = remember { SnackbarHostState() }
+    val coroutineScope = rememberCoroutineScope()
+    val credentialManager = remember(context) { CredentialManager.create(context) }
+
+    val cloudViewModel: CloudSyncViewModel = viewModel(
+        key = userId,
+        factory = viewModelFactory {
+            initializer {
+                val app = checkNotNull(this[APPLICATION_KEY])
+                val db = FirebaseFirestore.getInstance(app.getString(R.string.firestore_database_id))
+                CloudSyncViewModel(FirebaseCloudRepository(db), userId)
+            }
+        }
+    )
 
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val liveState by viewModel.liveState.collectAsStateWithLifecycle()
     val recordings by viewModel.recordings.collectAsStateWithLifecycle()
     val permissions by viewModel.permissions.collectAsStateWithLifecycle()
     val feedback by viewModel.feedback.collectAsStateWithLifecycle()
+    val cloudDevicesState by cloudViewModel.devicesState.collectAsStateWithLifecycle()
+    val cloudRecordingsState by cloudViewModel.recordingsState.collectAsStateWithLifecycle()
+    val lastSyncError by cloudViewModel.lastSyncError.collectAsStateWithLifecycle()
 
     val strings = AppStrings.forLang(settings.useBengaliUi)
+
+    val batteryPct = remember(liveState.isPortalRunning, permissions.accessibility) {
+        runCatching {
+            val bm = context.getSystemService(Context.BATTERY_SERVICE) as? BatteryManager
+            bm?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)
+                ?.takeIf { it in 0..100 }
+                ?: 100
+        }.getOrDefault(100)
+    }
+    val deviceModel = remember { "${Build.MANUFACTURER} ${Build.MODEL}".trim() }
+    val androidVersion = remember { Build.VERSION.RELEASE ?: Build.VERSION.SDK_INT.toString() }
+
+    LaunchedEffect(
+        userId,
+        settings.deviceId,
+        settings.deviceName,
+        settings.vercelRelayUrl,
+        permissions.accessibility,
+        liveState.isPortalRunning
+    ) {
+        if (settings.deviceId.isNotBlank()) {
+            cloudViewModel.syncCurrentDevice(
+                deviceId = settings.deviceId,
+                deviceName = settings.deviceName,
+                deviceModel = deviceModel,
+                androidVersion = androidVersion,
+                online = liveState.isPortalRunning || liveState.isOnline,
+                batteryPercent = batteryPct,
+                accessibilityReady = permissions.accessibility,
+                vercelUrl = settings.vercelRelayUrl
+            )
+        }
+    }
+
+    LaunchedEffect(userId, recordings, settings.deviceId, settings.deviceName) {
+        if (settings.deviceId.isNotBlank() && recordings.isNotEmpty()) {
+            cloudViewModel.syncRecordingsMetadata(
+                recordings = recordings,
+                deviceId = settings.deviceId,
+                deviceName = settings.deviceName
+            )
+        }
+    }
+
+    LaunchedEffect(lastSyncError) {
+        lastSyncError?.let { err ->
+            snackbarHostState.showSnackbar(err)
+        }
+    }
 
     // Refresh permission and accessibility status whenever user returns to app
     DisposableEffect(lifecycleOwner) {
@@ -500,11 +611,23 @@ fun DroidLinkRoot(viewModel: DroidLinkViewModel = viewModel()) {
                     }
 
                     composable(Routes.ROUTE_SETTINGS) {
+                        val cloudRecordingsCount = (cloudRecordingsState as? CloudUiState.Success)
+                            ?.data?.size ?: 0
                         SettingsScreen(
                             strings = strings,
                             settings = settings,
                             permissions = permissions,
                             feedback = feedback,
+                            firebaseEmail = userEmail,
+                            firebaseDisplayName = userDisplayName,
+                            cloudDevicesState = cloudDevicesState,
+                            cloudRecordingsCount = cloudRecordingsCount,
+                            onRemoveCloudDevice = { devId ->
+                                cloudViewModel.removeCloudDevice(devId)
+                            },
+                            onFirebaseSignOut = {
+                                signOutFromGoogle(credentialManager, coroutineScope)
+                            },
                             onSaveConfig = { url, port, pin, vercelUrl, deviceName ->
                                 viewModel.saveWebsiteConfig(url, port, pin, vercelUrl, deviceName)
                             },

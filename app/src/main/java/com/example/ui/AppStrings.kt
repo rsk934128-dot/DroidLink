@@ -87,7 +87,15 @@ data class LocalizedText(
     val restrictedGuideSteps: String,
     val openAppInfoRestrictedBtn: String,
     val openAccessibilityStepBtn: String,
-    val restrictedHowToBtn: String
+    val restrictedHowToBtn: String,
+    val firebaseCloudTitle: String,
+    val firebaseSignedInAs: String,
+    val firebaseSignOutBtn: String,
+    val cloudFleetTitle: String,
+    val cloudSyncActive: String,
+    val cloudSyncLoading: String,
+    val cloudRemoveDeviceDesc: String,
+    val cloudRecordingsCountLabel: String
 )
 
 object AppStrings {
@@ -178,7 +186,15 @@ object AppStrings {
         restrictedGuideSteps = "১. আগে Accessibility পেজে গিয়ে DroidLink Remote Control-এ একবার ট্যাপ করুন।\n২. 'Restricted setting' দেখালে OK চেপে নিচের 'App Info (আনলক)' বাটনে ট্যাপ করুন।\n৩. App Info-এর উপরে ডানপাশে ⋮ (৩ ডট) মেনু থেকে 'Allow restricted settings' দিন।\n৪. এরপর আবার Accessibility-তে গিয়ে DroidLink Remote Control চালু করুন।",
         openAppInfoRestrictedBtn = "১. App Info (আনলক)",
         openAccessibilityStepBtn = "২. Accessibility চালু",
-        restrictedHowToBtn = "Restricted setting সমাধান দেখুন"
+        restrictedHowToBtn = "Restricted setting সমাধান দেখুন",
+        firebaseCloudTitle = "Firebase ক্লাউড ও Google অ্যাকাউন্ট",
+        firebaseSignedInAs = "সাইন ইন করা আছে",
+        firebaseSignOutBtn = "সাইন আউট",
+        cloudFleetTitle = "ক্লাউড সিঙ্ক করা ডিভাইসসমূহ",
+        cloudSyncActive = "লাইভ সিঙ্ক",
+        cloudSyncLoading = "ক্লাউড থেকে লোড হচ্ছে...",
+        cloudRemoveDeviceDesc = "ডিভাইস সরান",
+        cloudRecordingsCountLabel = "ক্লাউড রেকর্ডিং লগ"
     )
 
     val english = LocalizedText(
@@ -268,7 +284,15 @@ object AppStrings {
         restrictedGuideSteps = "1. First open Accessibility and tap DroidLink Remote Control once.\n2. If 'Restricted setting' appears, press OK and tap '1. App Info (Unlock)' below.\n3. On App Info, tap the top-right ⋮ (3-dot) menu → 'Allow restricted settings'.\n4. Return to Accessibility and turn ON DroidLink Remote Control.",
         openAppInfoRestrictedBtn = "1. App Info (Unlock)",
         openAccessibilityStepBtn = "2. Accessibility",
-        restrictedHowToBtn = "Fix 'Restricted setting' guide"
+        restrictedHowToBtn = "Fix 'Restricted setting' guide",
+        firebaseCloudTitle = "Firebase Cloud & Google Account",
+        firebaseSignedInAs = "Signed in as",
+        firebaseSignOutBtn = "Sign Out",
+        cloudFleetTitle = "Cloud Synced Devices",
+        cloudSyncActive = "LIVE SYNC",
+        cloudSyncLoading = "Loading cloud fleet...",
+        cloudRemoveDeviceDesc = "Remove device",
+        cloudRecordingsCountLabel = "Cloud Recording Logs"
     )
 
     fun forLang(useBengali: Boolean): LocalizedText = if (useBengali) bengali else english
