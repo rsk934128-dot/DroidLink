@@ -20,25 +20,29 @@ class RemoteMicService : Service() {
         const val ACTION_STOP = "com.example.action.MIC_STOP"
         const val ACTION_TOGGLE_MUTE = "com.example.action.MIC_TOGGLE_MUTE"
         const val ACTION_TOGGLE_SPEAKER = "com.example.action.MIC_TOGGLE_SPEAKER"
+        const val EXTRA_FROM_BRIDGE = "extra_from_bridge"
 
-        fun start(context: Context) {
-            val intent = Intent(context, RemoteMicService::class.java).apply { action = ACTION_START }
+        fun start(context: Context, fromBridge: Boolean = false) {
+            val intent = Intent(context, RemoteMicService::class.java).apply {
+                action = ACTION_START
+                putExtra(EXTRA_FROM_BRIDGE, fromBridge)
+            }
             ContextCompat.startForegroundService(context, intent)
         }
 
         fun stop(context: Context) {
             val intent = Intent(context, RemoteMicService::class.java).apply { action = ACTION_STOP }
-            context.startService(intent)
+            runCatching { context.startService(intent) }
         }
 
         fun toggleMute(context: Context) {
             val intent = Intent(context, RemoteMicService::class.java).apply { action = ACTION_TOGGLE_MUTE }
-            context.startService(intent)
+            runCatching { context.startService(intent) }
         }
 
         fun toggleSpeaker(context: Context) {
             val intent = Intent(context, RemoteMicService::class.java).apply { action = ACTION_TOGGLE_SPEAKER }
-            context.startService(intent)
+            runCatching { context.startService(intent) }
         }
     }
 
@@ -71,17 +75,23 @@ class RemoteMicService : Service() {
                 if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO)
                     != PackageManager.PERMISSION_GRANTED
                 ) {
+                    ServiceStateBus.updateMicExchangeState(active = false)
+                    ServiceStateBus.setLastWebEvent("Microphone permission missing on phone")
                     stopSelf()
                     return START_NOT_STICKY
                 }
-                startForegroundInternal()
+                val fromBridge = intent.getBooleanExtra(EXTRA_FROM_BRIDGE, false)
+                if (!startForegroundInternal(fromBridge)) {
+                    stopSelf()
+                    return START_NOT_STICKY
+                }
                 startMicExchange()
             }
         }
         return START_NOT_STICKY
     }
 
-    private fun startForegroundInternal() {
+    private fun startForegroundInternal(fromBridge: Boolean): Boolean {
         val stopIntent = Intent(this, RemoteMicService::class.java).apply { action = ACTION_STOP }
         val notification = NotificationHelper.buildSessionNotification(
             context = this,
@@ -90,30 +100,53 @@ class RemoteMicService : Service() {
             stopIntent = stopIntent,
             requestCode = NotificationHelper.NOTIF_ID_REMOTE_MIC
         )
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            startForeground(
-                NotificationHelper.NOTIF_ID_REMOTE_MIC,
-                notification,
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
-            )
-        } else {
-            startForeground(NotificationHelper.NOTIF_ID_REMOTE_MIC, notification)
+        return try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                startForeground(
+                    NotificationHelper.NOTIF_ID_REMOTE_MIC,
+                    notification,
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
+                )
+            } else {
+                startForeground(NotificationHelper.NOTIF_ID_REMOTE_MIC, notification)
+            }
+            true
+        } catch (e: Exception) {
+            ServiceStateBus.updateMicExchangeState(active = false)
+            if (!fromBridge) {
+                RemoteBridgeActivity.onBackgroundBlocked(
+                    context = applicationContext,
+                    action = RemoteBridgeActivity.ACTION_MIC,
+                    title = "DroidLink Remote Mic Ready",
+                    text = "Tap here to start Remote Mic Exchange on Android 14+",
+                    event = "Android 14+ blocked background Mic — tap DroidLink notification or enable Accessibility"
+                )
+            } else {
+                ServiceStateBus.setLastWebEvent("Mic foreground error: ${e.localizedMessage ?: e.javaClass.simpleName}")
+            }
+            false
         }
     }
 
     private fun startMicExchange() {
-        val am = getSystemService(Context.AUDIO_SERVICE) as AudioManager
-        audioManager = am
-        previousAudioMode = am.mode
-        am.mode = AudioManager.MODE_IN_COMMUNICATION
-        applyAudioRouting(speakerOn)
+        try {
+            val am = getSystemService(Context.AUDIO_SERVICE) as AudioManager
+            audioManager = am
+            previousAudioMode = am.mode
+            am.mode = AudioManager.MODE_IN_COMMUNICATION
+            applyAudioRouting(speakerOn)
 
-        val host = (application as? DroidLinkApp)?.webRtcHost
-        host?.ensureInitialized()
-        host?.setMicMuted(micMuted)
+            val host = (application as? DroidLinkApp)?.webRtcHost
+            host?.ensureInitialized()
+            host?.setMicMuted(micMuted)
 
-        ServiceStateBus.updateMicExchangeState(active = true, muted = micMuted, speakerOn = speakerOn)
-        ServiceStateBus.setLastWebEvent("Remote Mic Exchange active")
+            ServiceStateBus.updateMicExchangeState(active = true, muted = micMuted, speakerOn = speakerOn)
+            ServiceStateBus.setLastWebEvent("Remote Mic Exchange active")
+        } catch (e: Exception) {
+            ServiceStateBus.updateMicExchangeState(active = false)
+            ServiceStateBus.setLastWebEvent("Mic setup error: ${e.localizedMessage ?: e.javaClass.simpleName}")
+            stopSelf()
+        }
     }
 
     private fun applyAudioRouting(useSpeaker: Boolean) {

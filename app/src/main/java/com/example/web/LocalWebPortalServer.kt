@@ -16,6 +16,7 @@ import com.example.data.auth.AuthSession
 import com.example.data.model.CallMode
 import com.example.data.repository.DroidLinkRepository
 import com.example.service.CallRecorderService
+import com.example.service.RemoteBridgeActivity
 import com.example.service.RemoteCameraService
 import com.example.service.RemoteControlAccessibilityService
 import com.example.service.RemoteMicService
@@ -138,6 +139,7 @@ class LocalWebPortalServer(
                 val rawTarget = parts[1]
                 val pathAndQuery = rawTarget.split("?", limit = 2)
                 val path = pathAndQuery[0]
+                val query = pathAndQuery.getOrNull(1).orEmpty()
 
                 val headers = mutableMapOf<String, String>()
                 while (true) {
@@ -166,6 +168,34 @@ class LocalWebPortalServer(
 
                 if (method == "GET" && (path == "/" || path == "/index.html")) {
                     sendResponse(output, 200, "text/html; charset=utf-8", cachedHtml)
+                    return
+                }
+
+                if (method == "GET" && path.startsWith("/images/")) {
+                    val fileName = path.removePrefix("/images/")
+                    val allowed = setOf(
+                        "droidlink-logo.jpg",
+                        "droidlink-hero.jpg",
+                        "remote-screen.jpg",
+                        "remote-camera.jpg",
+                        "remote-mic.jpg"
+                    )
+                    if (fileName in allowed) {
+                        val imgBytes = runCatching {
+                            context.assets.open("images/$fileName").use { it.readBytes() }
+                        }.getOrNull()
+                        if (imgBytes != null) {
+                            sendResponse(
+                                output = output,
+                                code = 200,
+                                contentType = "image/jpeg",
+                                bytes = imgBytes,
+                                extraHeaders = listOf("Cache-Control: public, max-age=3600")
+                            )
+                            return
+                        }
+                    }
+                    sendJson(output, 404, JSONObject().put("error", "Image not found"))
                     return
                 }
 
@@ -228,7 +258,7 @@ class LocalWebPortalServer(
                     }
 
                     method == "POST" && path == "/api/auth/logout" -> {
-                        val token = extractSessionToken(headers)
+                        val token = extractSessionToken(headers, query)
                         repository.authManager.logout(token)
                         sendResponse(
                             output = output,
@@ -242,7 +272,7 @@ class LocalWebPortalServer(
                 }
 
                 // Enforce session authentication on all protected routes
-                val session = authenticateRequest(method, headers)
+                val session = authenticateRequest(method, headers, query)
                 if (session == null) {
                     sendJson(output, 401, JSONObject().put("error", "Authentication required"))
                     return
@@ -404,21 +434,25 @@ class LocalWebPortalServer(
 
                     method == "POST" && path == "/api/camera/start" -> {
                         if (!hasPerm(Manifest.permission.CAMERA)) {
+                            ServiceStateBus.setLastWebEvent("Camera permission not granted on mobile")
                             sendJson(output, 403, JSONObject().put("error", "Camera permission not granted on mobile"))
                         } else {
-                            try {
-                                RemoteCameraService.start(context)
+                            ServiceStateBus.setLastWebEvent("Starting Remote Camera...")
+                            RemoteBridgeActivity.launchViaBridgeOrDirect(
+                                context = context,
+                                action = RemoteBridgeActivity.ACTION_CAMERA
+                            )
+                            val ready = awaitServiceCondition(1500L) {
+                                ServiceStateBus.state.value.isCameraStreaming
+                            }
+                            if (ready) {
                                 ServiceStateBus.setLastWebEvent("Camera started by ${session.email}")
                                 sendJson(output, 200, JSONObject().put("message", "Remote Camera started"))
-                            } catch (e: Exception) {
-                                sendJson(
-                                    output,
-                                    409,
-                                    JSONObject().put(
-                                        "error",
-                                        "Android OS requires app in foreground or active camera session (${e.javaClass.simpleName})"
-                                    )
-                                )
+                            } else {
+                                val reason = ServiceStateBus.state.value.lastWebEvent
+                                    ?.takeIf { !it.startsWith("Starting") }
+                                    ?: "Tap the DroidLink notification on your phone (or enable Accessibility Service) to start Camera"
+                                sendJson(output, 409, JSONObject().put("error", reason))
                             }
                         }
                     }
@@ -433,16 +467,23 @@ class LocalWebPortalServer(
                         if (ServiceStateBus.state.value.isScreenMonitoring) {
                             sendJson(output, 200, JSONObject().put("message", "Screen Monitor already active"))
                         } else {
-                            try {
-                                ScreenConsentActivity.launch(context)
+                            val openedImmediately = ScreenConsentActivity.launch(context)
+                            if (openedImmediately) {
                                 ServiceStateBus.setLastWebEvent("Screen share prompt opened on device")
                                 sendJson(
                                     output,
                                     200,
                                     JSONObject().put("message", "Screen share prompt opened on mobile device")
                                 )
-                            } catch (e: Exception) {
-                                sendJson(output, 409, JSONObject().put("error", "Unable to open consent prompt: ${e.message}"))
+                            } else {
+                                sendJson(
+                                    output,
+                                    409,
+                                    JSONObject().put(
+                                        "error",
+                                        "Tap the DroidLink notification at the top of your phone to approve Screen Share (or enable Accessibility Service)"
+                                    )
+                                )
                             }
                         }
                     }
@@ -455,6 +496,7 @@ class LocalWebPortalServer(
 
                     method == "POST" && path == "/api/recording/start" -> {
                         if (!hasPerm(Manifest.permission.RECORD_AUDIO)) {
+                            ServiceStateBus.setLastWebEvent("Microphone permission not granted on mobile")
                             sendJson(output, 403, JSONObject().put("error", "Microphone permission not granted on mobile"))
                         } else {
                             val json = runCatching {
@@ -462,19 +504,23 @@ class LocalWebPortalServer(
                             }.getOrNull()
                             val modeStr = json?.optString("mode") ?: CallMode.ONLINE_VOIP.name
                             val mode = runCatching { CallMode.valueOf(modeStr) }.getOrDefault(CallMode.ONLINE_VOIP)
-                            try {
-                                CallRecorderService.start(context, mode)
+                            ServiceStateBus.setLastWebEvent("Starting Call Recording...")
+                            RemoteBridgeActivity.launchViaBridgeOrDirect(
+                                context = context,
+                                action = RemoteBridgeActivity.ACTION_RECORDING,
+                                callMode = mode.name
+                            )
+                            val ready = awaitServiceCondition(1300L) {
+                                ServiceStateBus.state.value.isCallRecording
+                            }
+                            if (ready) {
                                 ServiceStateBus.setLastWebEvent("Call recording started from Web")
                                 sendJson(output, 200, JSONObject().put("message", "Recording started ($mode)"))
-                            } catch (e: Exception) {
-                                sendJson(
-                                    output,
-                                    409,
-                                    JSONObject().put(
-                                        "error",
-                                        "Android OS background mic restriction (${e.javaClass.simpleName})."
-                                    )
-                                )
+                            } else {
+                                val reason = ServiceStateBus.state.value.lastWebEvent
+                                    ?.takeIf { !it.startsWith("Starting") }
+                                    ?: "Tap the DroidLink notification on your phone (or enable Accessibility Service) to start Recording"
+                                sendJson(output, 409, JSONObject().put("error", reason))
                             }
                         }
                     }
@@ -487,21 +533,25 @@ class LocalWebPortalServer(
 
                     method == "POST" && path == "/api/mic/start" -> {
                         if (!hasPerm(Manifest.permission.RECORD_AUDIO)) {
+                            ServiceStateBus.setLastWebEvent("Microphone permission not granted on mobile")
                             sendJson(output, 403, JSONObject().put("error", "Microphone permission not granted on mobile"))
                         } else {
-                            try {
-                                RemoteMicService.start(context)
+                            ServiceStateBus.setLastWebEvent("Starting Remote Mic Exchange...")
+                            RemoteBridgeActivity.launchViaBridgeOrDirect(
+                                context = context,
+                                action = RemoteBridgeActivity.ACTION_MIC
+                            )
+                            val ready = awaitServiceCondition(1300L) {
+                                ServiceStateBus.state.value.isMicExchangeActive
+                            }
+                            if (ready) {
                                 ServiceStateBus.setLastWebEvent("Remote Mic Exchange started by ${session.email}")
                                 sendJson(output, 200, JSONObject().put("message", "Remote Mic Exchange started"))
-                            } catch (e: Exception) {
-                                sendJson(
-                                    output,
-                                    409,
-                                    JSONObject().put(
-                                        "error",
-                                        "Android OS background mic restriction (${e.javaClass.simpleName})."
-                                    )
-                                )
+                            } else {
+                                val reason = ServiceStateBus.state.value.lastWebEvent
+                                    ?.takeIf { !it.startsWith("Starting") }
+                                    ?: "Tap the DroidLink notification on your phone (or enable Accessibility Service) to start Mic"
+                                sendJson(output, 409, JSONObject().put("error", reason))
                             }
                         }
                     }
@@ -716,7 +766,16 @@ class LocalWebPortalServer(
         }
     }
 
-    private fun extractSessionToken(headers: Map<String, String>): String? {
+    private fun awaitServiceCondition(maxWaitMs: Long, predicate: () -> Boolean): Boolean {
+        val deadline = System.currentTimeMillis() + maxWaitMs
+        while (System.currentTimeMillis() < deadline) {
+            if (predicate()) return true
+            runBlocking { delay(90L) }
+        }
+        return predicate()
+    }
+
+    private fun extractSessionToken(headers: Map<String, String>, query: String): String? {
         val auth = headers["authorization"]
         if (auth != null && auth.startsWith("Bearer ", ignoreCase = true)) {
             return auth.substring(7).trim()
@@ -728,16 +787,27 @@ class LocalWebPortalServer(
                 return trimmed.removePrefix("droidlink_sid=").trim()
             }
         }
+        if (query.isNotBlank()) {
+            for (kv in query.split('&')) {
+                val idx = kv.indexOf('=')
+                if (idx > 0 && kv.substring(0, idx) == "token") {
+                    val decoded = runCatching {
+                        java.net.URLDecoder.decode(kv.substring(idx + 1), "UTF-8")
+                    }.getOrNull()
+                    if (!decoded.isNullOrBlank()) return decoded.trim()
+                }
+            }
+        }
         return null
     }
 
-    private fun authenticateRequest(method: String, headers: Map<String, String>): AuthSession? {
+    private fun authenticateRequest(method: String, headers: Map<String, String>, query: String): AuthSession? {
         val authHeader = headers["authorization"]
         val hasBearer = authHeader != null && authHeader.startsWith("Bearer ", ignoreCase = true)
         if (method != "GET" && !hasBearer && headers["x-requested-with"] != "DroidLink") {
             return null
         }
-        val token = extractSessionToken(headers)
+        val token = extractSessionToken(headers, query)
         return repository.authManager.validateToken(token)
     }
 

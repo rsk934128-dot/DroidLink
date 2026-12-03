@@ -1,0 +1,185 @@
+package com.example.service
+
+import android.app.Activity
+import android.content.Context
+import android.content.Intent
+import android.os.Build
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import com.example.data.model.CallMode
+
+class RemoteBridgeActivity : ComponentActivity() {
+
+    companion object {
+        const val ACTION_CAMERA = "camera"
+        const val ACTION_MIC = "mic"
+        const val ACTION_RECORDING = "rec"
+        const val ACTION_SCREEN = "screen"
+
+        private const val EXTRA_TARGET_ACTION = "extra_target_action"
+        private const val EXTRA_CALL_MODE = "extra_call_mode"
+        private const val EXTRA_PHONE_NUMBER = "extra_phone_number"
+
+        fun createIntent(
+            context: Context,
+            action: String,
+            callMode: String? = null,
+            phoneNumber: String = ""
+        ): Intent {
+            return Intent(context, RemoteBridgeActivity::class.java).apply {
+                addFlags(
+                    Intent.FLAG_ACTIVITY_NEW_TASK or
+                        Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                        Intent.FLAG_ACTIVITY_NO_ANIMATION
+                )
+                putExtra(EXTRA_TARGET_ACTION, action)
+                if (!callMode.isNullOrBlank()) putExtra(EXTRA_CALL_MODE, callMode)
+                if (phoneNumber.isNotBlank()) putExtra(EXTRA_PHONE_NUMBER, phoneNumber)
+            }
+        }
+
+        fun launchViaBridgeOrDirect(
+            context: Context,
+            action: String,
+            callMode: String? = null,
+            phoneNumber: String = ""
+        ) {
+            val appContext = context.applicationContext
+            if (ServiceStateBus.state.value.isAppInForeground) {
+                startDirectService(appContext, action, callMode, phoneNumber, fromBridge = false)
+                return
+            }
+
+            val a11y = RemoteControlAccessibilityService.instance
+            if (a11y != null) {
+                val launched = runCatching {
+                    a11y.startActivity(createIntent(appContext, action, callMode, phoneNumber))
+                }.isSuccess
+                if (launched) return
+            }
+
+            // Try direct start (works on Android <=13 or active grace windows); service handles FGS fallback safely
+            startDirectService(appContext, action, callMode, phoneNumber, fromBridge = false)
+        }
+
+        fun startDirectService(
+            context: Context,
+            action: String,
+            callMode: String? = null,
+            phoneNumber: String = "",
+            fromBridge: Boolean = false
+        ) {
+            when (action) {
+                ACTION_CAMERA -> {
+                    runCatching {
+                        RemoteCameraService.start(context, fromBridge = fromBridge)
+                    }.onFailure { err ->
+                        onBackgroundBlocked(
+                            context = context,
+                            action = ACTION_CAMERA,
+                            title = "DroidLink Camera Ready",
+                            text = "Tap here to start Remote Camera stream on Android 14+",
+                            event = "Camera blocked in background (${err.javaClass.simpleName}) — tap DroidLink notification or enable Accessibility"
+                        )
+                    }
+                }
+                ACTION_MIC -> {
+                    runCatching {
+                        RemoteMicService.start(context, fromBridge = fromBridge)
+                    }.onFailure { err ->
+                        onBackgroundBlocked(
+                            context = context,
+                            action = ACTION_MIC,
+                            title = "DroidLink Remote Mic Ready",
+                            text = "Tap here to start Remote Mic Exchange on Android 14+",
+                            event = "Mic blocked in background (${err.javaClass.simpleName}) — tap DroidLink notification or enable Accessibility"
+                        )
+                    }
+                }
+                ACTION_RECORDING -> {
+                    val mode = runCatching {
+                        CallMode.valueOf(callMode ?: CallMode.ONLINE_VOIP.name)
+                    }.getOrDefault(CallMode.ONLINE_VOIP)
+                    runCatching {
+                        CallRecorderService.start(context, mode, phoneNumber, fromBridge = fromBridge)
+                    }.onFailure { err ->
+                        onBackgroundBlocked(
+                            context = context,
+                            action = ACTION_RECORDING,
+                            title = "DroidLink Recorder Ready",
+                            text = "Tap here to start Call Recording on Android 14+",
+                            callMode = mode.name,
+                            event = "Recording blocked in background (${err.javaClass.simpleName}) — tap DroidLink notification"
+                        )
+                    }
+                }
+            }
+        }
+
+        fun onBackgroundBlocked(
+            context: Context,
+            action: String,
+            title: String,
+            text: String,
+            callMode: String? = null,
+            event: String
+        ) {
+            ServiceStateBus.setLastWebEvent(event)
+            NotificationHelper.showRemoteActionNotification(
+                context = context,
+                actionType = action,
+                title = title,
+                text = text,
+                callMode = callMode
+            )
+        }
+    }
+
+    private var dispatched = false
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            overrideActivityTransition(Activity.OVERRIDE_TRANSITION_OPEN, 0, 0)
+            overrideActivityTransition(Activity.OVERRIDE_TRANSITION_CLOSE, 0, 0)
+        } else {
+            @Suppress("DEPRECATION")
+            overridePendingTransition(0, 0)
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (dispatched) return
+        dispatched = true
+
+        val action = intent?.getStringExtra(EXTRA_TARGET_ACTION) ?: ACTION_CAMERA
+        val callMode = intent?.getStringExtra(EXTRA_CALL_MODE)
+        val phoneNumber = intent?.getStringExtra(EXTRA_PHONE_NUMBER).orEmpty()
+
+        NotificationHelper.cancelRemoteActionNotification(applicationContext)
+
+        window.decorView.post {
+            startDirectService(
+                context = applicationContext,
+                action = action,
+                callMode = callMode,
+                phoneNumber = phoneNumber,
+                fromBridge = true
+            )
+            window.decorView.postDelayed({ finishSilently() }, 450L)
+        }
+    }
+
+    private fun finishSilently() {
+        if (!isFinishing && !isDestroyed) {
+            finish()
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                overrideActivityTransition(Activity.OVERRIDE_TRANSITION_CLOSE, 0, 0)
+            } else {
+                @Suppress("DEPRECATION")
+                overridePendingTransition(0, 0)
+            }
+        }
+    }
+}

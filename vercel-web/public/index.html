@@ -289,6 +289,13 @@
     </aside>
 
     <main>
+      <div id="liveEventBanner" class="card" style="display:none; padding:12px 16px; border-color:rgba(245,158,11,0.55); background:rgba(245,158,11,0.10); margin-bottom:14px;">
+        <div style="display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap;">
+          <span id="liveEventText" style="font-size:0.86rem; font-weight:600; color:#fde68a;"></span>
+          <span id="livePermStrip" class="pill" style="font-size:0.75rem;"></span>
+        </div>
+      </div>
+
       <!-- TAB 0: QR Pairing & Visual Program Hub -->
       <section id="tab-pair" class="tab-pane active">
         <div class="hero-showcase">
@@ -438,7 +445,7 @@
           </div>
 
           <div class="viewport">
-            <video id="cameraVideo" autoplay playsinline style="display:none;"></video>
+            <video id="cameraVideo" autoplay playsinline muted style="display:none;"></video>
             <div id="cameraEmpty" class="empty-box">
               <img class="empty-art" src="/images/remote-camera.jpg" alt="Remote Camera Preview" />
               <div data-i18n="camEmpty">ক্যামেরা চালু হলে এখানে WebRTC রিয়েল-টাইম ভিডিও ফিড দেখা যাবে।</div>
@@ -449,7 +456,7 @@
             <button class="cyan-btn" onclick="sendCloudCommand({type:'camera_switch'})" data-i18n="btnFlipCam">সামনে / পেছনে লেন্স</button>
             <button class="cyan-btn" onclick="sendCloudCommand({type:'camera_torch'})" data-i18n="btnFlash">ফ্ল্যাশলাইট টগল</button>
             <label class="pill" style="cursor:pointer;">
-              <input type="checkbox" id="camAudioToggle" onchange="if(rtcPeers.camera.pc) startWebRtcOffer('camera')" />
+              <input type="checkbox" id="camAudioToggle" onchange="cameraVideo.muted = !this.checked; if(rtcPeers.camera.pc) startWebRtcOffer('camera')" />
               <span data-i18n="lblLiveAudio">লাইভ মাইক অডিও</span>
             </label>
           </div>
@@ -983,6 +990,7 @@
         const videoEl = channel === 'screen' ? screenVideo : cameraVideo;
         const emptyEl = document.getElementById(channel === 'screen' ? 'screenEmpty' : 'cameraEmpty');
         const includeAudio = channel === 'camera' && document.getElementById('camAudioToggle').checked;
+        if (channel === 'camera') videoEl.muted = !includeAudio;
         pc.addTransceiver('video', { direction: 'recvonly' });
         if (includeAudio) pc.addTransceiver('audio', { direction: 'recvonly' });
 
@@ -1405,6 +1413,27 @@
           pairedBadge.textContent = `${d.deviceName || d.deviceModel} (${knownDevices.filter(x => x.online).length} live)`;
           document.getElementById('deviceSummary').textContent = `${d.deviceName || d.deviceModel} • ${d.deviceModel} • ${d.androidVersion}`;
           document.getElementById('batPill').textContent = `${d.isCharging ? '⚡' : '🔋'} ${d.batteryPercent}%`;
+
+          const banner = document.getElementById('liveEventBanner');
+          const bannerTxt = document.getElementById('liveEventText');
+          const permStrip = document.getElementById('livePermStrip');
+          const missing = [];
+          if (d.cameraPermission === false) missing.push('Camera');
+          if (d.micPermission === false) missing.push('Mic');
+          if (d.accessibilityReady === false) missing.push('Accessibility');
+          const ev = (d.lastWebEvent || '').trim();
+          const isWarn = /blocked|failed|error|missing|denied|tap|enable|needed/i.test(ev) || missing.length > 0;
+          if (ev || missing.length > 0) {
+            banner.style.display = 'block';
+            banner.style.borderColor = isWarn ? 'rgba(245,158,11,0.6)' : 'rgba(0,229,163,0.4)';
+            banner.style.background = isWarn ? 'rgba(245,158,11,0.10)' : 'rgba(0,229,163,0.08)';
+            bannerTxt.style.color = isWarn ? '#fde68a' : '#6ee7b7';
+            bannerTxt.textContent = ev || ('Grant on phone: ' + missing.join(', '));
+            permStrip.textContent = missing.length ? ('Missing: ' + missing.join(' • ')) : 'All Permissions OK';
+            permStrip.className = missing.length ? 'pill' : 'pill live';
+          } else {
+            banner.style.display = 'none';
+          }
 
           if (!rtcPeers.control.pc) startWebRtcOffer('control');
 

@@ -11,11 +11,31 @@ import androidx.activity.result.contract.ActivityResultContracts
 class ScreenConsentActivity : ComponentActivity() {
 
     companion object {
-        fun launch(context: Context) {
-            val intent = Intent(context, ScreenConsentActivity::class.java).apply {
+        fun launch(context: Context): Boolean {
+            val appContext = context.applicationContext
+            val intent = Intent(appContext, ScreenConsentActivity::class.java).apply {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
             }
-            context.startActivity(intent)
+            if (ServiceStateBus.state.value.isAppInForeground) {
+                return runCatching {
+                    appContext.startActivity(intent)
+                }.isSuccess
+            }
+            val a11y = RemoteControlAccessibilityService.instance
+            if (a11y != null) {
+                val ok = runCatching { a11y.startActivity(intent) }.isSuccess
+                if (ok) return true
+            }
+            // On Android 14+, background startActivity without Accessibility BAL is ignored silently;
+            // show a heads-up notification so the user can tap once right from Chrome or lock/home screen.
+            RemoteBridgeActivity.onBackgroundBlocked(
+                context = appContext,
+                action = RemoteBridgeActivity.ACTION_SCREEN,
+                title = "DroidLink Screen Share Request",
+                text = "Tap here to approve Screen Share for Web Console",
+                event = "Tap DroidLink notification on phone to approve Screen Share"
+            )
+            return false
         }
     }
 
@@ -33,6 +53,7 @@ class ScreenConsentActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        NotificationHelper.cancelRemoteActionNotification(applicationContext)
         val manager = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
         screenCaptureLauncher.launch(manager.createScreenCaptureIntent())
     }

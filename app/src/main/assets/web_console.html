@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta name="theme-color" content="#070b14" />
-  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%230b1220'/%3E%3Cpath d='M25 39l-5 5a8 8 0 0 1-11-11l8-8a8 8 0 0 1 11 0' fill='none' stroke='%2300e5a3' stroke-width='5' stroke-linecap='round'/%3E%3Cpath d='M39 25l5-5a8 8 0 0 1 11 11l-8 8a8 8 0 0 1-11 0' fill='none' stroke='%2338bdf8' stroke-width='5' stroke-linecap='round'/%3E%3Cpath d='M26 38l12-12' stroke='%2300e5a3' stroke-width='5' stroke-linecap='round'/%3E%3C/svg%3E" />
+  <link rel="icon" type="image/jpeg" href="/images/droidlink-logo.jpg" />
   <title>DroidLink — WebRTC Remote Device Console</title>
   <style>
     :root {
@@ -53,12 +53,12 @@
     }
     .brand { display: flex; align-items: center; gap: 12px; }
     .brand-logo {
-      width: 40px; height: 40px; border-radius: 12px;
-      background: linear-gradient(135deg, #0b1628, #132542);
+      width: 42px; height: 42px; border-radius: 12px;
       border: 1px solid rgba(0, 229, 163, 0.45);
       box-shadow: 0 0 14px rgba(0, 229, 163, 0.18);
-      display: grid; place-items: center; flex-shrink: 0;
+      overflow: hidden; flex-shrink: 0; background: #0b1628;
     }
+    .brand-logo img { width: 100%; height: 100%; object-fit: cover; display: block; }
     .brand-text h1 { font-size: 1.15rem; font-weight: 700; }
     .brand-text p { font-size: 0.78rem; color: var(--muted); }
 
@@ -235,17 +235,67 @@
       font-size: 0.88rem; opacity: 0; pointer-events: none; transition: opacity 0.2s ease;
     }
     .toast.show { opacity: 1; }
+    .hero-showcase {
+      position: relative; border-radius: var(--radius); overflow: hidden;
+      border: 1px solid var(--border); min-height: 190px;
+      background: #070b14; display: flex; align-items: flex-end;
+    }
+    .hero-showcase-bg {
+      position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; opacity: 0.78;
+    }
+    .hero-showcase-scrim {
+      position: absolute; inset: 0;
+      background: linear-gradient(90deg, rgba(7, 11, 20, 0.94) 0%, rgba(7, 11, 20, 0.72) 55%, rgba(7, 11, 20, 0.4) 100%);
+    }
+    .hero-showcase-content {
+      position: relative; z-index: 2; padding: 20px; width: 100%;
+      display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 16px;
+    }
+    .hero-emblem-row { display: flex; align-items: center; gap: 14px; }
+    .hero-emblem-row img {
+      width: 54px; height: 54px; border-radius: 14px; object-fit: cover;
+      border: 1px solid rgba(0, 229, 163, 0.5); box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+    }
+    .program-gallery {
+      display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 14px;
+    }
+    .program-tile {
+      background: var(--card); border: 1px solid var(--border); border-radius: 14px;
+      overflow: hidden; display: flex; flex-direction: column; cursor: pointer;
+      transition: transform 0.16s ease, border-color 0.16s ease; text-align: left; padding: 0;
+    }
+    .program-tile:hover { transform: translateY(-2px); border-color: var(--emerald); }
+    .program-tile img {
+      width: 100%; height: 120px; object-fit: cover; display: block; border-bottom: 1px solid var(--border);
+    }
+    .program-tile-body { padding: 12px 14px; display: flex; flex-direction: column; gap: 4px; }
+    .program-tile-body strong { font-size: 0.92rem; color: var(--text); }
+    .program-tile-body span { font-size: 0.78rem; color: var(--muted); }
+    .empty-art {
+      width: min(300px, 82%); aspect-ratio: 4/3; object-fit: cover;
+      border-radius: 14px; border: 1px solid var(--border); margin: 0 auto 14px; display: block;
+      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.55);
+    }
+    .auth-hero-strip {
+      position: relative; border-radius: 14px; overflow: hidden; height: 108px; border: 1px solid var(--border);
+    }
+    .auth-hero-strip img.bg { width: 100%; height: 100%; object-fit: cover; display: block; }
+    .auth-hero-strip .scrim {
+      position: absolute; inset: 0; background: linear-gradient(180deg, rgba(7, 11, 20, 0.35), rgba(7, 11, 20, 0.92));
+    }
+    .auth-hero-logo {
+      position: absolute; left: 14px; bottom: 12px; display: flex; align-items: center; gap: 10px; z-index: 2;
+    }
+    .auth-hero-logo img {
+      width: 42px; height: 42px; border-radius: 11px; object-fit: cover; border: 1px solid rgba(0, 229, 163, 0.55);
+    }
   </style>
 </head>
 <body>
   <header class="topbar">
     <div class="brand">
       <div class="brand-logo" aria-label="DroidLink Logo">
-        <svg width="24" height="24" viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg">
-          <path d="M25 39l-5 5a8 8 0 0 1-11-11l8-8a8 8 0 0 1 11 0" stroke="#00e5a3" stroke-width="5.5" stroke-linecap="round"/>
-          <path d="M39 25l5-5a8 8 0 0 1 11 11l-8 8a8 8 0 0 1-11 0" stroke="#38bdf8" stroke-width="5.5" stroke-linecap="round"/>
-          <path d="M26 38l12-12" stroke="#00e5a3" stroke-width="5.5" stroke-linecap="round"/>
-        </svg>
+        <img src="/images/droidlink-logo.jpg" alt="DroidLink Logo" />
       </div>
       <div class="brand-text">
         <h1>DroidLink WebRTC Console</h1>
@@ -277,8 +327,57 @@
     </aside>
 
     <main>
+      <div id="liveEventBanner" class="card" style="display:none; padding:12px 16px; border-color:rgba(245,158,11,0.55); background:rgba(245,158,11,0.10); margin-bottom:14px;">
+        <div style="display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap;">
+          <span id="liveEventText" style="font-size:0.86rem; font-weight:600; color:#fde68a;"></span>
+          <span id="livePermStrip" class="pill" style="font-size:0.75rem;"></span>
+        </div>
+      </div>
+
       <!-- TAB 0: QR Pairing & Account Link -->
       <section id="tab-pair" class="tab-pane active">
+        <div class="hero-showcase">
+          <img class="hero-showcase-bg" src="/images/droidlink-hero.jpg" alt="DroidLink Remote Hub" />
+          <div class="hero-showcase-scrim"></div>
+          <div class="hero-showcase-content">
+            <div class="hero-emblem-row">
+              <img src="/images/droidlink-logo.jpg" alt="DroidLink Icon" />
+              <div>
+                <h2 style="font-size:1.2rem; font-weight:800; color:#fff;">DroidLink WebRTC Console</h2>
+                <p class="card-sub" style="color:#cbd5e1;" data-i18n="heroVisualSub">মোবাইল অ্যাপ পারমিশন রেডি থাকলে এখান থেকেই স্ক্রিন, ক্যামেরা, মাইক ও কল রেকর্ড দেখুন</p>
+              </div>
+            </div>
+            <div class="btn-row">
+              <button class="primary" onclick="switchTab('screen', document.querySelectorAll('.nav-btn')[1])" data-i18n="btnQuickScreen">লাইভ স্ক্রিন খুলুন</button>
+              <button class="cyan-btn" onclick="switchTab('camera', document.querySelectorAll('.nav-btn')[2])" data-i18n="btnQuickCam">রিমোট ক্যামেরা</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="program-gallery">
+          <button class="program-tile" onclick="switchTab('screen', document.querySelectorAll('.nav-btn')[1])">
+            <img src="/images/remote-screen.jpg" alt="Remote Screen Control" />
+            <div class="program-tile-body">
+              <strong data-i18n="tileScreenTitle">রিমোট স্ক্রিন ও টাচ</strong>
+              <span data-i18n="tileScreenDesc">মোবাইলের পুরো স্ক্রিন লাইভ দেখুন ও ক্লিক করুন</span>
+            </div>
+          </button>
+          <button class="program-tile" onclick="switchTab('camera', document.querySelectorAll('.nav-btn')[2])">
+            <img src="/images/remote-camera.jpg" alt="Remote Camera Studio" />
+            <div class="program-tile-body">
+              <strong data-i18n="tileCamTitle">রিমোট ক্যামেরা স্টুডিও</strong>
+              <span data-i18n="tileCamDesc">সামনে/পেছনে ক্যামেরা, লাইভ ভিডিও ও ফ্ল্যাশ</span>
+            </div>
+          </button>
+          <button class="program-tile" onclick="switchTab('mic', document.querySelectorAll('.nav-btn')[3])">
+            <img src="/images/remote-mic.jpg" alt="Microphone Exchange" />
+            <div class="program-tile-body">
+              <strong data-i18n="tileMicTitle">মাইক্রোফোন ও কল রেকর্ড</strong>
+              <span data-i18n="tileMicDesc">টু-ওয়ে অডিও এক্সচেঞ্জ ও কল রেকর্ডিং শুনুন</span>
+            </div>
+          </button>
+        </div>
+
         <div class="card">
           <div class="card-head">
             <div>
@@ -329,8 +428,9 @@
           <div class="viewport" id="screenViewport">
             <video id="screenVideo" autoplay playsinline muted style="display:none;"></video>
             <img id="screenImg" alt="Live Android Screen Fallback" style="display:none;" />
-            <div id="screenEmpty" class="empty-box" data-i18n="screenEmpty">
-              মোবাইলের স্ক্রিন WebRTC দিয়ে লাইভ দেখতে "স্ক্রিন শেয়ার অনুরোধ" বাটনে ক্লিক করুন।
+            <div id="screenEmpty" class="empty-box">
+              <img class="empty-art" src="/images/remote-screen.jpg" alt="Remote Screen Preview" />
+              <div data-i18n="screenEmpty">মোবাইলের স্ক্রিন WebRTC দিয়ে লাইভ দেখতে "স্ক্রিন শেয়ার অনুরোধ" বাটনে ক্লিক করুন।</div>
             </div>
           </div>
 
@@ -361,10 +461,11 @@
           </div>
 
           <div class="viewport">
-            <video id="cameraVideo" autoplay playsinline style="display:none;"></video>
+            <video id="cameraVideo" autoplay playsinline muted style="display:none;"></video>
             <img id="cameraImg" alt="Live Remote Camera Fallback" style="display:none;" />
-            <div id="cameraEmpty" class="empty-box" data-i18n="camEmpty">
-              ক্যামেরা চালু হলে এখানে WebRTC রিয়েল-টাইম ভিডিও ফিড দেখা যাবে।
+            <div id="cameraEmpty" class="empty-box">
+              <img class="empty-art" src="/images/remote-camera.jpg" alt="Remote Camera Preview" />
+              <div data-i18n="camEmpty">ক্যামেরা চালু হলে এখানে WebRTC রিয়েল-টাইম ভিডিও ফিড দেখা যাবে।</div>
             </div>
           </div>
 
@@ -456,9 +557,16 @@
   <!-- Gmail + Password Sign Up / Login / PIN Overlay -->
   <div id="authModal" class="auth-overlay visible">
     <div class="auth-card">
-      <div style="text-align:center;">
-        <h2 data-i18n="authHeading">DroidLink ওয়েবসাইট লগইন</h2>
-        <p class="card-sub" data-i18n="authSub">জিমেইল ও পাসওয়ার্ড দিয়ে নতুন একাউন্ট করুন অথবা লগইন করুন</p>
+      <div class="auth-hero-strip">
+        <img class="bg" src="/images/droidlink-hero.jpg" alt="DroidLink Host" />
+        <div class="scrim"></div>
+        <div class="auth-hero-logo">
+          <img src="/images/droidlink-logo.jpg" alt="DroidLink Logo" />
+          <div>
+            <div style="font-weight:800; font-size:1.05rem; color:#fff;" data-i18n="authHeading">DroidLink ওয়েবসাইট লগইন</div>
+            <div style="font-size:0.75rem; color:#cbd5e1;" data-i18n="authSub">জিমেইল ও পাসওয়ার্ড দিয়ে নতুন একাউন্ট করুন অথবা লগইন করুন</div>
+          </div>
+        </div>
       </div>
 
       <div class="auth-tabs">
@@ -534,7 +642,16 @@
         authTabPin: 'PIN',
         authBtnLogin: 'লগইন করুন',
         authBtnRegister: 'নতুন একাউন্ট তৈরি করুন',
-        authBtnPin: 'পিন দিয়ে কানেক্ট'
+        authBtnPin: 'পিন দিয়ে কানেক্ট',
+        heroVisualSub: 'মোবাইল অ্যাপ পারমিশন রেডি থাকলে এখান থেকেই স্ক্রিন, ক্যামেরা, মাইক ও কল রেকর্ড দেখুন',
+        btnQuickScreen: 'লাইভ স্ক্রিন খুলুন',
+        btnQuickCam: 'রিমোট ক্যামেরা',
+        tileScreenTitle: 'রিমোট স্ক্রিন ও টাচ',
+        tileScreenDesc: 'মোবাইলের পুরো স্ক্রিন লাইভ দেখুন ও ক্লিক করুন',
+        tileCamTitle: 'রিমোট ক্যামেরা স্টুডিও',
+        tileCamDesc: 'সামনে/পেছনে ক্যামেরা, লাইভ ভিডিও ও ফ্ল্যাশ',
+        tileMicTitle: 'মাইক্রোফোন ও কল রেকর্ড',
+        tileMicDesc: 'টু-ওয়ে অডিও এক্সচেঞ্জ ও কল রেকর্ডিং শুনুন'
       },
       en: {
         tabPair: 'QR Connect & Account',
@@ -588,13 +705,23 @@
         authTabPin: 'PIN',
         authBtnLogin: 'Log In',
         authBtnRegister: 'Create Account',
-        authBtnPin: 'Connect with PIN'
+        authBtnPin: 'Connect with PIN',
+        heroVisualSub: 'Once mobile permissions are ready, view & control Screen, Camera, Mic & Call Logs right here',
+        btnQuickScreen: 'Open Live Screen',
+        btnQuickCam: 'Remote Camera',
+        tileScreenTitle: 'Remote Screen & Touch',
+        tileScreenDesc: 'Watch live mobile display and tap or swipe remotely',
+        tileCamTitle: 'Remote Camera Studio',
+        tileCamDesc: 'Stream front/back camera video & toggle flash',
+        tileMicTitle: 'Microphone & Call Archive',
+        tileMicDesc: 'Two-way live audio exchange & call recordings'
       }
     };
 
+    const LOCAL_TOKEN_KEY = 'droidlink_local_token';
     let lang = 'bn';
     let authMode = 'login';
-    let authToken = '';
+    let authToken = localStorage.getItem(LOCAL_TOKEN_KEY) || '';
     let dragStart = null;
     let allRecordings = [];
     let lastRttMs = null;
@@ -602,8 +729,8 @@
     // WebRTC peer connections per channel: 'control' | 'screen' | 'camera' | 'mic'
     const rtcPeers = {
       control: { pc: null, dc: null, sessionId: null, connecting: false, iceTimer: null, pingTimer: null },
-      screen: { pc: null, sessionId: null, connecting: false, iceTimer: null, mjpegFallback: false },
-      camera: { pc: null, sessionId: null, connecting: false, iceTimer: null, mjpegFallback: false },
+      screen: { pc: null, sessionId: null, connecting: false, iceTimer: null, fallbackTimer: null, mjpegFallback: false },
+      camera: { pc: null, sessionId: null, connecting: false, iceTimer: null, fallbackTimer: null, mjpegFallback: false },
       mic: { pc: null, sessionId: null, connecting: false, iceTimer: null, audioTransceiver: null, remoteStream: null }
     };
 
@@ -663,6 +790,12 @@
       return h;
     }
 
+    function withToken(url) {
+      if (!authToken) return url;
+      const sep = url.includes('?') ? '&' : '?';
+      return url + sep + 'token=' + encodeURIComponent(authToken);
+    }
+
     async function submitAuth(e) {
       e.preventDefault();
       const errEl = document.getElementById('authError');
@@ -699,9 +832,10 @@
           return;
         }
         authToken = data.token || '';
+        if (authToken) localStorage.setItem(LOCAL_TOKEN_KEY, authToken);
         document.getElementById('authModal').classList.remove('visible');
         document.getElementById('logoutBtn').style.display = 'inline-block';
-        document.getElementById('pairQrImg').src = '/api/pair/qr.svg?t=' + Date.now();
+        document.getElementById('pairQrImg').src = withToken('/api/pair/qr.svg?t=' + Date.now());
         ensureControlWebRtc();
         refreshStatus();
         loadRecordings();
@@ -715,6 +849,7 @@
       closeAllWebRtc();
       await fetch('/api/auth/logout', { method: 'POST', headers: authHeaders() }).catch(() => {});
       authToken = '';
+      localStorage.removeItem(LOCAL_TOKEN_KEY);
       document.getElementById('logoutBtn').style.display = 'none';
       document.getElementById('authModal').classList.add('visible');
     }
@@ -726,11 +861,13 @@
       if (btn) btn.classList.add('active');
     }
 
+    let toastTimer = null;
     function showToast(msg) {
       const t = document.getElementById('toast');
       t.textContent = msg;
       t.classList.add('show');
-      setTimeout(() => t.classList.remove('show'), 2800);
+      if (toastTimer) clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => t.classList.remove('show'), 4500);
     }
 
     async function postApi(path, bodyObj) {
@@ -741,16 +878,25 @@
           body: bodyObj ? JSON.stringify(bodyObj) : '{}'
         });
         if (res.status === 401) {
+          authToken = '';
+          localStorage.removeItem(LOCAL_TOKEN_KEY);
           document.getElementById('authModal').classList.add('visible');
           return null;
         }
         const data = await res.json().catch(() => ({}));
         if (!res.ok) {
-          showToast(data.error || ('HTTP ' + res.status));
+          const msg = data.error || ('HTTP ' + res.status);
+          showToast(msg);
+          const banner = document.getElementById('liveEventBanner');
+          const txt = document.getElementById('liveEventText');
+          if (banner && txt) {
+            banner.style.display = 'block';
+            txt.textContent = msg;
+          }
         } else if (data.message) {
           showToast(data.message);
         }
-        setTimeout(refreshStatus, 350);
+        setTimeout(refreshStatus, 250);
         return data;
       } catch (_e) {
         showToast('Device unreachable');
@@ -901,7 +1047,7 @@
 
     async function ensureMediaWebRtc(channel) {
       const entry = rtcPeers[channel];
-      if (entry.connecting) return;
+      if (entry.connecting || entry.mjpegFallback) return;
       if (entry.pc && (entry.pc.connectionState === 'connected' || entry.pc.connectionState === 'connecting')) {
         return;
       }
@@ -917,6 +1063,16 @@
       const videoEl = channel === 'screen' ? screenVideo : cameraVideo;
       const fallbackImg = channel === 'screen' ? screenImg : cameraImg;
       const includeAudio = channel === 'camera' && document.getElementById('camAudioToggle').checked;
+      if (channel === 'camera') {
+        videoEl.muted = !includeAudio;
+      }
+
+      if (entry.fallbackTimer) clearTimeout(entry.fallbackTimer);
+      entry.fallbackTimer = setTimeout(() => {
+        if (!entry.mjpegFallback && videoEl.readyState < 2) {
+          enableMjpegFallback(channel);
+        }
+      }, 3500);
 
       try {
         const pc = new RTCPeerConnection(createPeerConfig());
@@ -934,9 +1090,13 @@
             remoteStream.addTrack(event.track);
             videoEl.srcObject = remoteStream;
           }
-          fallbackImg.style.display = 'none';
-          fallbackImg.removeAttribute('src');
-          videoEl.style.display = 'block';
+          videoEl.onloadeddata = () => {
+            if (entry.fallbackTimer) { clearTimeout(entry.fallbackTimer); entry.fallbackTimer = null; }
+            entry.mjpegFallback = false;
+            fallbackImg.style.display = 'none';
+            fallbackImg.removeAttribute('src');
+            videoEl.style.display = 'block';
+          };
           videoEl.play().catch(() => {});
           updateWebRtcPill();
         };
@@ -958,7 +1118,7 @@
 
         pc.onconnectionstatechange = () => {
           updateWebRtcPill();
-          if (pc.connectionState === 'failed') {
+          if (pc.connectionState === 'failed' || pc.connectionState === 'disconnected') {
             enableMjpegFallback(channel);
           }
         };
@@ -974,13 +1134,14 @@
 
     function enableMjpegFallback(channel) {
       const entry = rtcPeers[channel];
+      if (entry.fallbackTimer) { clearTimeout(entry.fallbackTimer); entry.fallbackTimer = null; }
       entry.mjpegFallback = true;
       const videoEl = channel === 'screen' ? screenVideo : cameraVideo;
       const imgEl = channel === 'screen' ? screenImg : cameraImg;
       videoEl.style.display = 'none';
       videoEl.srcObject = null;
       imgEl.style.display = 'block';
-      imgEl.src = `/api/${channel}/stream?t=` + Date.now();
+      imgEl.src = withToken(`/api/${channel}/stream?t=` + Date.now());
     }
 
     function reconnectMedia(channel) {
@@ -989,6 +1150,8 @@
     }
 
     function onAudioToggleChanged() {
+      const checked = document.getElementById('camAudioToggle').checked;
+      cameraVideo.muted = !checked;
       if (rtcPeers.camera.pc) {
         reconnectMedia('camera');
       }
@@ -999,6 +1162,7 @@
       if (!entry) return;
       if (entry.iceTimer) { clearInterval(entry.iceTimer); entry.iceTimer = null; }
       if (entry.pingTimer) { clearInterval(entry.pingTimer); entry.pingTimer = null; }
+      if (entry.fallbackTimer) { clearTimeout(entry.fallbackTimer); entry.fallbackTimer = null; }
       const sid = entry.sessionId;
       entry.sessionId = null;
       entry.mjpegFallback = false;
@@ -1259,7 +1423,7 @@
     }
 
     function downloadSnapshot() {
-      window.open('/api/camera/snapshot', '_blank');
+      window.open(withToken('/api/camera/snapshot'), '_blank');
     }
 
     function spawnRipple(clientX, clientY) {
@@ -1316,8 +1480,11 @@
       try {
         const res = await fetch('/api/status', { headers: authHeaders() });
         if (res.status === 401) {
+          authToken = '';
+          localStorage.removeItem(LOCAL_TOKEN_KEY);
           document.getElementById('connPill').className = 'pill';
           document.getElementById('connLabel').textContent = 'Login Required';
+          document.getElementById('authModal').classList.add('visible');
           return;
         }
         const s = await res.json();
@@ -1326,7 +1493,7 @@
 
         const qrImg = document.getElementById('pairQrImg');
         if (!qrImg.getAttribute('src')) {
-          qrImg.src = '/api/pair/qr.svg?t=' + Date.now();
+          qrImg.src = withToken('/api/pair/qr.svg?t=' + Date.now());
         }
 
         ensureControlWebRtc();
@@ -1348,6 +1515,28 @@
         } else {
           pairedBadge.textContent = 'Waiting QR Scan';
           pairedBadge.className = 'pill';
+        }
+
+        // Live event & permission status banner across all tabs
+        const banner = document.getElementById('liveEventBanner');
+        const bannerTxt = document.getElementById('liveEventText');
+        const permStrip = document.getElementById('livePermStrip');
+        const missing = [];
+        if (!s.cameraPermission) missing.push('Camera');
+        if (!s.micPermission) missing.push('Mic');
+        if (!s.accessibilityReady) missing.push('Accessibility');
+        const ev = (s.lastWebEvent || '').trim();
+        const isWarn = /blocked|failed|error|missing|denied|tap|enable|needed/i.test(ev) || missing.length > 0;
+        if (ev || missing.length > 0) {
+          banner.style.display = 'block';
+          banner.style.borderColor = isWarn ? 'rgba(245,158,11,0.6)' : 'rgba(0,229,163,0.4)';
+          banner.style.background = isWarn ? 'rgba(245,158,11,0.10)' : 'rgba(0,229,163,0.08)';
+          bannerTxt.style.color = isWarn ? '#fde68a' : '#6ee7b7';
+          bannerTxt.textContent = ev || (missing.length ? ('Grant in DroidLink app: ' + missing.join(', ')) : 'Host Ready');
+          permStrip.textContent = missing.length ? ('Missing: ' + missing.join(' • ')) : 'All Permissions OK';
+          permStrip.className = missing.length ? 'pill' : 'pill live';
+        } else {
+          banner.style.display = 'none';
         }
 
         // Screen via WebRTC (with MJPEG fallback)
@@ -1481,7 +1670,7 @@
 
       filtered.forEach(item => {
         const secs = Math.round((item.durationMs || 0) / 1000);
-        const audioUrl = `/api/recordings/${encodeURIComponent(item.id)}/audio`;
+        const audioUrl = withToken(`/api/recordings/${encodeURIComponent(item.id)}/audio`);
 
         const card = document.createElement('div');
         card.className = 'rec-card';

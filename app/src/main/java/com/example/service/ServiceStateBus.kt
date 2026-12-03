@@ -36,7 +36,8 @@ data class LiveSessionState(
     val isMicExchangeActive: Boolean = false,
     val isMicMuted: Boolean = false,
     val isSpeakerphoneOn: Boolean = true,
-    val webrtcMicConnected: Boolean = false
+    val webrtcMicConnected: Boolean = false,
+    val isAppInForeground: Boolean = false
 )
 
 object ServiceStateBus {
@@ -174,5 +175,9 @@ object ServiceStateBus {
                 isSpeakerphoneOn = speakerOn ?: it.isSpeakerphoneOn
             )
         }
+    }
+
+    fun setAppInForeground(inForeground: Boolean) {
+        _state.update { it.copy(isAppInForeground = inForeground) }
     }
 }

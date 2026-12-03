@@ -3,7 +3,7 @@
   "version": 2,
   "builds": [
     {
-      "src": "vercel-web/api/*.js",
+      "src": "vercel-web/api/index.js",
       "use": "@vercel/node"
     },
     {
@@ -14,10 +14,21 @@
   "routes": [
     {
       "src": "/api/([a-zA-Z0-9_-]+)",
-      "dest": "/vercel-web/api/$1.js",
+      "dest": "/vercel-web/api/index.js?route=$1",
       "headers": {
         "Cache-Control": "no-store, max-age=0"
       }
+    },
+    {
+      "src": "/images/(.+)",
+      "dest": "/vercel-web/public/images/$1",
+      "headers": {
+        "Cache-Control": "public, max-age=3600"
+      }
+    },
+    {
+      "src": "/manifest.webmanifest",
+      "dest": "/vercel-web/public/manifest.webmanifest"
     },
     {
       "src": "/(.*)",

@@ -34,12 +34,14 @@ class CallRecorderService : Service() {
         const val ACTION_STOP = "com.example.action.CALL_REC_STOP"
         const val EXTRA_CALL_MODE = "extra_call_mode"
         const val EXTRA_PHONE_NUMBER = "extra_phone_number"
+        const val EXTRA_FROM_BRIDGE = "extra_from_bridge"
 
-        fun start(context: Context, mode: CallMode, phoneNumber: String = "") {
+        fun start(context: Context, mode: CallMode, phoneNumber: String = "", fromBridge: Boolean = false) {
             val intent = Intent(context, CallRecorderService::class.java).apply {
                 action = ACTION_START
                 putExtra(EXTRA_CALL_MODE, mode.name)
                 putExtra(EXTRA_PHONE_NUMBER, phoneNumber)
+                putExtra(EXTRA_FROM_BRIDGE, fromBridge)
             }
             ContextCompat.startForegroundService(context, intent)
         }
@@ -48,7 +50,7 @@ class CallRecorderService : Service() {
             val intent = Intent(context, CallRecorderService::class.java).apply {
                 action = ACTION_STOP
             }
-            context.startService(intent)
+            runCatching { context.startService(intent) }
         }
     }
 
@@ -72,20 +74,26 @@ class CallRecorderService : Service() {
                 if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO)
                     != PackageManager.PERMISSION_GRANTED
                 ) {
+                    ServiceStateBus.updateCallRecordingState(false)
+                    ServiceStateBus.setLastWebEvent("Microphone permission missing on phone")
                     stopSelf()
                     return START_NOT_STICKY
                 }
                 val modeName = intent.getStringExtra(EXTRA_CALL_MODE) ?: CallMode.MANUAL_AUDIO.name
                 val mode = runCatching { CallMode.valueOf(modeName) }.getOrDefault(CallMode.MANUAL_AUDIO)
                 val phoneNumber = intent.getStringExtra(EXTRA_PHONE_NUMBER).orEmpty()
-                startForegroundInternal(mode, phoneNumber)
+                val fromBridge = intent.getBooleanExtra(EXTRA_FROM_BRIDGE, false)
+                if (!startForegroundInternal(mode, phoneNumber, fromBridge)) {
+                    stopSelf()
+                    return START_NOT_STICKY
+                }
                 startRecording(mode, phoneNumber)
             }
         }
         return START_NOT_STICKY
     }
 
-    private fun startForegroundInternal(mode: CallMode, phoneNumber: String) {
+    private fun startForegroundInternal(mode: CallMode, phoneNumber: String, fromBridge: Boolean): Boolean {
         val stopIntent = Intent(this, CallRecorderService::class.java).apply { action = ACTION_STOP }
         val modeLabel = when (mode) {
             CallMode.OFFLINE_GSM -> "Phone Call"
@@ -100,14 +108,32 @@ class CallRecorderService : Service() {
             stopIntent = stopIntent,
             requestCode = NotificationHelper.NOTIF_ID_CALL_RECORDER
         )
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            startForeground(
-                NotificationHelper.NOTIF_ID_CALL_RECORDER,
-                notification,
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
-            )
-        } else {
-            startForeground(NotificationHelper.NOTIF_ID_CALL_RECORDER, notification)
+        return try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                startForeground(
+                    NotificationHelper.NOTIF_ID_CALL_RECORDER,
+                    notification,
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
+                )
+            } else {
+                startForeground(NotificationHelper.NOTIF_ID_CALL_RECORDER, notification)
+            }
+            true
+        } catch (e: Exception) {
+            ServiceStateBus.updateCallRecordingState(false)
+            if (!fromBridge) {
+                RemoteBridgeActivity.onBackgroundBlocked(
+                    context = applicationContext,
+                    action = RemoteBridgeActivity.ACTION_RECORDING,
+                    title = "DroidLink Call Recorder Ready",
+                    text = "Tap here to start recording on Android 14+",
+                    callMode = mode.name,
+                    event = "Android 14+ blocked background Recording — tap DroidLink notification or enable Accessibility"
+                )
+            } else {
+                ServiceStateBus.setLastWebEvent("Recording foreground error: ${e.localizedMessage ?: e.javaClass.simpleName}")
+            }
+            false
         }
     }
 
@@ -168,9 +194,11 @@ class CallRecorderService : Service() {
                     start()
                 }
                 recorder = mediaRecorder
-            } catch (_: Exception) {
+            } catch (recErr: Exception) {
                 runCatching { mediaRecorder.release() }
                 ServiceStateBus.updateCallRecordingState(false)
+                ServiceStateBus.setLastWebEvent("Recording failed: ${recErr.localizedMessage ?: recErr.javaClass.simpleName}")
+                stopForeground(STOP_FOREGROUND_REMOVE)
                 stopSelf()
                 return
             }

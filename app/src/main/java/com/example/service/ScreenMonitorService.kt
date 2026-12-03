@@ -46,7 +46,7 @@ class ScreenMonitorService : Service() {
             val intent = Intent(context, ScreenMonitorService::class.java).apply {
                 action = ACTION_STOP
             }
-            context.startService(intent)
+            runCatching { context.startService(intent) }
         }
     }
 
@@ -91,7 +91,10 @@ class ScreenMonitorService : Service() {
                 return START_NOT_STICKY
             }
             ACTION_START -> {
-                startForegroundInternal()
+                if (!startForegroundInternal()) {
+                    stopScreenCapture()
+                    return START_NOT_STICKY
+                }
                 val resultCode = intent.getIntExtra(EXTRA_RESULT_CODE, Activity.RESULT_CANCELED)
                 val resultData: Intent? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                     intent.getParcelableExtra(EXTRA_RESULT_DATA, Intent::class.java)
@@ -109,7 +112,7 @@ class ScreenMonitorService : Service() {
         return START_NOT_STICKY
     }
 
-    private fun startForegroundInternal() {
+    private fun startForegroundInternal(): Boolean {
         val stopIntent = Intent(this, ScreenMonitorService::class.java).apply { action = ACTION_STOP }
         val notification = NotificationHelper.buildSessionNotification(
             context = this,
@@ -118,24 +121,33 @@ class ScreenMonitorService : Service() {
             stopIntent = stopIntent,
             requestCode = NotificationHelper.NOTIF_ID_SCREEN_MONITOR
         )
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            startForeground(
-                NotificationHelper.NOTIF_ID_SCREEN_MONITOR,
-                notification,
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
-            )
-        } else {
-            startForeground(NotificationHelper.NOTIF_ID_SCREEN_MONITOR, notification)
+        return try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                startForeground(
+                    NotificationHelper.NOTIF_ID_SCREEN_MONITOR,
+                    notification,
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
+                )
+            } else {
+                startForeground(NotificationHelper.NOTIF_ID_SCREEN_MONITOR, notification)
+            }
+            true
+        } catch (e: Exception) {
+            ServiceStateBus.updateScreenMonitorState(false)
+            ServiceStateBus.setLastWebEvent("Screen Share FGS blocked: ${e.localizedMessage ?: e.javaClass.simpleName}")
+            false
         }
     }
 
     private fun startProjection(resultCode: Int, data: Intent) {
-        val manager = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
-        val projection = manager.getMediaProjection(resultCode, data) ?: run {
-            stopScreenCapture()
-            return
-        }
-        mediaProjection = projection
+        try {
+            val manager = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+            val projection = manager.getMediaProjection(resultCode, data) ?: run {
+                ServiceStateBus.setLastWebEvent("Screen Share token unavailable")
+                stopScreenCapture()
+                return
+            }
+            mediaProjection = projection
 
         val wm = getSystemService(Context.WINDOW_SERVICE) as WindowManager
         val (fullW, fullH, dpi) = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
@@ -175,17 +187,21 @@ class ScreenMonitorService : Service() {
         }
 
         projectionSurface = Surface(sth.surfaceTexture)
-        virtualDisplay = projection.createVirtualDisplay(
-            "DroidLinkScreenMirror",
-            captureWidth,
-            captureHeight,
-            captureDpi,
-            DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
-            projectionSurface,
-            null,
-            handler
-        )
-        ServiceStateBus.updateScreenMonitorState(true, fullW, fullH)
+            virtualDisplay = projection.createVirtualDisplay(
+                "DroidLinkScreenMirror",
+                captureWidth,
+                captureHeight,
+                captureDpi,
+                DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
+                projectionSurface,
+                null,
+                handler
+            )
+            ServiceStateBus.updateScreenMonitorState(true, fullW, fullH)
+        } catch (e: Exception) {
+            ServiceStateBus.setLastWebEvent("Screen projection failed: ${e.localizedMessage ?: e.javaClass.simpleName}")
+            stopScreenCapture()
+        }
     }
 
     private fun encodeI420FrameToJpeg(frame: VideoFrame): ByteArray? {

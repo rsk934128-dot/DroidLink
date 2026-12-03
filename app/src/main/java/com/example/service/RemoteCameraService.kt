@@ -38,25 +38,29 @@ class RemoteCameraService : Service(), LifecycleOwner {
         const val ACTION_STOP = "com.example.action.CAMERA_STOP"
         const val ACTION_SWITCH = "com.example.action.CAMERA_SWITCH"
         const val ACTION_TOGGLE_TORCH = "com.example.action.CAMERA_TORCH"
+        const val EXTRA_FROM_BRIDGE = "extra_from_bridge"
 
-        fun start(context: Context) {
-            val intent = Intent(context, RemoteCameraService::class.java).apply { action = ACTION_START }
+        fun start(context: Context, fromBridge: Boolean = false) {
+            val intent = Intent(context, RemoteCameraService::class.java).apply {
+                action = ACTION_START
+                putExtra(EXTRA_FROM_BRIDGE, fromBridge)
+            }
             ContextCompat.startForegroundService(context, intent)
         }
 
         fun stop(context: Context) {
             val intent = Intent(context, RemoteCameraService::class.java).apply { action = ACTION_STOP }
-            context.startService(intent)
+            runCatching { context.startService(intent) }
         }
 
         fun switchLens(context: Context) {
             val intent = Intent(context, RemoteCameraService::class.java).apply { action = ACTION_SWITCH }
-            context.startService(intent)
+            runCatching { context.startService(intent) }
         }
 
         fun toggleTorch(context: Context) {
             val intent = Intent(context, RemoteCameraService::class.java).apply { action = ACTION_TOGGLE_TORCH }
-            context.startService(intent)
+            runCatching { context.startService(intent) }
         }
     }
 
@@ -107,10 +111,16 @@ class RemoteCameraService : Service(), LifecycleOwner {
                 if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA)
                     != PackageManager.PERMISSION_GRANTED
                 ) {
+                    ServiceStateBus.updateCameraState(false)
+                    ServiceStateBus.setLastWebEvent("Camera permission missing on phone")
                     stopSelf()
                     return START_NOT_STICKY
                 }
-                startForegroundInternal()
+                val fromBridge = intent.getBooleanExtra(EXTRA_FROM_BRIDGE, false)
+                if (!startForegroundInternal(fromBridge)) {
+                    stopSelf()
+                    return START_NOT_STICKY
+                }
                 lifecycleRegistry.currentState = Lifecycle.State.STARTED
                 lifecycleRegistry.currentState = Lifecycle.State.RESUMED
                 startCameraProvider()
@@ -119,7 +129,7 @@ class RemoteCameraService : Service(), LifecycleOwner {
         return START_NOT_STICKY
     }
 
-    private fun startForegroundInternal() {
+    private fun startForegroundInternal(fromBridge: Boolean): Boolean {
         val stopIntent = Intent(this, RemoteCameraService::class.java).apply { action = ACTION_STOP }
         val notification = NotificationHelper.buildSessionNotification(
             context = this,
@@ -128,22 +138,44 @@ class RemoteCameraService : Service(), LifecycleOwner {
             stopIntent = stopIntent,
             requestCode = NotificationHelper.NOTIF_ID_REMOTE_CAMERA
         )
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            startForeground(
-                NotificationHelper.NOTIF_ID_REMOTE_CAMERA,
-                notification,
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA
-            )
-        } else {
-            startForeground(NotificationHelper.NOTIF_ID_REMOTE_CAMERA, notification)
+        return try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                startForeground(
+                    NotificationHelper.NOTIF_ID_REMOTE_CAMERA,
+                    notification,
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA
+                )
+            } else {
+                startForeground(NotificationHelper.NOTIF_ID_REMOTE_CAMERA, notification)
+            }
+            true
+        } catch (e: Exception) {
+            ServiceStateBus.updateCameraState(false)
+            if (!fromBridge) {
+                RemoteBridgeActivity.onBackgroundBlocked(
+                    context = applicationContext,
+                    action = RemoteBridgeActivity.ACTION_CAMERA,
+                    title = "DroidLink Camera Ready",
+                    text = "Tap here to start Remote Camera on Android 14+",
+                    event = "Android 14+ blocked background Camera — tap DroidLink notification or enable Accessibility"
+                )
+            } else {
+                ServiceStateBus.setLastWebEvent("Camera foreground error: ${e.localizedMessage ?: e.javaClass.simpleName}")
+            }
+            false
         }
     }
 
     private fun startCameraProvider() {
         val future = ProcessCameraProvider.getInstance(this)
         future.addListener({
-            cameraProvider = future.get()
-            bindCamera()
+            try {
+                cameraProvider = future.get()
+                bindCamera()
+            } catch (e: Exception) {
+                ServiceStateBus.setLastWebEvent("Camera unavailable: ${e.localizedMessage ?: e.javaClass.simpleName}")
+                stopCameraAndService()
+            }
         }, ContextCompat.getMainExecutor(this))
     }
 
@@ -204,8 +236,11 @@ class RemoteCameraService : Service(), LifecycleOwner {
                 lensFacing = lensFacing,
                 torch = torchEnabled
             )
-        } catch (_: Exception) {
+            ServiceStateBus.setLastWebEvent("Camera streaming active")
+        } catch (e: Exception) {
             ServiceStateBus.updateCameraState(false)
+            ServiceStateBus.setLastWebEvent("Camera bind failed: ${e.localizedMessage ?: e.javaClass.simpleName}")
+            stopCameraAndService()
         }
     }
 

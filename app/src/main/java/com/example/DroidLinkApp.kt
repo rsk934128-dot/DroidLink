@@ -1,6 +1,8 @@
 package com.example
 
+import android.app.Activity
 import android.app.Application
+import android.os.Bundle
 import com.example.data.local.DroidLinkDatabase
 import com.example.data.prefs.SettingsPreferences
 import com.example.data.remote.WebsiteSyncManager
@@ -16,6 +18,7 @@ import kotlinx.coroutines.launch
 class DroidLinkApp : Application() {
 
     private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private var resumedActivityCount = 0
 
     lateinit var repository: DroidLinkRepository
         private set
@@ -29,6 +32,22 @@ class DroidLinkApp : Application() {
     override fun onCreate() {
         super.onCreate()
         NotificationHelper.ensureChannel(this)
+
+        registerActivityLifecycleCallbacks(object : ActivityLifecycleCallbacks {
+            override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) {}
+            override fun onActivityStarted(activity: Activity) {}
+            override fun onActivityResumed(activity: Activity) {
+                resumedActivityCount++
+                ServiceStateBus.setAppInForeground(resumedActivityCount > 0)
+            }
+            override fun onActivityPaused(activity: Activity) {
+                resumedActivityCount = (resumedActivityCount - 1).coerceAtLeast(0)
+                ServiceStateBus.setAppInForeground(resumedActivityCount > 0)
+            }
+            override fun onActivityStopped(activity: Activity) {}
+            override fun onActivitySaveInstanceState(activity: Activity, outState: Bundle) {}
+            override fun onActivityDestroyed(activity: Activity) {}
+        })
 
         val db = DroidLinkDatabase.getInstance(this)
         val prefs = SettingsPreferences(this)

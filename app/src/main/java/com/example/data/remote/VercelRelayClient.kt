@@ -12,6 +12,7 @@ import androidx.core.content.ContextCompat
 import com.example.data.model.CallMode
 import com.example.data.repository.DroidLinkRepository
 import com.example.service.CallRecorderService
+import com.example.service.RemoteBridgeActivity
 import com.example.service.RemoteCameraService
 import com.example.service.RemoteControlAccessibilityService
 import com.example.service.RemoteMicService
@@ -103,6 +104,9 @@ class VercelRelayClient(
                         put("micMuted", state.isMicMuted)
                         put("speakerphoneOn", state.isSpeakerphoneOn)
                         put("webrtcMicConnected", state.webrtcMicConnected)
+                        put("cameraPermission", hasPerm(Manifest.permission.CAMERA))
+                        put("micPermission", hasPerm(Manifest.permission.RECORD_AUDIO))
+                        put("phonePermission", hasPerm(Manifest.permission.READ_PHONE_STATE))
                         put("lastWebEvent", state.lastWebEvent ?: "")
                     }
 
@@ -226,12 +230,10 @@ class VercelRelayClient(
 
             "camera_start" -> {
                 if (hasPerm(Manifest.permission.CAMERA)) {
-                    runCatching {
-                        RemoteCameraService.start(context)
-                        ServiceStateBus.setLastWebEvent("Camera started via Vercel")
-                    }.onFailure {
-                        ServiceStateBus.setLastWebEvent("Camera start failed: ${it.localizedMessage}")
-                    }
+                    RemoteBridgeActivity.launchViaBridgeOrDirect(
+                        context = context,
+                        action = RemoteBridgeActivity.ACTION_CAMERA
+                    )
                 } else {
                     ServiceStateBus.setLastWebEvent("Camera permission needed on phone")
                 }
@@ -243,11 +245,8 @@ class VercelRelayClient(
 
             "screen_start" -> {
                 if (!ServiceStateBus.state.value.isScreenMonitoring) {
-                    runCatching {
-                        ScreenConsentActivity.launch(context)
+                    if (ScreenConsentActivity.launch(context)) {
                         ServiceStateBus.setLastWebEvent("Screen share consent requested")
-                    }.onFailure {
-                        ServiceStateBus.setLastWebEvent("Open DroidLink app once to approve Screen Share")
                     }
                 }
             }
@@ -258,8 +257,11 @@ class VercelRelayClient(
                 if (hasPerm(Manifest.permission.RECORD_AUDIO)) {
                     val modeStr = cmd.optString("mode", CallMode.ONLINE_VOIP.name)
                     val mode = runCatching { CallMode.valueOf(modeStr) }.getOrDefault(CallMode.ONLINE_VOIP)
-                    runCatching { CallRecorderService.start(context, mode) }
-                        .onFailure { ServiceStateBus.setLastWebEvent("Recording start failed: ${it.localizedMessage}") }
+                    RemoteBridgeActivity.launchViaBridgeOrDirect(
+                        context = context,
+                        action = RemoteBridgeActivity.ACTION_RECORDING,
+                        callMode = mode.name
+                    )
                 } else {
                     ServiceStateBus.setLastWebEvent("Microphone permission needed on phone")
                 }
@@ -269,12 +271,10 @@ class VercelRelayClient(
 
             "mic_start" -> {
                 if (hasPerm(Manifest.permission.RECORD_AUDIO)) {
-                    runCatching {
-                        RemoteMicService.start(context)
-                        ServiceStateBus.setLastWebEvent("Remote Mic Exchange started via Vercel")
-                    }.onFailure {
-                        ServiceStateBus.setLastWebEvent("Mic Exchange failed: ${it.localizedMessage}")
-                    }
+                    RemoteBridgeActivity.launchViaBridgeOrDirect(
+                        context = context,
+                        action = RemoteBridgeActivity.ACTION_MIC
+                    )
                 } else {
                     ServiceStateBus.setLastWebEvent("Microphone permission needed on phone")
                 }
