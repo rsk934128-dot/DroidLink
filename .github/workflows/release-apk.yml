@@ -116,7 +116,7 @@ jobs:
         run: |
           GS_FILE="app/google-services.json"
           if [ -n "${GOOGLE_SERVICES_JSON_BASE64}" ]; then
-            printf '%s' "${GOOGLE_SERVICES_JSON_BASE64}" | base64 -di > "${GS_FILE}"
+            printf '%s' "${GOOGLE_SERVICES_JSON_BASE64}" | tr -d ' \n\r\t' | base64 -d > "${GS_FILE}"
             echo "GOOGLE_SERVICES_MODE=secret" >> "$GITHUB_ENV"
             echo "Loaded app/google-services.json from GOOGLE_SERVICES_JSON_BASE64 secret."
           elif [ -n "${GOOGLE_SERVICES_JSON_RAW}" ]; then
@@ -126,6 +126,10 @@ jobs:
           elif [ -s "${GS_FILE}" ]; then
             echo "GOOGLE_SERVICES_MODE=repo" >> "$GITHUB_ENV"
             echo "Using committed app/google-services.json from repository."
+          elif [ -s "google-services.json" ]; then
+            cp "google-services.json" "${GS_FILE}"
+            echo "GOOGLE_SERVICES_MODE=root-copy" >> "$GITHUB_ENV"
+            echo "Copied root google-services.json into app/google-services.json."
           else
             printf '%s\n' '{"project_info":{"project_number":"000000000000","project_id":"droidlink-ci-placeholder"},"client":[{"client_info":{"mobilesdk_app_id":"1:000000000000:android:0000000000000000000000","android_client_info":{"package_name":"com.aistudio.droidlink.qrxmvt"}},"oauth_client":[{"client_id":"000000000000-placeholder.apps.googleusercontent.com","client_type":3}],"api_key":[{"current_key":"CI_PLACEHOLDER_SET_GOOGLE_SERVICES_JSON_BASE64_SECRET"}]}],"configuration_version":"1"}' > "${GS_FILE}"
             echo "GOOGLE_SERVICES_MODE=placeholder" >> "$GITHUB_ENV"

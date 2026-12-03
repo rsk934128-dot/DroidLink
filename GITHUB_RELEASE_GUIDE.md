@@ -36,10 +36,10 @@ bash scripts/generate-release-keystore.sh my-upload-key.jks
 | `ANDROID_KEYSTORE_BASE64` | স্ক্রিপ্ট থেকে পাওয়া Base64 টেক্সট |
 | `STORE_PASSWORD` | কীস্টোরের পাসওয়ার্ড |
 | `KEY_PASSWORD` | কী পাসওয়ার্ড |
-| `GOOGLE_SERVICES_JSON_BASE64` | *(Google Sign-In এর জন্য জরুরি যদি `app/google-services.json` রিপোতে না থাকে)* `base64 -w 0 app/google-services.json` এর আউটপুট |
+| `GOOGLE_SERVICES_JSON` | *(সবচেয়ে সহজ — Google Sign-In এর জন্য জরুরি)* AI Studio থেকে `app/google-services.json` খুলে পুরো টেক্সট কপি করে এখানে পেস্ট করুন (অথবা `GOOGLE_SERVICES_JSON_BASE64`-এ Base64 দিন) |
 
 > ⚠️ `my-upload-key.jks` ফাইলটি `.gitignore`-এ ব্লক করা আছে যাতে কখনো GitHub-এ লিক না হয়। এটি নিরাপদ জায়গায় ব্যাকআপ রাখুন।
-> 💡 **Google Sign-In টিপস:** স্থায়ী `ANDROID_KEYSTORE_BASE64` সেট না করেই রিলিজ করলে `release.apk`-এর অস্থায়ী SHA-1 Firebase-এ না থাকায় Google লগইন আটকে যেতে পারে — সেক্ষেত্রে GitHub Releases থেকে **`DroidLink-...-debug.apk`** ইনস্টল করুন (কারণ `debug.keystore`-এর SHA-1 ইতিমধ্যেই Firebase-এ যুক্ত আছে) এবং GitHub Secrets-এ `GOOGLE_SERVICES_JSON_BASE64` অবশ্যই সেট করুন।
+> 💡 **Google Sign-In টিপস:** আপনার `debug.keystore`-এর SHA-1 (`33:cf:08:...`) ইতিমধ্যেই Firebase-এ নিবন্ধিত আছে। তাই GitHub Secrets-এ `GOOGLE_SERVICES_JSON` যোগ করে বিল্ড করার পর রিলিজ থেকে **`DroidLink-...-debug.apk`** ইনস্টল করলেই Google সাইন-ইন সাথে সাথে কাজ করবে।
 
 ---
 

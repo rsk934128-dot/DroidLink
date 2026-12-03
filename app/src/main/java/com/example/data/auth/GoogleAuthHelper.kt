@@ -112,7 +112,7 @@ fun onGoogleSignInClicked(
     }
     if (clientId.isBlank() || clientId.startsWith("000000000000-placeholder")) {
         onAuthError(
-            "এই APK-তে লাইভ Firebase google-services.json কনফিগার করা নেই। GitHub Secrets-এ GOOGLE_SERVICES_JSON_BASE64 যোগ করে আবার বিল্ড করুন (এবং Debug APK বা নিবন্ধিত SHA-1 কীস্টোর ব্যবহার করুন)।"
+            "এই GitHub APK-তে লাইভ google-services.json নেই (AI Studio থেকে GitHub-এ push করার সময় ফাইলটি যায়নি)। GitHub Settings → Secrets → Actions-এ `GOOGLE_SERVICES_JSON` নামে `app/google-services.json`-এর লেখা পেস্ট করুন, তারপর নতুন Build দিয়ে `debug.apk` ইনস্টল করুন।"
         )
         return
     }
