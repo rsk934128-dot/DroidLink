@@ -215,7 +215,7 @@ jobs:
               echo "⚠️ **Signing & Google Sign-In:** \`DroidLink-${TAG_NAME}-release.apk\` is signed with a temporary CI keystore whose SHA-1 is NOT registered in Firebase. For Google Sign-In on your phone, install **\`DroidLink-${TAG_NAME}-debug.apk\`** (signed with \`debug.keystore\`), or configure \`ANDROID_KEYSTORE_BASE64\` and register its SHA-1 in Firebase."
             fi
             if [ "${GOOGLE_SERVICES_MODE}" = "placeholder" ]; then
-              echo "⚠️ **Firebase Config:** Built with a CI placeholder \`google-services.json\`. Add \`GOOGLE_SERVICES_JSON_BASE64\` in GitHub Secrets (or commit \`app/google-services.json\`) to enable live Google Sign-In & Firestore sync in GitHub APKs."
+              echo "⚠️ **Firebase Config:** Built with a CI placeholder \`google-services.json\`. Add \`GOOGLE_SERVICES_JSON\` (or \`GOOGLE_SERVICES_JSON_BASE64\`) in GitHub Secrets, or upload \`app/google-services.json\` to the repo, to enable live Google Sign-In & Firestore sync in GitHub APKs."
             fi
             echo ""
             echo "### 📦 ডাউনলোড ফাইল (Downloads)"
