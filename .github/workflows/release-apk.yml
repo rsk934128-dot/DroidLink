@@ -109,6 +109,29 @@ jobs:
           echo "RELEASE_TITLE=${RELEASE_TITLE}" >> "$GITHUB_ENV"
           echo "Resolved release: ${RELEASE_TITLE} (tag=${TAG_NAME}, versionName=${VERSION_NAME}, versionCode=${VERSION_CODE})"
 
+      - name: Configure Google Services (google-services.json)
+        env:
+          GOOGLE_SERVICES_JSON_BASE64: ${{ secrets.GOOGLE_SERVICES_JSON_BASE64 }}
+          GOOGLE_SERVICES_JSON_RAW: ${{ secrets.GOOGLE_SERVICES_JSON }}
+        run: |
+          GS_FILE="app/google-services.json"
+          if [ -n "${GOOGLE_SERVICES_JSON_BASE64}" ]; then
+            printf '%s' "${GOOGLE_SERVICES_JSON_BASE64}" | base64 -di > "${GS_FILE}"
+            echo "GOOGLE_SERVICES_MODE=secret" >> "$GITHUB_ENV"
+            echo "Loaded app/google-services.json from GOOGLE_SERVICES_JSON_BASE64 secret."
+          elif [ -n "${GOOGLE_SERVICES_JSON_RAW}" ]; then
+            printf '%s' "${GOOGLE_SERVICES_JSON_RAW}" > "${GS_FILE}"
+            echo "GOOGLE_SERVICES_MODE=secret" >> "$GITHUB_ENV"
+            echo "Loaded app/google-services.json from GOOGLE_SERVICES_JSON secret."
+          elif [ -s "${GS_FILE}" ]; then
+            echo "GOOGLE_SERVICES_MODE=repo" >> "$GITHUB_ENV"
+            echo "Using committed app/google-services.json from repository."
+          else
+            printf '%s\n' '{"project_info":{"project_number":"000000000000","project_id":"droidlink-ci-placeholder"},"client":[{"client_info":{"mobilesdk_app_id":"1:000000000000:android:0000000000000000000000","android_client_info":{"package_name":"com.aistudio.droidlink.qrxmvt"}},"oauth_client":[{"client_id":"000000000000-placeholder.apps.googleusercontent.com","client_type":3}],"api_key":[{"current_key":"CI_PLACEHOLDER_SET_GOOGLE_SERVICES_JSON_BASE64_SECRET"}]}],"configuration_version":"1"}' > "${GS_FILE}"
+            echo "GOOGLE_SERVICES_MODE=placeholder" >> "$GITHUB_ENV"
+            echo "::warning::app/google-services.json missing and GOOGLE_SERVICES_JSON_BASE64 secret not set. Using CI placeholder so compilation succeeds; set GOOGLE_SERVICES_JSON_BASE64 for live Firebase Sign-In & Firestore in GitHub APKs."
+          fi
+
       - name: Run unit tests
         run: ./gradlew :app:testDebugUnitTest --no-daemon
 
@@ -187,6 +210,9 @@ jobs:
             else
               echo "⚠️ **Signing:** Signed with a temporary CI keystore because \`ANDROID_KEYSTORE_BASE64\`, \`STORE_PASSWORD\`, and \`KEY_PASSWORD\` secrets are not set yet. See \`GITHUB_RELEASE_GUIDE.md\` to configure permanent release signing."
             fi
+            if [ "${GOOGLE_SERVICES_MODE}" = "placeholder" ]; then
+              echo "⚠️ **Firebase Config:** Built with a CI placeholder \`google-services.json\`. Add \`GOOGLE_SERVICES_JSON_BASE64\` in GitHub Secrets (or commit \`app/google-services.json\`) to enable live Google Sign-In & Firestore sync in release APKs."
+            fi
             echo ""
             echo "### 📦 ডাউনলোড ফাইল (Downloads)"
             echo "- **\`DroidLink-${TAG_NAME}-release.apk\`** — মূল রিলিজ APK (ইনস্টল করার জন্য)"
@@ -199,9 +225,13 @@ jobs:
             echo '```'
           } > release-output/RELEASE_NOTES.md
 
-      - name: Cleanup keystore file
+      - name: Cleanup temporary build files
         if: always()
-        run: rm -f "${GITHUB_WORKSPACE}/my-upload-key.jks"
+        run: |
+          rm -f "${GITHUB_WORKSPACE}/my-upload-key.jks"
+          if [ "${GOOGLE_SERVICES_MODE}" != "repo" ]; then
+            rm -f "${GITHUB_WORKSPACE}/app/google-services.json"
+          fi
 
       - name: Sync rolling latest tag
         if: env.IS_ROLLING_LATEST == 'true'

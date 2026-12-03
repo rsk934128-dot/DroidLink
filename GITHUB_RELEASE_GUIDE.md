@@ -36,6 +36,7 @@ bash scripts/generate-release-keystore.sh my-upload-key.jks
 | `ANDROID_KEYSTORE_BASE64` | স্ক্রিপ্ট থেকে পাওয়া Base64 টেক্সট |
 | `STORE_PASSWORD` | কীস্টোরের পাসওয়ার্ড |
 | `KEY_PASSWORD` | কী পাসওয়ার্ড |
+| `GOOGLE_SERVICES_JSON_BASE64` | *(Optional)* `app/google-services.json` ফাইলের Base64 (যদি রিপোতে ফাইলটি না থাকে তবে লাইভ Firebase Sign-In এর জন্য এটি দিন) |
 
 > ⚠️ `my-upload-key.jks` ফাইলটি `.gitignore`-এ ব্লক করা আছে যাতে কখনো GitHub-এ লিক না হয়। এটি নিরাপদ জায়গায় ব্যাকআপ রাখুন।
 

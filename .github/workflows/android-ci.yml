@@ -43,6 +43,23 @@ jobs:
               -dname "CN=Android Debug,O=Android,C=US"
           fi
 
+      - name: Configure Google Services (google-services.json)
+        env:
+          GOOGLE_SERVICES_JSON_BASE64: ${{ secrets.GOOGLE_SERVICES_JSON_BASE64 }}
+          GOOGLE_SERVICES_JSON_RAW: ${{ secrets.GOOGLE_SERVICES_JSON }}
+        run: |
+          GS_FILE="app/google-services.json"
+          if [ -n "${GOOGLE_SERVICES_JSON_BASE64}" ]; then
+            printf '%s' "${GOOGLE_SERVICES_JSON_BASE64}" | base64 -di > "${GS_FILE}"
+            echo "Loaded app/google-services.json from GOOGLE_SERVICES_JSON_BASE64 secret."
+          elif [ -n "${GOOGLE_SERVICES_JSON_RAW}" ]; then
+            printf '%s' "${GOOGLE_SERVICES_JSON_RAW}" > "${GS_FILE}"
+            echo "Loaded app/google-services.json from GOOGLE_SERVICES_JSON secret."
+          elif [ ! -s "${GS_FILE}" ]; then
+            printf '%s\n' '{"project_info":{"project_number":"000000000000","project_id":"droidlink-ci-placeholder"},"client":[{"client_info":{"mobilesdk_app_id":"1:000000000000:android:0000000000000000000000","android_client_info":{"package_name":"com.aistudio.droidlink.qrxmvt"}},"oauth_client":[{"client_id":"000000000000-placeholder.apps.googleusercontent.com","client_type":3}],"api_key":[{"current_key":"CI_PLACEHOLDER_SET_GOOGLE_SERVICES_JSON_BASE64_SECRET"}]}],"configuration_version":"1"}' > "${GS_FILE}"
+            echo "::warning::app/google-services.json missing; using CI placeholder for PR build."
+          fi
+
       - name: Run Android unit tests
         run: ./gradlew :app:testDebugUnitTest --no-daemon
 
