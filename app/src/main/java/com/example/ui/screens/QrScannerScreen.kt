@@ -34,6 +34,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -74,6 +75,7 @@ fun QrScannerScreen(
 
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
+    var showQrCamera by remember { mutableStateOf(false) }
     var alreadyDetected by remember { mutableStateOf(false) }
     var emailInput by remember { mutableStateOf("") }
     var pinInput by remember { mutableStateOf("") }
@@ -87,11 +89,16 @@ fun QrScannerScreen(
         BarcodeScanning.getClient(options)
     }
 
-    DisposableEffect(Unit) {
+    DisposableEffect(showQrCamera) {
         onDispose {
             runCatching {
                 ProcessCameraProvider.getInstance(context).get().unbindAll()
             }
+        }
+    }
+
+    DisposableEffect(Unit) {
+        onDispose {
             cameraExecutor.shutdown()
             barcodeScanner.close()
         }
@@ -126,26 +133,111 @@ fun QrScannerScreen(
                 }
                 Spacer(modifier = Modifier.width(8.dp))
                 Text(
-                    text = strings.scanQrTitle,
+                    text = strings.connectAccountBtn,
                     style = MaterialTheme.typography.titleLarge
                 )
             }
 
+            // Primary Manual Website Pairing Card (no camera opened)
             ConsoleCard(
-                isActive = hasCameraPermission,
+                isActive = true,
                 accentColor = MaterialTheme.colorScheme.primary
             ) {
+                Text(
+                    text = strings.manualPairTitle,
+                    style = MaterialTheme.typography.titleMedium
+                )
+                OutlinedTextField(
+                    value = emailInput,
+                    onValueChange = { emailInput = it },
+                    label = { Text("Gmail (example@gmail.com)") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("manual_pair_email_input")
+                )
+                OutlinedTextField(
+                    value = pinInput,
+                    onValueChange = { pinInput = it.filter(Char::isDigit).take(8) },
+                    label = { Text(strings.pairingPin) },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("manual_pair_pin_input")
+                )
+                OutlinedTextField(
+                    value = vercelUrlInput,
+                    onValueChange = { vercelUrlInput = it },
+                    label = { Text(strings.vercelUrlLabel) },
+                    placeholder = { Text(strings.vercelUrlHint) },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("manual_pair_vercel_url_input")
+                )
+                Button(
+                    onClick = { onManualPair(emailInput, pinInput, vercelUrlInput) },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .testTag("manual_pair_connect_button")
+                ) {
+                    Text(strings.connectAccountBtn)
+                }
+            }
+
+            // Optional QR Scanner (Camera stays OFF unless explicitly opened by user)
+            ConsoleCard(
+                isActive = showQrCamera && hasCameraPermission,
+                accentColor = MaterialTheme.colorScheme.secondary
+            ) {
+                Text(
+                    text = strings.scanQrTitle,
+                    style = MaterialTheme.typography.titleMedium
+                )
                 Text(
                     text = strings.scanQrGuide,
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
 
-                if (hasCameraPermission) {
+                OutlinedButton(
+                    onClick = {
+                        if (!hasCameraPermission) {
+                            onRequestCameraPermission()
+                        } else {
+                            alreadyDetected = false
+                            showQrCamera = !showQrCamera
+                        }
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .testTag("toggle_qr_camera_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.QrCodeScanner,
+                        contentDescription = strings.scanQrTitle,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        when {
+                            !hasCameraPermission -> strings.grantPermission
+                            showQrCamera -> strings.hideQrCameraBtn
+                            else -> strings.openQrCameraBtn
+                        }
+                    )
+                }
+
+                if (showQrCamera && hasCameraPermission) {
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(290.dp)
+                            .height(270.dp)
                             .clip(RoundedCornerShape(16.dp))
                             .border(
                                 2.dp,
@@ -216,77 +308,6 @@ fun QrScannerScreen(
                             }
                         )
                     }
-                } else {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 20.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.QrCodeScanner,
-                            contentDescription = strings.scanQrTitle,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(48.dp)
-                        )
-                        Button(
-                            onClick = onRequestCameraPermission,
-                            modifier = Modifier
-                                .height(48.dp)
-                                .testTag("qr_grant_camera_button")
-                        ) {
-                            Text(strings.grantPermission)
-                        }
-                    }
-                }
-            }
-
-            // Manual pairing fallback (great for same-device / emulator testing)
-            ConsoleCard {
-                Text(
-                    text = strings.manualPairTitle,
-                    style = MaterialTheme.typography.titleMedium
-                )
-                OutlinedTextField(
-                    value = emailInput,
-                    onValueChange = { emailInput = it },
-                    label = { Text("Gmail (example@gmail.com)") },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
-                    singleLine = true,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("manual_pair_email_input")
-                )
-                OutlinedTextField(
-                    value = pinInput,
-                    onValueChange = { pinInput = it.filter(Char::isDigit).take(8) },
-                    label = { Text(strings.pairingPin) },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    singleLine = true,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("manual_pair_pin_input")
-                )
-                OutlinedTextField(
-                    value = vercelUrlInput,
-                    onValueChange = { vercelUrlInput = it },
-                    label = { Text(strings.vercelUrlLabel) },
-                    placeholder = { Text(strings.vercelUrlHint) },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
-                    singleLine = true,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("manual_pair_vercel_url_input")
-                )
-                Button(
-                    onClick = { onManualPair(emailInput, pinInput, vercelUrlInput) },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(48.dp)
-                        .testTag("manual_pair_connect_button")
-                ) {
-                    Text(strings.connectAccountBtn)
                 }
             }
         }

@@ -1,10 +1,8 @@
 package com.example
 
 import android.Manifest
-import android.app.Activity
 import android.content.Context
 import android.content.pm.PackageManager
-import android.media.projection.MediaProjectionManager
 import android.os.BatteryManager
 import android.os.Build
 import android.os.Bundle
@@ -19,13 +17,11 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Call
-import androidx.compose.material.icons.filled.Dashboard
 import androidx.compose.material.icons.filled.Language
+import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material.icons.outlined.Call
-import androidx.compose.material.icons.outlined.Dashboard
 import androidx.compose.material.icons.outlined.Language
+import androidx.compose.material.icons.outlined.Security
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.CenterAlignedTopAppBar
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -70,7 +66,6 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.example.data.auth.authStateFlow
 import com.example.data.auth.signOutFromGoogle
-import com.example.data.model.CallMode
 import com.example.data.remote.CloudUiState
 import com.example.data.remote.FirebaseCloudRepository
 import com.example.ui.AppStrings
@@ -80,7 +75,6 @@ import com.example.ui.screens.AuthScreen
 import com.example.ui.screens.DashboardScreen
 import com.example.ui.screens.PortalScreen
 import com.example.ui.screens.QrScannerScreen
-import com.example.ui.screens.RecordingsScreen
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.theme.DroidLinkTheme
 import com.google.firebase.Firebase
@@ -89,7 +83,6 @@ import com.google.firebase.firestore.FirebaseFirestore
 
 object Routes {
     const val ROUTE_DASHBOARD = "dashboard"
-    const val ROUTE_RECORDINGS = "recordings"
     const val ROUTE_PORTAL = "portal"
     const val ROUTE_SETTINGS = "settings"
     const val ROUTE_QR_SCANNER = "qr_scanner"
@@ -220,6 +213,12 @@ private fun DroidLinkAuthenticatedShell(
         }
     }
 
+    LaunchedEffect(userId, userEmail) {
+        if (userEmail.isNotBlank()) {
+            viewModel.ensurePairedEmail(userEmail)
+        }
+    }
+
     LaunchedEffect(lastSyncError) {
         lastSyncError?.let { err ->
             snackbarHostState.showSnackbar(err)
@@ -244,47 +243,19 @@ private fun DroidLinkAuthenticatedShell(
         }
     }
 
-    // Runtime permission launchers
+    // Runtime permission launchers (Permissions only; remote tools run from Website)
     val allRuntimePermissionsLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestMultiplePermissions()
     ) {
         viewModel.refreshPermissions()
     }
 
-    val pendingCallMode = remember { androidx.compose.runtime.mutableStateOf<CallMode?>(null) }
-
-    val micPermissionLauncher = rememberLauncherForActivityResult(
+    val singlePermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) { granted ->
         viewModel.refreshPermissions()
-        val mode = pendingCallMode.value
-        pendingCallMode.value = null
-        if (granted && mode != null) {
-            viewModel.startCallRecording(mode)
-        } else if (!granted) {
-            viewModel.showMessage("Microphone permission required to record calls")
-        }
-    }
-
-    val cameraPermissionLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.RequestPermission()
-    ) { granted ->
-        viewModel.refreshPermissions()
-        if (granted) {
-            viewModel.startRemoteCamera()
-        } else {
-            viewModel.showMessage("Camera permission required for remote camera")
-        }
-    }
-
-    val micExchangePermissionLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.RequestPermission()
-    ) { granted ->
-        viewModel.refreshPermissions()
-        if (granted) {
-            viewModel.startRemoteMic()
-        } else {
-            viewModel.showMessage("Microphone permission required for remote mic exchange")
+        if (!granted) {
+            viewModel.showMessage("Permission needed for Website remote access")
         }
     }
 
@@ -306,16 +277,6 @@ private fun DroidLinkAuthenticatedShell(
         }
     }
 
-    val screenCaptureLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.StartActivityForResult()
-    ) { result ->
-        if (result.resultCode == Activity.RESULT_OK && result.data != null) {
-            viewModel.startScreenMonitor(result.resultCode, result.data!!)
-        } else {
-            viewModel.showMessage("Screen capture consent cancelled")
-        }
-    }
-
     val requestAllPermissions: () -> Unit = {
         val perms = buildList {
             add(Manifest.permission.CAMERA)
@@ -332,16 +293,9 @@ private fun DroidLinkAuthenticatedShell(
         NavDestinationItem(
             route = Routes.ROUTE_DASHBOARD,
             label = strings.navConsole,
-            selectedIcon = Icons.Filled.Dashboard,
-            unselectedIcon = Icons.Outlined.Dashboard,
+            selectedIcon = Icons.Filled.Security,
+            unselectedIcon = Icons.Outlined.Security,
             testTag = "nav_dashboard"
-        ),
-        NavDestinationItem(
-            route = Routes.ROUTE_RECORDINGS,
-            label = strings.navRecordings,
-            selectedIcon = Icons.Filled.Call,
-            unselectedIcon = Icons.Outlined.Call,
-            testTag = "nav_recordings"
         ),
         NavDestinationItem(
             route = Routes.ROUTE_PORTAL,
@@ -469,24 +423,13 @@ private fun DroidLinkAuthenticatedShell(
                                 else viewModel.startWebPortal()
                             },
                             onToggleAlwaysOn = { viewModel.setKeepAlwaysOn(it) },
+                            onRequestSinglePermission = { permission ->
+                                singlePermissionLauncher.launch(permission)
+                            },
                             onRequestAllPermissions = requestAllPermissions,
                             onOpenQrScanner = {
-                                if (liveState.isCameraStreaming) viewModel.stopRemoteCamera()
                                 navController.navigate(Routes.ROUTE_QR_SCANNER)
                             },
-                            onStartRecording = { mode ->
-                                if (ContextCompat.checkSelfPermission(
-                                        context,
-                                        Manifest.permission.RECORD_AUDIO
-                                    ) == PackageManager.PERMISSION_GRANTED
-                                ) {
-                                    viewModel.startCallRecording(mode)
-                                } else {
-                                    pendingCallMode.value = mode
-                                    micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
-                                }
-                            },
-                            onStopRecording = { viewModel.stopCallRecording() },
                             onToggleAutoRecord = { enabled ->
                                 if (!enabled) {
                                     viewModel.setAutoRecordCalls(false)
@@ -512,61 +455,8 @@ private fun DroidLinkAuthenticatedShell(
                                 }
                             },
                             onToggleAutoUpload = { viewModel.setAutoUpload(it) },
-                            onToggleCamera = {
-                                if (liveState.isCameraStreaming) {
-                                    viewModel.stopRemoteCamera()
-                                } else if (ContextCompat.checkSelfPermission(
-                                        context,
-                                        Manifest.permission.CAMERA
-                                    ) == PackageManager.PERMISSION_GRANTED
-                                ) {
-                                    viewModel.startRemoteCamera()
-                                } else {
-                                    cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
-                                }
-                            },
-                            onSwitchCamera = { viewModel.switchCameraLens() },
-                            onToggleTorch = { viewModel.toggleCameraTorch() },
-                            onToggleScreenMonitor = {
-                                if (liveState.isScreenMonitoring) {
-                                    viewModel.stopScreenMonitor()
-                                } else {
-                                    val mpm = context.getSystemService(Context.MEDIA_PROJECTION_SERVICE)
-                                        as MediaProjectionManager
-                                    screenCaptureLauncher.launch(mpm.createScreenCaptureIntent())
-                                }
-                            },
-                            onToggleRemoteMic = {
-                                if (liveState.isMicExchangeActive) {
-                                    viewModel.stopRemoteMic()
-                                } else if (ContextCompat.checkSelfPermission(
-                                        context,
-                                        Manifest.permission.RECORD_AUDIO
-                                    ) == PackageManager.PERMISSION_GRANTED
-                                ) {
-                                    viewModel.startRemoteMic()
-                                } else {
-                                    micExchangePermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
-                                }
-                            },
-                            onToggleRemoteMicMute = { viewModel.toggleRemoteMicMute() },
-                            onToggleRemoteMicSpeaker = { viewModel.toggleRemoteMicSpeaker() },
                             onStopAllSessions = { viewModel.stopAllSessions() },
                             onCopiedMessage = { viewModel.showMessage(it) }
-                        )
-                    }
-
-                    composable(Routes.ROUTE_RECORDINGS) {
-                        RecordingsScreen(
-                            strings = strings,
-                            recordings = recordings,
-                            selectedFilter = feedback.selectedFilter,
-                            playingId = feedback.playingRecordingId,
-                            onSelectFilter = { viewModel.setFilter(it) },
-                            onTogglePlay = { viewModel.toggleAudioPlayback(it) },
-                            onUploadNow = { viewModel.uploadRecordingNow(it) },
-                            onSyncAll = { viewModel.syncAllPending() },
-                            onDelete = { viewModel.deleteRecording(it) }
                         )
                     }
 
@@ -581,7 +471,6 @@ private fun DroidLinkAuthenticatedShell(
                             },
                             onRegeneratePin = { viewModel.regeneratePin() },
                             onOpenQrScanner = {
-                                if (liveState.isCameraStreaming) viewModel.stopRemoteCamera()
                                 navController.navigate(Routes.ROUTE_QR_SCANNER)
                             },
                             onCopiedMessage = { viewModel.showMessage(it) }

@@ -95,17 +95,31 @@ data class LocalizedText(
     val cloudSyncActive: String,
     val cloudSyncLoading: String,
     val cloudRemoveDeviceDesc: String,
-    val cloudRecordingsCountLabel: String
+    val cloudRecordingsCountLabel: String,
+    val permissionsHubSubtitle: String,
+    val websiteControlledTitle: String,
+    val websiteControlledSubtitle: String,
+    val grantAllPermissionsBtn: String,
+    val openQrCameraBtn: String,
+    val hideQrCameraBtn: String,
+    val permCameraLabel: String,
+    val permMicLabel: String,
+    val permPhoneLabel: String,
+    val permNotifLabel: String,
+    val permAccessLabel: String,
+    val permBatteryLabel: String,
+    val programReadyLabel: String,
+    val programActiveWebLabel: String
 )
 
 object AppStrings {
     val bengali = LocalizedText(
         appTitle = "ড্রয়েডলিংক",
-        navConsole = "কনসোল",
+        navConsole = "পারমিশন",
         navRecordings = "কল রেকর্ড",
         navPortal = "ওয়েব পোর্টাল",
         navSettings = "সেটিংস",
-        heroSubtitle = "কল রেকর্ডিং সিঙ্ক, রিমোট ক্যামেরা, স্ক্রিন মনিটর ও ওয়েব কন্ট্রোল",
+        heroSubtitle = "শুধু পারমিশন ও হোস্ট ব্রিজ — ক্যামেরা, স্ক্রিন ও সব প্রোগ্রাম ওয়েবসাইট থেকে রিমোট হবে",
         webPortalTitle = "ওয়েব কন্ট্রোল পোর্টাল",
         webPortalRunning = "ওয়েবসাইট পোর্টাল চালু আছে",
         webPortalStopped = "পোর্টাল বন্ধ আছে",
@@ -194,16 +208,30 @@ object AppStrings {
         cloudSyncActive = "লাইভ সিঙ্ক",
         cloudSyncLoading = "ক্লাউড থেকে লোড হচ্ছে...",
         cloudRemoveDeviceDesc = "ডিভাইস সরান",
-        cloudRecordingsCountLabel = "ক্লাউড রেকর্ডিং লগ"
+        cloudRecordingsCountLabel = "ক্লাউড রেকর্ডিং লগ",
+        permissionsHubSubtitle = "ওয়েবসাইট থেকে সব প্রোগ্রাম দেখতে ও নিয়ন্ত্রণ করতে নিচের পারমিশনগুলো চালু রাখুন।",
+        websiteControlledTitle = "ওয়েবসাইট রিমোট প্রোগ্রামসমূহ",
+        websiteControlledSubtitle = "অ্যাপের ভেতরে কোনো ক্যামেরা বা প্রিভিউ চালু হবে না — সব প্রোগ্রাম ওয়েবসাইট থেকে চালু ও দেখা যাবে।",
+        grantAllPermissionsBtn = "সব পারমিশন একসাথে দিন",
+        openQrCameraBtn = "ক্যামেরা দিয়ে QR স্ক্যান করুন",
+        hideQrCameraBtn = "QR ক্যামেরা বন্ধ করুন",
+        permCameraLabel = "ক্যামেরা (ওয়েব থেকে রিমোট ক্যামেরা)",
+        permMicLabel = "মাইক্রোফোন (ওয়েব মাইক ও কল রেকর্ড)",
+        permPhoneLabel = "ফোন স্টেট (অটো কল ডিটেকশন)",
+        permNotifLabel = "নোটিফিকেশন (সবসময় চালু হোস্ট)",
+        permAccessLabel = "Accessibility (রিমোট স্ক্রিন কন্ট্রোল)",
+        permBatteryLabel = "ব্যাটারি সেভার বন্ধ (ব্যাকগ্রাউন্ড হোস্ট)",
+        programReadyLabel = "ওয়েবসাইটে রেডি",
+        programActiveWebLabel = "ওয়েবসাইটে চলছে"
     )
 
     val english = LocalizedText(
         appTitle = "DroidLink",
-        navConsole = "Console",
+        navConsole = "Permissions",
         navRecordings = "Recordings",
         navPortal = "Web Portal",
         navSettings = "Settings",
-        heroSubtitle = "Call Recording Sync, Remote Camera, Screen Monitor & Web Control",
+        heroSubtitle = "Permissions & Website Host Bridge — view & control all programs from your Website",
         webPortalTitle = "Web Control Portal",
         webPortalRunning = "Web Portal is Live",
         webPortalStopped = "Portal Offline",
@@ -292,7 +320,21 @@ object AppStrings {
         cloudSyncActive = "LIVE SYNC",
         cloudSyncLoading = "Loading cloud fleet...",
         cloudRemoveDeviceDesc = "Remove device",
-        cloudRecordingsCountLabel = "Cloud Recording Logs"
+        cloudRecordingsCountLabel = "Cloud Recording Logs",
+        permissionsHubSubtitle = "Grant these permissions so your Website can remotely access & view all programs.",
+        websiteControlledTitle = "Website-Controlled Programs",
+        websiteControlledSubtitle = "No camera or preview runs inside this app — launch & view all programs from your Website.",
+        grantAllPermissionsBtn = "Grant All Permissions",
+        openQrCameraBtn = "Open Camera to Scan QR",
+        hideQrCameraBtn = "Hide QR Camera",
+        permCameraLabel = "Camera (Website Remote Camera)",
+        permMicLabel = "Microphone (Website Mic & Call Rec)",
+        permPhoneLabel = "Phone State (Auto Call Detect)",
+        permNotifLabel = "Notifications (Always-On Host)",
+        permAccessLabel = "Accessibility (Remote Screen Control)",
+        permBatteryLabel = "Battery Optimization (Unrestricted)",
+        programReadyLabel = "WEBSITE READY",
+        programActiveWebLabel = "ACTIVE ON WEB"
     )
 
     fun forLang(useBengali: Boolean): LocalizedText = if (useBengali) bengali else english

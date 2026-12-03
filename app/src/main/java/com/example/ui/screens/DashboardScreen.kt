@@ -1,11 +1,12 @@
 package com.example.ui.screens
 
+import android.Manifest
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.os.Build
 import android.provider.Settings
-import androidx.camera.core.CameraSelector
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -25,23 +26,22 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ScreenShare
+import androidx.compose.material.icons.filled.BatteryChargingFull
 import androidx.compose.material.icons.filled.Call
-import androidx.compose.material.icons.filled.Cameraswitch
 import androidx.compose.material.icons.filled.Cast
 import androidx.compose.material.icons.filled.ContentCopy
-import androidx.compose.material.icons.filled.FlashlightOn
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Mic
-import androidx.compose.material.icons.filled.MicOff
+import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.PhoneInTalk
 import androidx.compose.material.icons.filled.PowerSettingsNew
-import androidx.compose.material.icons.filled.ScreenShare
+import androidx.compose.material.icons.filled.QrCode2
+import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.TouchApp
 import androidx.compose.material.icons.filled.Videocam
-import androidx.compose.material.icons.automirrored.filled.VolumeOff
-import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilledTonalButton
@@ -57,17 +57,17 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
-import com.example.data.model.CallMode
 import com.example.data.prefs.AppSettings
 import com.example.service.LiveSessionState
-import com.example.service.ServiceStateBus
 import com.example.ui.LocalizedText
 import com.example.ui.PermissionSnapshot
 
@@ -79,29 +79,27 @@ fun DashboardScreen(
     permissions: PermissionSnapshot,
     onTogglePortal: () -> Unit,
     onToggleAlwaysOn: (Boolean) -> Unit,
+    onRequestSinglePermission: (String) -> Unit,
     onRequestAllPermissions: () -> Unit,
     onOpenQrScanner: () -> Unit,
-    onStartRecording: (CallMode) -> Unit,
-    onStopRecording: () -> Unit,
     onToggleAutoRecord: (Boolean) -> Unit,
     onToggleAutoUpload: (Boolean) -> Unit,
-    onToggleCamera: () -> Unit,
-    onSwitchCamera: () -> Unit,
-    onToggleTorch: () -> Unit,
-    onToggleScreenMonitor: () -> Unit,
-    onToggleRemoteMic: () -> Unit,
-    onToggleRemoteMicMute: () -> Unit,
-    onToggleRemoteMicSpeaker: () -> Unit,
     onStopAllSessions: () -> Unit,
     onCopiedMessage: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
-    val anyActive = liveState.isPortalRunning ||
-        liveState.isCallRecording ||
+    val remoteSessionActive = liveState.isCallRecording ||
         liveState.isCameraStreaming ||
         liveState.isScreenMonitoring ||
         liveState.isMicExchangeActive
+
+    val allRuntimeReady = permissions.camera &&
+        permissions.microphone &&
+        permissions.phoneState &&
+        permissions.notifications
+
+    val allPermissionsReady = allRuntimeReady && permissions.accessibility
 
     Box(
         modifier = modifier.fillMaxSize(),
@@ -114,26 +112,289 @@ fun DashboardScreen(
             contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            // Hero Banner Card
+            // 1. Hero Status Card
             item {
                 HeroStatusCard(
                     strings = strings,
-                    liveState = liveState
+                    liveState = liveState,
+                    allPermissionsReady = allPermissionsReady
                 )
             }
 
-            // Always-On Mobile Host & QR Pairing Card
+            // Active Website Remote Session Safety Stop (only visible when website triggered a session)
             item {
-                val allPermsReady = permissions.camera &&
-                    permissions.microphone &&
-                    permissions.phoneState &&
-                    permissions.notifications &&
-                    permissions.accessibility
+                AnimatedVisibility(visible = remoteSessionActive) {
+                    ConsoleCard(
+                        isActive = true,
+                        accentColor = MaterialTheme.colorScheme.error
+                    ) {
+                        Text(
+                            text = buildList {
+                                if (liveState.isCameraStreaming) add("Camera")
+                                if (liveState.isScreenMonitoring) add("Screen")
+                                if (liveState.isMicExchangeActive) add("Mic")
+                                if (liveState.isCallRecording) add("Call Rec")
+                            }.joinToString(" • ").ifBlank { "Active" },
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.error
+                        )
+                        Button(
+                            onClick = onStopAllSessions,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .testTag("stop_all_sessions_button"),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = MaterialTheme.colorScheme.errorContainer,
+                                contentColor = MaterialTheme.colorScheme.error
+                            ),
+                            shape = RoundedCornerShape(14.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.PowerSettingsNew,
+                                contentDescription = strings.stopAllSessions
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(strings.stopAllSessions, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+            }
 
+            // 2. Permissions Setup Hub (Primary focus inside the app)
+            item {
                 ConsoleCard(
-                    isActive = settings.keepAlwaysOn && liveState.isPortalRunning,
+                    isActive = allPermissionsReady,
                     accentColor = MaterialTheme.colorScheme.primary
                 ) {
+                    CardSectionHeader(
+                        icon = Icons.Filled.Security,
+                        title = strings.hostChecklistTitle,
+                        subtitle = strings.permissionsHubSubtitle,
+                        isActive = allPermissionsReady,
+                        activeLabel = "READY",
+                        inactiveLabel = "SETUP",
+                        accentColor = MaterialTheme.colorScheme.primary
+                    )
+
+                    PermissionActionRow(
+                        icon = Icons.Filled.Videocam,
+                        label = strings.permCameraLabel,
+                        granted = permissions.camera,
+                        strings = strings,
+                        testTag = "perm_camera_button",
+                        onGrant = { onRequestSinglePermission(Manifest.permission.CAMERA) }
+                    )
+
+                    PermissionActionRow(
+                        icon = Icons.Filled.Mic,
+                        label = strings.permMicLabel,
+                        granted = permissions.microphone,
+                        strings = strings,
+                        testTag = "perm_mic_button",
+                        onGrant = { onRequestSinglePermission(Manifest.permission.RECORD_AUDIO) }
+                    )
+
+                    PermissionActionRow(
+                        icon = Icons.Filled.PhoneInTalk,
+                        label = strings.permPhoneLabel,
+                        granted = permissions.phoneState,
+                        strings = strings,
+                        testTag = "perm_phone_button",
+                        onGrant = { onRequestSinglePermission(Manifest.permission.READ_PHONE_STATE) }
+                    )
+
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                        PermissionActionRow(
+                            icon = Icons.Filled.Notifications,
+                            label = strings.permNotifLabel,
+                            granted = permissions.notifications,
+                            strings = strings,
+                            testTag = "perm_notif_button",
+                            onGrant = { onRequestSinglePermission(Manifest.permission.POST_NOTIFICATIONS) }
+                        )
+                    }
+
+                    // Accessibility Permission + Android 13+ Restricted Setting Unlock
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.TouchApp,
+                                        contentDescription = strings.permAccessLabel,
+                                        tint = if (permissions.accessibility) MaterialTheme.colorScheme.primary
+                                        else MaterialTheme.colorScheme.tertiary
+                                    )
+                                    Column {
+                                        Text(
+                                            text = strings.permAccessLabel,
+                                            style = MaterialTheme.typography.titleSmall
+                                        )
+                                        Text(
+                                            text = if (permissions.accessibility) strings.remoteControlReady
+                                            else strings.remoteControlNeedsSetup,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                                StatusPill(
+                                    text = if (permissions.accessibility) strings.granted else strings.missing,
+                                    active = permissions.accessibility,
+                                    accentColor = if (permissions.accessibility) MaterialTheme.colorScheme.primary
+                                    else MaterialTheme.colorScheme.tertiary
+                                )
+                            }
+
+                            if (!permissions.accessibility) {
+                                AccessibilityUnlockControls(
+                                    strings = strings,
+                                    tagPrefix = "dashboard"
+                                )
+                            } else if (liveState.lastWebEvent != null) {
+                                Text(
+                                    text = "Last Web Command (#${liveState.remoteControlCommandCount}): ${liveState.lastWebEvent}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        if (!allRuntimeReady) {
+                            Button(
+                                onClick = onRequestAllPermissions,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
+                                    .testTag("dashboard_grant_permissions_button")
+                            ) {
+                                Text(
+                                    text = strings.grantAllPermissionsBtn,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                runCatching {
+                                    context.startActivity(
+                                        Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS).apply {
+                                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                        }
+                                    )
+                                }
+                            },
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .testTag("dashboard_battery_settings_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.BatteryChargingFull,
+                                contentDescription = strings.permBatteryLabel,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = strings.batterySettingsLabel,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+
+                    // Background Phone Call Auto-Record & Website Auto-Sync Toggles (no manual in-app recorder)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(strings.autoRecordGsm, style = MaterialTheme.typography.bodyLarge)
+                            Text(
+                                strings.autoUploadDesc,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Switch(
+                            checked = settings.autoRecordPhoneCalls,
+                            onCheckedChange = onToggleAutoRecord,
+                            modifier = Modifier.testTag("auto_record_switch")
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = if (settings.websiteUploadUrl.isBlank()) {
+                                "Website Auto-Sync (Local / Cloud)"
+                            } else {
+                                "Auto-Sync: ${settings.websiteUploadUrl}"
+                            },
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.weight(1f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Switch(
+                            checked = settings.autoUploadAfterCall,
+                            onCheckedChange = onToggleAutoUpload,
+                            modifier = Modifier.testTag("auto_upload_switch")
+                        )
+                    }
+                }
+            }
+
+            // 3. Website Host & Pairing Bridge Card
+            item {
+                ConsoleCard(
+                    isActive = liveState.isPortalRunning,
+                    accentColor = MaterialTheme.colorScheme.secondary
+                ) {
+                    val bridgeSubtitle = buildString {
+                        append(liveState.portalUrl ?: strings.webPortalStopped)
+                        if (liveState.webrtcControlConnected) {
+                            append(" • WebRTC Control")
+                            liveState.webrtcRttMs?.let { append(" (${it}ms)") }
+                        }
+                    }
+                    CardSectionHeader(
+                        icon = Icons.Filled.Language,
+                        title = strings.webPortalTitle,
+                        subtitle = bridgeSubtitle,
+                        isActive = liveState.isPortalRunning,
+                        activeLabel = if (liveState.webrtcControlConnected) "WEBRTC" else "LIVE",
+                        inactiveLabel = "OFF",
+                        accentColor = MaterialTheme.colorScheme.secondary
+                    )
+
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
@@ -142,11 +403,11 @@ fun DashboardScreen(
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
                                 text = strings.alwaysOnHostLabel,
-                                style = MaterialTheme.typography.titleMedium
+                                style = MaterialTheme.typography.titleSmall
                             )
                             Text(
                                 text = strings.alwaysOnHostDesc,
-                                style = MaterialTheme.typography.bodyMedium,
+                                style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
@@ -197,100 +458,6 @@ fun DashboardScreen(
                         }
                     }
 
-                    Button(
-                        onClick = onOpenQrScanner,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(48.dp)
-                            .testTag("dashboard_scan_qr_button")
-                    ) {
-                        Text(strings.scanQrBtn)
-                    }
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        if (!allPermsReady) {
-                            FilledTonalButton(
-                                onClick = onRequestAllPermissions,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(48.dp)
-                                    .testTag("dashboard_grant_permissions_button")
-                            ) {
-                                Text(strings.grantPermission)
-                            }
-                        }
-                        OutlinedButton(
-                            onClick = {
-                                runCatching {
-                                    context.startActivity(
-                                        Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS).apply {
-                                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                                        }
-                                    )
-                                }
-                            },
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(48.dp)
-                                .testTag("dashboard_battery_settings_button")
-                        ) {
-                            Text(strings.batterySettingsLabel, maxLines = 1)
-                        }
-                    }
-                }
-            }
-
-            // Emergency Stop All Button
-            item {
-                AnimatedVisibility(visible = anyActive) {
-                    Button(
-                        onClick = onStopAllSessions,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(50.dp)
-                            .testTag("stop_all_sessions_button"),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = MaterialTheme.colorScheme.errorContainer,
-                            contentColor = MaterialTheme.colorScheme.error
-                        ),
-                        shape = RoundedCornerShape(14.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.PowerSettingsNew,
-                            contentDescription = strings.stopAllSessions
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(strings.stopAllSessions, fontWeight = FontWeight.Bold)
-                    }
-                }
-            }
-
-            // 1. Web Portal Bridge Card
-            item {
-                ConsoleCard(
-                    isActive = liveState.isPortalRunning,
-                    accentColor = MaterialTheme.colorScheme.secondary
-                ) {
-                    val webrtcPortalStatus = buildString {
-                        append(liveState.portalUrl ?: strings.webPortalStopped)
-                        if (liveState.webrtcControlConnected) {
-                            append(" • WebRTC Control")
-                            liveState.webrtcRttMs?.let { append(" (${it}ms)") }
-                        }
-                    }
-                    CardSectionHeader(
-                        icon = Icons.Filled.Language,
-                        title = strings.webPortalTitle,
-                        subtitle = webrtcPortalStatus,
-                        isActive = liveState.isPortalRunning,
-                        activeLabel = if (liveState.webrtcControlConnected) "WEBRTC" else "LIVE",
-                        inactiveLabel = "OFF",
-                        accentColor = MaterialTheme.colorScheme.secondary
-                    )
-
                     if (liveState.isPortalRunning && liveState.portalUrl != null) {
                         Surface(
                             shape = RoundedCornerShape(12.dp),
@@ -322,7 +489,9 @@ fun DashboardScreen(
                                         cm.setPrimaryClip(ClipData.newPlainText("DroidLink URL", liveState.portalUrl))
                                         onCopiedMessage("URL copied: ${liveState.portalUrl}")
                                     },
-                                    modifier = Modifier.testTag("copy_portal_url_button")
+                                    modifier = Modifier
+                                        .height(48.dp)
+                                        .testTag("copy_portal_url_button")
                                 ) {
                                     Icon(
                                         imageVector = Icons.Filled.ContentCopy,
@@ -336,400 +505,111 @@ fun DashboardScreen(
                         }
                     }
 
-                    Button(
-                        onClick = onTogglePortal,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(48.dp)
-                            .testTag("toggle_web_portal_button"),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = if (liveState.isPortalRunning)
-                                MaterialTheme.colorScheme.errorContainer
-                            else MaterialTheme.colorScheme.secondary,
-                            contentColor = if (liveState.isPortalRunning)
-                                MaterialTheme.colorScheme.error
-                            else MaterialTheme.colorScheme.onSecondary
-                        )
-                    ) {
-                        Icon(
-                            imageVector = if (liveState.isPortalRunning) Icons.Filled.Stop else Icons.Filled.Cast,
-                            contentDescription = null
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(if (liveState.isPortalRunning) strings.stopPortal else strings.startPortal)
-                    }
-                }
-            }
-
-            // 2. Call Recording & Website Sync Card
-            item {
-                ConsoleCard(
-                    isActive = liveState.isCallRecording,
-                    accentColor = MaterialTheme.colorScheme.error
-                ) {
-                    CardSectionHeader(
-                        icon = Icons.Filled.Call,
-                        title = strings.callRecorderTitle,
-                        subtitle = if (liveState.isCallRecording) {
-                            "${liveState.activeRecordingTitle ?: "Recording"} • ${formatDuration(liveState.recordingElapsedMs)}"
-                        } else {
-                            strings.callRecorderDesc
-                        },
-                        isActive = liveState.isCallRecording,
-                        activeLabel = formatDuration(liveState.recordingElapsedMs),
-                        inactiveLabel = "READY",
-                        accentColor = MaterialTheme.colorScheme.error
-                    )
-
-                    if (liveState.isCallRecording) {
-                        Button(
-                            onClick = onStopRecording,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(48.dp)
-                                .testTag("stop_recording_button"),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = MaterialTheme.colorScheme.error,
-                                contentColor = Color.White
-                            )
-                        ) {
-                            Icon(Icons.Filled.Stop, contentDescription = strings.stopRecording)
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(strings.stopRecording)
-                        }
-                    } else {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            Button(
-                                onClick = { onStartRecording(CallMode.OFFLINE_GSM) },
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(48.dp)
-                                    .testTag("start_offline_call_rec_button")
-                            ) {
-                                Icon(Icons.Filled.Mic, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text(strings.startOfflineCallRec, maxLines = 1)
-                            }
-                            FilledTonalButton(
-                                onClick = { onStartRecording(CallMode.ONLINE_VOIP) },
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(48.dp)
-                                    .testTag("start_online_call_rec_button")
-                            ) {
-                                Icon(Icons.Filled.PhoneInTalk, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text(strings.startOnlineCallRec, maxLines = 1)
-                            }
-                        }
-                    }
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(strings.autoRecordGsm, style = MaterialTheme.typography.bodyLarge)
-                            Text(
-                                strings.autoUploadDesc,
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        Switch(
-                            checked = settings.autoRecordPhoneCalls,
-                            onCheckedChange = onToggleAutoRecord,
-                            modifier = Modifier.testTag("auto_record_switch")
-                        )
-                    }
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Text(
-                            text = if (settings.websiteUploadUrl.isBlank()) {
-                                "Website URL: Local Portal Only"
-                            } else {
-                                "Auto-Sync: ${settings.websiteUploadUrl}"
-                            },
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.weight(1f)
-                        )
-                        Switch(
-                            checked = settings.autoUploadAfterCall,
-                            onCheckedChange = onToggleAutoUpload,
-                            modifier = Modifier.testTag("auto_upload_switch")
-                        )
-                    }
-                }
-            }
-
-            // 3. Remote Camera Access Card
-            item {
-                ConsoleCard(
-                    isActive = liveState.isCameraStreaming,
-                    accentColor = MaterialTheme.colorScheme.primary
-                ) {
-                    CardSectionHeader(
-                        icon = Icons.Filled.Videocam,
-                        title = strings.remoteCameraTitle,
-                        subtitle = strings.remoteCameraDesc,
-                        isActive = liveState.isCameraStreaming,
-                        activeLabel = if (liveState.cameraLensFacing == CameraSelector.LENS_FACING_FRONT) "FRONT" else "BACK",
-                        inactiveLabel = "OFF",
-                        accentColor = MaterialTheme.colorScheme.primary
-                    )
-
-                    AnimatedVisibility(visible = liveState.isCameraStreaming) {
-                        LiveJpegPreviewBox(
-                            isActive = liveState.isCameraStreaming,
-                            frameProvider = { ServiceStateBus.latestCameraFrame },
-                            emptyIcon = Icons.Filled.Videocam,
-                            emptyLabel = strings.liveCameraPreview
-                        )
-                    }
-
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Button(
-                            onClick = onToggleCamera,
+                            onClick = onTogglePortal,
                             modifier = Modifier
                                 .weight(1f)
                                 .height(48.dp)
-                                .testTag("toggle_remote_camera_button"),
+                                .testTag("toggle_web_portal_button"),
                             colors = ButtonDefaults.buttonColors(
-                                containerColor = if (liveState.isCameraStreaming)
+                                containerColor = if (liveState.isPortalRunning)
                                     MaterialTheme.colorScheme.errorContainer
-                                else MaterialTheme.colorScheme.primary,
-                                contentColor = if (liveState.isCameraStreaming)
+                                else MaterialTheme.colorScheme.secondary,
+                                contentColor = if (liveState.isPortalRunning)
                                     MaterialTheme.colorScheme.error
-                                else MaterialTheme.colorScheme.onPrimary
-                            )
-                        ) {
-                            Text(if (liveState.isCameraStreaming) strings.stopCamera else strings.startCamera)
-                        }
-                        if (liveState.isCameraStreaming) {
-                            FilledTonalButton(
-                                onClick = onSwitchCamera,
-                                modifier = Modifier
-                                    .height(48.dp)
-                                    .testTag("switch_camera_lens_button")
-                            ) {
-                                Icon(Icons.Filled.Cameraswitch, contentDescription = strings.switchLens)
-                            }
-                            FilledTonalButton(
-                                onClick = onToggleTorch,
-                                modifier = Modifier
-                                    .height(48.dp)
-                                    .testTag("toggle_camera_torch_button")
-                            ) {
-                                Icon(
-                                    Icons.Filled.FlashlightOn,
-                                    contentDescription = strings.toggleFlash,
-                                    tint = if (liveState.isTorchEnabled) MaterialTheme.colorScheme.tertiary
-                                    else MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-
-            // 3b. Remote Microphone Exchange Card
-            item {
-                ConsoleCard(
-                    isActive = liveState.isMicExchangeActive,
-                    accentColor = MaterialTheme.colorScheme.tertiary
-                ) {
-                    val micSubtitle = when {
-                        liveState.webrtcMicConnected -> "Two-way WebRTC audio active • ${if (liveState.isMicMuted) "Mic Muted" else "Mic Live"} • ${if (liveState.isSpeakerphoneOn) "Speaker On" else "Earpiece"}"
-                        liveState.isMicExchangeActive -> "Ready for WebRTC two-way audio on LAN & Vercel"
-                        else -> strings.remoteMicDesc
-                    }
-                    CardSectionHeader(
-                        icon = Icons.Filled.GraphicEq,
-                        title = strings.remoteMicTitle,
-                        subtitle = micSubtitle,
-                        isActive = liveState.isMicExchangeActive,
-                        activeLabel = if (liveState.webrtcMicConnected) "WEBRTC" else "MIC LIVE",
-                        inactiveLabel = "OFF",
-                        accentColor = MaterialTheme.colorScheme.tertiary
-                    )
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Button(
-                            onClick = onToggleRemoteMic,
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(48.dp)
-                                .testTag("toggle_remote_mic_button"),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = if (liveState.isMicExchangeActive)
-                                    MaterialTheme.colorScheme.errorContainer
-                                else MaterialTheme.colorScheme.tertiary,
-                                contentColor = if (liveState.isMicExchangeActive)
-                                    MaterialTheme.colorScheme.error
-                                else MaterialTheme.colorScheme.onTertiary
+                                else MaterialTheme.colorScheme.onSecondary
                             )
                         ) {
                             Icon(
-                                imageVector = if (liveState.isMicExchangeActive) Icons.Filled.Stop else Icons.Filled.Mic,
+                                imageVector = if (liveState.isPortalRunning) Icons.Filled.Stop else Icons.Filled.Cast,
                                 contentDescription = null,
                                 modifier = Modifier.size(18.dp)
                             )
                             Spacer(modifier = Modifier.width(6.dp))
                             Text(
-                                text = if (liveState.isMicExchangeActive) strings.stopMicExchange else strings.startMicExchange,
-                                maxLines = 1
+                                text = if (liveState.isPortalRunning) strings.stopPortal else strings.startPortal,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
-
-                        if (liveState.isMicExchangeActive) {
-                            FilledTonalButton(
-                                onClick = onToggleRemoteMicMute,
-                                modifier = Modifier
-                                    .height(48.dp)
-                                    .testTag("toggle_remote_mic_mute_button")
-                            ) {
-                                Icon(
-                                    imageVector = if (liveState.isMicMuted) Icons.Filled.MicOff else Icons.Filled.Mic,
-                                    contentDescription = if (liveState.isMicMuted) strings.unmuteMicLabel else strings.muteMicLabel,
-                                    tint = if (liveState.isMicMuted) MaterialTheme.colorScheme.error
-                                    else MaterialTheme.colorScheme.primary
-                                )
-                            }
-                            FilledTonalButton(
-                                onClick = onToggleRemoteMicSpeaker,
-                                modifier = Modifier
-                                    .height(48.dp)
-                                    .testTag("toggle_remote_mic_speaker_button")
-                            ) {
-                                Icon(
-                                    imageVector = if (liveState.isSpeakerphoneOn) Icons.AutoMirrored.Filled.VolumeUp
-                                    else Icons.AutoMirrored.Filled.VolumeOff,
-                                    contentDescription = if (liveState.isSpeakerphoneOn) strings.speakerOnLabel else strings.speakerOffLabel,
-                                    tint = if (liveState.isSpeakerphoneOn) MaterialTheme.colorScheme.primary
-                                    else MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
+                        FilledTonalButton(
+                            onClick = onOpenQrScanner,
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .testTag("dashboard_scan_qr_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.QrCode2,
+                                contentDescription = strings.connectAccountBtn,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = strings.connectAccountBtn,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
                         }
                     }
                 }
             }
 
-            // 4. Screen Monitor & Remote Screen Control Card
+            // 4. Website-Controlled Programs Summary (Read-Only Status — No In-App Launchers or Camera Previews)
             item {
                 ConsoleCard(
-                    isActive = liveState.isScreenMonitoring || permissions.accessibility,
-                    accentColor = MaterialTheme.colorScheme.secondary
+                    isActive = liveState.isPortalRunning && allPermissionsReady,
+                    accentColor = MaterialTheme.colorScheme.tertiary
                 ) {
                     CardSectionHeader(
-                        icon = Icons.Filled.ScreenShare,
-                        title = strings.screenMonitorTitle,
-                        subtitle = if (liveState.isScreenMonitoring) {
-                            "${liveState.screenWidth}x${liveState.screenHeight} • ${strings.screenMonitorDesc}"
-                        } else {
-                            strings.screenMonitorDesc
-                        },
-                        isActive = liveState.isScreenMonitoring,
-                        activeLabel = "SHARING",
+                        icon = Icons.Filled.Cast,
+                        title = strings.websiteControlledTitle,
+                        subtitle = strings.websiteControlledSubtitle,
+                        isActive = liveState.isPortalRunning,
+                        activeLabel = "WEB READY",
                         inactiveLabel = "OFF",
-                        accentColor = MaterialTheme.colorScheme.secondary
+                        accentColor = MaterialTheme.colorScheme.tertiary
                     )
 
-                    Button(
-                        onClick = onToggleScreenMonitor,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(48.dp)
-                            .testTag("toggle_screen_monitor_button"),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = if (liveState.isScreenMonitoring)
-                                MaterialTheme.colorScheme.errorContainer
-                            else MaterialTheme.colorScheme.secondary,
-                            contentColor = if (liveState.isScreenMonitoring)
-                                MaterialTheme.colorScheme.error
-                            else MaterialTheme.colorScheme.onSecondary
-                        )
-                    ) {
-                        Icon(
-                            imageVector = if (liveState.isScreenMonitoring) Icons.Filled.Stop else Icons.Filled.ScreenShare,
-                            contentDescription = null
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(if (liveState.isScreenMonitoring) strings.stopScreenMonitor else strings.startScreenMonitor)
-                    }
-
-                    Surface(
-                        shape = RoundedCornerShape(14.dp),
-                        color = MaterialTheme.colorScheme.surfaceVariant,
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(12.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    modifier = Modifier.weight(1f)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Filled.TouchApp,
-                                        contentDescription = strings.remoteControlTitle,
-                                        tint = if (permissions.accessibility) MaterialTheme.colorScheme.primary
-                                        else MaterialTheme.colorScheme.tertiary
-                                    )
-                                    Column {
-                                        Text(
-                                            text = strings.remoteControlTitle,
-                                            style = MaterialTheme.typography.titleMedium
-                                        )
-                                        Text(
-                                            text = if (permissions.accessibility) strings.remoteControlReady
-                                            else strings.remoteControlNeedsSetup,
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                    }
-                                }
-                                StatusPill(
-                                    text = if (permissions.accessibility) "READY" else "SETUP",
-                                    active = permissions.accessibility
-                                )
-                            }
-
-                            if (!permissions.accessibility) {
-                                AccessibilityUnlockControls(
-                                    strings = strings,
-                                    tagPrefix = "dashboard"
-                                )
-                            } else if (liveState.lastWebEvent != null) {
-                                Text(
-                                    text = "Last Web Command (#${liveState.remoteControlCommandCount}): ${liveState.lastWebEvent}",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.primary
-                                )
-                            }
-                        }
-                    }
+                    RemoteProgramStatusRow(
+                        icon = Icons.Filled.Videocam,
+                        title = strings.remoteCameraTitle,
+                        ready = permissions.camera,
+                        activeOnWeb = liveState.isCameraStreaming,
+                        strings = strings
+                    )
+                    RemoteProgramStatusRow(
+                        icon = Icons.AutoMirrored.Filled.ScreenShare,
+                        title = strings.screenMonitorTitle,
+                        ready = liveState.isPortalRunning,
+                        activeOnWeb = liveState.isScreenMonitoring,
+                        strings = strings
+                    )
+                    RemoteProgramStatusRow(
+                        icon = Icons.Filled.TouchApp,
+                        title = strings.remoteControlTitle,
+                        ready = permissions.accessibility,
+                        activeOnWeb = liveState.webrtcControlConnected,
+                        strings = strings
+                    )
+                    RemoteProgramStatusRow(
+                        icon = Icons.Filled.GraphicEq,
+                        title = strings.remoteMicTitle,
+                        ready = permissions.microphone,
+                        activeOnWeb = liveState.isMicExchangeActive,
+                        strings = strings
+                    )
+                    RemoteProgramStatusRow(
+                        icon = Icons.Filled.Call,
+                        title = strings.callRecorderTitle,
+                        ready = permissions.microphone && permissions.phoneState,
+                        activeOnWeb = liveState.isCallRecording,
+                        strings = strings
+                    )
                 }
             }
         }
@@ -737,9 +617,114 @@ fun DashboardScreen(
 }
 
 @Composable
+private fun PermissionActionRow(
+    icon: ImageVector,
+    label: String,
+    granted: Boolean,
+    strings: LocalizedText,
+    testTag: String,
+    onGrant: () -> Unit
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Row(
+            modifier = Modifier.weight(1f),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = label,
+                tint = if (granted) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(20.dp)
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.bodyMedium,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        Spacer(modifier = Modifier.width(8.dp))
+        if (granted) {
+            StatusPill(
+                text = strings.granted,
+                active = true,
+                accentColor = MaterialTheme.colorScheme.primary
+            )
+        } else {
+            FilledTonalButton(
+                onClick = onGrant,
+                modifier = Modifier
+                    .height(48.dp)
+                    .testTag(testTag)
+            ) {
+                Text(strings.grantPermission)
+            }
+        }
+    }
+}
+
+@Composable
+private fun RemoteProgramStatusRow(
+    icon: ImageVector,
+    title: String,
+    ready: Boolean,
+    activeOnWeb: Boolean,
+    strings: LocalizedText
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Row(
+            modifier = Modifier.weight(1f),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = title,
+                tint = when {
+                    activeOnWeb -> MaterialTheme.colorScheme.primary
+                    ready -> MaterialTheme.colorScheme.secondary
+                    else -> MaterialTheme.colorScheme.onSurfaceVariant
+                },
+                modifier = Modifier.size(20.dp)
+            )
+            Text(
+                text = title,
+                style = MaterialTheme.typography.bodyMedium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        Spacer(modifier = Modifier.width(8.dp))
+        StatusPill(
+            text = when {
+                activeOnWeb -> strings.programActiveWebLabel
+                ready -> strings.programReadyLabel
+                else -> strings.missing
+            },
+            active = activeOnWeb || ready,
+            accentColor = when {
+                activeOnWeb -> MaterialTheme.colorScheme.primary
+                ready -> MaterialTheme.colorScheme.secondary
+                else -> MaterialTheme.colorScheme.tertiary
+            }
+        )
+    }
+}
+
+@Composable
 private fun HeroStatusCard(
     strings: LocalizedText,
-    liveState: LiveSessionState
+    liveState: LiveSessionState,
+    allPermissionsReady: Boolean
 ) {
     Box(
         modifier = Modifier
@@ -792,8 +777,9 @@ private fun HeroStatusCard(
                         liveState.vercelConnected -> strings.vercelLiveBadge
                         webrtcAny && liveState.webrtcRttMs != null -> "WEBRTC • ${liveState.webrtcRttMs}ms"
                         webrtcAny -> "WEBRTC LIVE"
-                        liveState.isPortalRunning -> "WEB READY"
-                        else -> "WEB STANDBY"
+                        liveState.isPortalRunning && allPermissionsReady -> "HOST READY"
+                        liveState.isPortalRunning -> "PORTAL ON"
+                        else -> "STANDBY"
                     },
                     active = liveState.isPortalRunning || webrtcAny || liveState.vercelConnected,
                     accentColor = if (webrtcAny || liveState.vercelConnected) MaterialTheme.colorScheme.primary

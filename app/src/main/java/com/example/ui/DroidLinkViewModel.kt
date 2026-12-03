@@ -139,6 +139,15 @@ class DroidLinkViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
+    fun ensurePairedEmail(email: String) {
+        val clean = email.trim().lowercase()
+        if (clean.contains("@") && settings.value.pairedAccountEmail.isBlank()) {
+            viewModelScope.launch {
+                repo.updatePairedAccountEmail(clean)
+            }
+        }
+    }
+
     fun startWebPortal() {
         WebPortalService.start(app)
     }

@@ -19,11 +19,11 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ScreenShare
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.ScreenShare
 import androidx.compose.material.icons.filled.TouchApp
 import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material3.Button
@@ -236,35 +236,28 @@ fun PortalScreen(
                 }
             }
 
-            // Live Screen Mirror Preview
+            // Read-Only Website Stream Status (No in-app camera or screen preview)
             item {
                 ConsoleCard(
                     isActive = liveState.isScreenMonitoring,
                     accentColor = MaterialTheme.colorScheme.secondary
                 ) {
                     CardSectionHeader(
-                        icon = Icons.Filled.ScreenShare,
-                        title = strings.liveScreenPreview,
+                        icon = Icons.AutoMirrored.Filled.ScreenShare,
+                        title = strings.screenMonitorTitle,
                         subtitle = when {
-                            liveState.webrtcScreenConnected -> "Streaming live via WebRTC PeerConnection"
-                            liveState.isScreenMonitoring -> "Ready on WebRTC & /api/screen/stream"
-                            else -> "Inactive"
+                            liveState.webrtcScreenConnected -> "Streaming to Website via WebRTC PeerConnection"
+                            liveState.isScreenMonitoring -> "Active on Website (/api/screen/stream)"
+                            else -> strings.programReadyLabel
                         },
                         isActive = liveState.isScreenMonitoring,
-                        activeLabel = if (liveState.webrtcScreenConnected) "WEBRTC" else "LIVE",
+                        activeLabel = if (liveState.webrtcScreenConnected) "WEBRTC" else "ON WEB",
                         inactiveLabel = "IDLE",
                         accentColor = MaterialTheme.colorScheme.secondary
-                    )
-                    LiveJpegPreviewBox(
-                        isActive = liveState.isScreenMonitoring,
-                        frameProvider = { ServiceStateBus.latestScreenFrame },
-                        emptyIcon = Icons.Filled.ScreenShare,
-                        emptyLabel = strings.liveScreenPreview
                     )
                 }
             }
 
-            // Live Camera Feed Preview
             item {
                 ConsoleCard(
                     isActive = liveState.isCameraStreaming,
@@ -272,22 +265,16 @@ fun PortalScreen(
                 ) {
                     CardSectionHeader(
                         icon = Icons.Filled.Videocam,
-                        title = strings.liveCameraPreview,
+                        title = strings.remoteCameraTitle,
                         subtitle = when {
-                            liveState.webrtcCameraConnected -> "Streaming live via WebRTC PeerConnection"
-                            liveState.isCameraStreaming -> "Ready on WebRTC & /api/camera/stream"
-                            else -> "Inactive"
+                            liveState.webrtcCameraConnected -> "Streaming to Website via WebRTC PeerConnection"
+                            liveState.isCameraStreaming -> "Active on Website (/api/camera/stream)"
+                            else -> strings.programReadyLabel
                         },
                         isActive = liveState.isCameraStreaming,
-                        activeLabel = if (liveState.webrtcCameraConnected) "WEBRTC" else "LIVE",
+                        activeLabel = if (liveState.webrtcCameraConnected) "WEBRTC" else "ON WEB",
                         inactiveLabel = "IDLE",
                         accentColor = MaterialTheme.colorScheme.primary
-                    )
-                    LiveJpegPreviewBox(
-                        isActive = liveState.isCameraStreaming,
-                        frameProvider = { ServiceStateBus.latestCameraFrame },
-                        emptyIcon = Icons.Filled.Videocam,
-                        emptyLabel = strings.liveCameraPreview
                     )
                 }
             }
