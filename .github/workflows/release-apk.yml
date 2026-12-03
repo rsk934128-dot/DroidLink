@@ -2,6 +2,9 @@ name: Release Android APK
 
 on:
   push:
+    branches:
+      - main
+      - master
     tags:
       - 'v*'
   workflow_dispatch:
@@ -71,9 +74,16 @@ jobs:
           INPUT_VERSION_NAME: ${{ inputs.version_name }}
           INPUT_VERSION_CODE: ${{ inputs.version_code }}
         run: |
+          IS_ROLLING_LATEST="false"
           if [ "${{ github.event_name }}" = "push" ] && [[ "${{ github.ref }}" == refs/tags/* ]]; then
             TAG_NAME="${GITHUB_REF_NAME}"
             VERSION_NAME="${TAG_NAME#v}"
+            RELEASE_TITLE="DroidLink ${TAG_NAME}"
+          elif [ "${{ github.event_name }}" = "push" ]; then
+            TAG_NAME="latest"
+            VERSION_NAME="1.0.${GITHUB_RUN_NUMBER}"
+            IS_ROLLING_LATEST="true"
+            RELEASE_TITLE="DroidLink Latest (v${VERSION_NAME})"
           else
             CLEAN_VER="${INPUT_VERSION_NAME#v}"
             CLEAN_VER="$(echo "${CLEAN_VER}" | xargs)"
@@ -83,6 +93,7 @@ jobs:
               VERSION_NAME="1.0.${GITHUB_RUN_NUMBER}"
             fi
             TAG_NAME="v${VERSION_NAME}"
+            RELEASE_TITLE="DroidLink ${TAG_NAME}"
           fi
 
           if [[ "${INPUT_VERSION_CODE}" =~ ^[0-9]+$ ]]; then
@@ -94,7 +105,9 @@ jobs:
           echo "TAG_NAME=${TAG_NAME}" >> "$GITHUB_ENV"
           echo "VERSION_NAME=${VERSION_NAME}" >> "$GITHUB_ENV"
           echo "VERSION_CODE=${VERSION_CODE}" >> "$GITHUB_ENV"
-          echo "Resolved release: ${TAG_NAME} (versionName=${VERSION_NAME}, versionCode=${VERSION_CODE})"
+          echo "IS_ROLLING_LATEST=${IS_ROLLING_LATEST}" >> "$GITHUB_ENV"
+          echo "RELEASE_TITLE=${RELEASE_TITLE}" >> "$GITHUB_ENV"
+          echo "Resolved release: ${RELEASE_TITLE} (tag=${TAG_NAME}, versionName=${VERSION_NAME}, versionCode=${VERSION_CODE})"
 
       - name: Run unit tests
         run: ./gradlew :app:testDebugUnitTest --no-daemon
@@ -190,13 +203,34 @@ jobs:
         if: always()
         run: rm -f "${GITHUB_WORKSPACE}/my-upload-key.jks"
 
+      - name: Sync rolling latest tag
+        if: env.IS_ROLLING_LATEST == 'true'
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git tag -f "${TAG_NAME}" "${GITHUB_SHA}"
+          git push -f origin "refs/tags/${TAG_NAME}"
+
+      - name: Upload APK workflow artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: DroidLink-${{ env.TAG_NAME }}-apks
+          path: |
+            release-output/DroidLink-${{ env.TAG_NAME }}-release.apk
+            release-output/DroidLink-${{ env.TAG_NAME }}-debug.apk
+            release-output/DroidLink-${{ env.TAG_NAME }}-sha256.txt
+          retention-days: 14
+
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ env.TAG_NAME }}
-          name: "DroidLink ${{ env.TAG_NAME }}"
+          name: "${{ env.RELEASE_TITLE }}"
           body_path: release-output/RELEASE_NOTES.md
+          draft: false
           prerelease: ${{ inputs.prerelease == true }}
+          make_latest: 'true'
+          overwrite_files: true
           generate_release_notes: true
           files: |
             release-output/DroidLink-${{ env.TAG_NAME }}-release.apk
