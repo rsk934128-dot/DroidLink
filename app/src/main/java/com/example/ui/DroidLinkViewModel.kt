@@ -13,6 +13,7 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.DroidLinkApp
+import com.example.data.auth.AuthResult
 import com.example.data.model.CallMode
 import com.example.data.model.CallRecordingEntity
 import com.example.data.prefs.AppSettings
@@ -25,6 +26,7 @@ import com.example.service.RemoteMicService
 import com.example.service.ScreenMonitorService
 import com.example.service.ServiceStateBus
 import com.example.service.WebPortalService
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -32,6 +34,13 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONObject
+import java.util.concurrent.TimeUnit
 
 enum class RecordingFilter {
     ALL,
@@ -145,6 +154,129 @@ class DroidLinkViewModel(application: Application) : AndroidViewModel(applicatio
             viewModelScope.launch {
                 repo.updatePairedAccountEmail(clean)
             }
+        }
+    }
+
+    fun authenticateWithGmailPassword(
+        email: String,
+        password: String,
+        isRegister: Boolean,
+        vercelUrl: String = "",
+        displayName: String = "",
+        onResult: (Result<String>) -> Unit
+    ) {
+        val cleanEmail = email.trim().lowercase()
+        val cleanVercel = vercelUrl.trim().trimEnd('/')
+        val useBn = settings.value.useBengaliUi
+
+        if (!cleanEmail.contains("@") || !cleanEmail.contains(".")) {
+            onResult(
+                Result.failure(
+                    IllegalArgumentException(
+                        if (useBn) "সঠিক Gmail ঠিকানা লিখুন।" else "Enter a valid Gmail address."
+                    )
+                )
+            )
+            return
+        }
+        if (password.length < 6) {
+            onResult(
+                Result.failure(
+                    IllegalArgumentException(
+                        if (useBn) "পাসওয়ার্ড কমপক্ষে ৬ অক্ষরের হতে হবে।" else "Password must be at least 6 characters."
+                    )
+                )
+            )
+            return
+        }
+
+        viewModelScope.launch {
+            val outcome = withContext(Dispatchers.IO) {
+                runCatching {
+                    repo.ensureDeviceIdentity()
+                    if (cleanVercel.startsWith("https://") || cleanVercel.startsWith("http://")) {
+                        val client = OkHttpClient.Builder()
+                            .connectTimeout(12, TimeUnit.SECONDS)
+                            .readTimeout(15, TimeUnit.SECONDS)
+                            .build()
+                        val action = if (isRegister) "register" else "login"
+                        val bodyJson = JSONObject().apply {
+                            put("email", cleanEmail)
+                            put("password", password)
+                            if (displayName.isNotBlank()) {
+                                put("name", displayName.trim())
+                            }
+                        }
+                        val req = Request.Builder()
+                            .url("$cleanVercel/api/auth?action=$action")
+                            .post(bodyJson.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
+                            .build()
+                        client.newCall(req).execute().use { resp ->
+                            val raw = resp.body?.string().orEmpty()
+                            val json = runCatching { JSONObject(raw) }.getOrNull()
+                            if (!resp.isSuccessful) {
+                                val err = json?.optString("error").orEmpty().ifBlank {
+                                    "HTTP ${resp.code}"
+                                }
+                                throw IllegalStateException(err)
+                            }
+                            val resolvedEmail = json?.optString("email", cleanEmail)?.ifBlank { cleanEmail } ?: cleanEmail
+                            val resolvedName = json?.optString("displayName", "")?.ifBlank {
+                                resolvedEmail.substringBefore('@')
+                            } ?: resolvedEmail.substringBefore('@')
+                            val pairCode = json?.optString("pairCode", "").orEmpty().trim()
+
+                            repo.updateVercelRelayUrl(cleanVercel)
+                            repo.updateWebsiteUrl("$cleanVercel/api/recordings")
+                            if (pairCode.isNotBlank()) repo.updatePin(pairCode)
+                            repo.updatePairedAccountEmail(resolvedEmail)
+                            repo.updateLoggedInAccount(resolvedEmail, resolvedName)
+                            runCatching {
+                                repo.authManager.register(resolvedEmail, password, resolvedName)
+                            }
+                            resolvedEmail
+                        }
+                    } else {
+                        val res = if (isRegister) {
+                            repo.authManager.register(cleanEmail, password, displayName)
+                        } else {
+                            repo.authManager.login(cleanEmail, password)
+                        }
+                        when (res) {
+                            is AuthResult.Success -> {
+                                repo.updatePairedAccountEmail(res.session.email)
+                                repo.updateLoggedInAccount(res.session.email, res.session.displayName)
+                                res.session.email
+                            }
+                            is AuthResult.Error -> {
+                                val msg = if (!isRegister && res.message.contains("Invalid", ignoreCase = true)) {
+                                    if (useBn) {
+                                        "ইমেইল বা পাসওয়ার্ড মেলেনি — প্রথমবার হলে 'নতুন অ্যাকাউন্ট' ট্যাব থেকে অ্যাকাউন্ট তৈরি করুন।"
+                                    } else {
+                                        "Invalid Gmail or password — if this is your first time, switch to 'Create Account'."
+                                    }
+                                } else {
+                                    res.message
+                                }
+                                throw IllegalStateException(msg)
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (outcome.isSuccess) {
+                runCatching {
+                    if (!liveState.value.isPortalRunning) WebPortalService.start(app)
+                }
+            }
+            onResult(outcome)
+        }
+    }
+
+    fun signOutLocalAccount() {
+        viewModelScope.launch {
+            repo.clearLoggedInAccount()
         }
     }
 

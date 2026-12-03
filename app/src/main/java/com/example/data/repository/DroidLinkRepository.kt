@@ -79,6 +79,8 @@ class DroidLinkRepository(
     suspend fun updateKeepAlwaysOn(enabled: Boolean) = prefs.setKeepAlwaysOn(enabled)
     suspend fun updatePairedAccountEmail(email: String) = prefs.setPairedAccountEmail(email)
     suspend fun updateVercelRelayUrl(url: String) = prefs.setVercelRelayUrl(url)
+    suspend fun updateLoggedInAccount(email: String, displayName: String) = prefs.setLoggedInAccount(email, displayName)
+    suspend fun clearLoggedInAccount() = prefs.clearLoggedInAccount()
 
     fun recordingsDir(): File {
         return File(context.filesDir, "call_recordings").apply { mkdirs() }

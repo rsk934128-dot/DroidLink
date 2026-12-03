@@ -62,9 +62,11 @@ fun SettingsScreen(
     feedback: UiFeedback,
     firebaseEmail: String = "",
     firebaseDisplayName: String = "",
+    isFirebaseLinked: Boolean = true,
     cloudDevicesState: CloudUiState<List<CloudDeviceRecord>> = CloudUiState.Loading,
     cloudRecordingsCount: Int = 0,
     onRemoveCloudDevice: (String) -> Unit = {},
+    onLinkGoogleAccount: () -> Unit = {},
     onFirebaseSignOut: () -> Unit = {},
     onSaveConfig: (url: String, port: String, pin: String, vercelUrl: String, deviceName: String) -> Unit,
     onTestConnection: (url: String, pin: String) -> Unit,
@@ -137,84 +139,107 @@ fun SettingsScreen(
                         )
                     }
 
-                    Text(
-                        text = strings.cloudFleetTitle,
-                        style = MaterialTheme.typography.labelLarge
-                    )
+                    if (!isFirebaseLinked) {
+                        Text(
+                            text = strings.localAccountCloudHint,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        FilledTonalButton(
+                            onClick = onLinkGoogleAccount,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .testTag("link_google_cloud_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.CloudDone,
+                                contentDescription = strings.firebaseLinkGoogleBtn,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(strings.firebaseLinkGoogleBtn)
+                        }
+                    } else {
+                        Text(
+                            text = strings.cloudFleetTitle,
+                            style = MaterialTheme.typography.labelLarge
+                        )
 
-                    when (cloudDevicesState) {
-                        is CloudUiState.Loading -> {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
-                                Text(
-                                    text = strings.cloudSyncLoading,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
+                        when (cloudDevicesState) {
+                            is CloudUiState.Loading -> {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                                    Text(
+                                        text = strings.cloudSyncLoading,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
                             }
-                        }
-                        is CloudUiState.Error -> {
-                            Surface(
-                                shape = RoundedCornerShape(12.dp),
-                                color = MaterialTheme.colorScheme.errorContainer,
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Text(
-                                    text = cloudDevicesState.message,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onErrorContainer,
-                                    modifier = Modifier.padding(10.dp)
-                                )
-                            }
-                        }
-                        is CloudUiState.Success -> {
-                            cloudDevicesState.data.forEach { dev ->
+                            is CloudUiState.Error -> {
                                 Surface(
                                     shape = RoundedCornerShape(12.dp),
-                                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                                    color = MaterialTheme.colorScheme.errorContainer,
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(horizontal = 12.dp, vertical = 8.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    Text(
+                                        text = cloudDevicesState.message,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onErrorContainer,
+                                        modifier = Modifier.padding(10.dp)
+                                    )
+                                }
+                            }
+                            is CloudUiState.Success -> {
+                                cloudDevicesState.data.forEach { dev ->
+                                    Surface(
+                                        shape = RoundedCornerShape(12.dp),
+                                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                                        modifier = Modifier.fillMaxWidth()
                                     ) {
-                                        Column(modifier = Modifier.weight(1f)) {
-                                            Text(
-                                                text = dev.deviceName,
-                                                style = MaterialTheme.typography.bodyLarge,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                            Text(
-                                                text = "${dev.deviceModel} • Android ${dev.androidVersion} • ${dev.batteryPercent}%",
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                        }
-                                        StatusPill(
-                                            text = if (dev.online) strings.onlineBadge else strings.offlineBadge,
-                                            active = dev.online
-                                        )
-                                        if (dev.id.isNotBlank() && dev.id != settings.deviceId) {
-                                            IconButton(
-                                                onClick = { onRemoveCloudDevice(dev.id) },
-                                                modifier = Modifier
-                                                    .size(48.dp)
-                                                    .testTag("remove_cloud_device_${dev.id}")
-                                            ) {
-                                                Icon(
-                                                    imageVector = Icons.Filled.DeleteOutline,
-                                                    contentDescription = strings.cloudRemoveDeviceDesc,
-                                                    tint = MaterialTheme.colorScheme.error
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.SpaceBetween
+                                        ) {
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(
+                                                    text = dev.deviceName,
+                                                    style = MaterialTheme.typography.bodyLarge,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
                                                 )
+                                                Text(
+                                                    text = "${dev.deviceModel} • Android ${dev.androidVersion} • ${dev.batteryPercent}%",
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
+                                            StatusPill(
+                                                text = if (dev.online) strings.onlineBadge else strings.offlineBadge,
+                                                active = dev.online
+                                            )
+                                            if (dev.id.isNotBlank() && dev.id != settings.deviceId) {
+                                                IconButton(
+                                                    onClick = { onRemoveCloudDevice(dev.id) },
+                                                    modifier = Modifier
+                                                        .size(48.dp)
+                                                        .testTag("remove_cloud_device_${dev.id}")
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Filled.DeleteOutline,
+                                                        contentDescription = strings.cloudRemoveDeviceDesc,
+                                                        tint = MaterialTheme.colorScheme.error
+                                                    )
+                                                }
                                             }
                                         }
                                     }

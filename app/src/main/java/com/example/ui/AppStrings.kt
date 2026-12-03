@@ -109,7 +109,9 @@ data class LocalizedText(
     val permAccessLabel: String,
     val permBatteryLabel: String,
     val programReadyLabel: String,
-    val programActiveWebLabel: String
+    val programActiveWebLabel: String,
+    val firebaseLinkGoogleBtn: String,
+    val localAccountCloudHint: String
 )
 
 object AppStrings {
@@ -222,7 +224,9 @@ object AppStrings {
         permAccessLabel = "Accessibility (রিমোট স্ক্রিন কন্ট্রোল)",
         permBatteryLabel = "ব্যাটারি সেভার বন্ধ (ব্যাকগ্রাউন্ড হোস্ট)",
         programReadyLabel = "ওয়েবসাইটে রেডি",
-        programActiveWebLabel = "ওয়েবসাইটে চলছে"
+        programActiveWebLabel = "ওয়েবসাইটে চলছে",
+        firebaseLinkGoogleBtn = "Google দিয়ে ক্লাউড সিঙ্ক যুক্ত করুন",
+        localAccountCloudHint = "Gmail ও পাসওয়ার্ড দিয়ে লগইন করা আছে। ওয়েবসাইট রিমোট চালু রয়েছে; চাইলে Google লিঙ্ক করে Firebase ফ্লিট সিঙ্ক চালু করতে পারেন।"
     )
 
     val english = LocalizedText(
@@ -334,7 +338,9 @@ object AppStrings {
         permAccessLabel = "Accessibility (Remote Screen Control)",
         permBatteryLabel = "Battery Optimization (Unrestricted)",
         programReadyLabel = "WEBSITE READY",
-        programActiveWebLabel = "ACTIVE ON WEB"
+        programActiveWebLabel = "ACTIVE ON WEB",
+        firebaseLinkGoogleBtn = "Link Google for Cloud Sync",
+        localAccountCloudHint = "Signed in with Gmail & password. Website remote bridge is active; optionally link Google to enable Firebase fleet sync."
     )
 
     fun forLang(useBengali: Boolean): LocalizedText = if (useBengali) bengali else english

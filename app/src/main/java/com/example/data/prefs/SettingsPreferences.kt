@@ -30,7 +30,9 @@ data class AppSettings(
     val pairedAccountEmail: String = "",
     val vercelRelayUrl: String = "",
     val deviceId: String = "",
-    val deviceName: String = ""
+    val deviceName: String = "",
+    val loggedInAccountEmail: String = "",
+    val loggedInAccountName: String = ""
 )
 
 class SettingsPreferences(private val context: Context) {
@@ -47,6 +49,8 @@ class SettingsPreferences(private val context: Context) {
         val VERCEL_RELAY_URL = stringPreferencesKey("vercel_relay_url")
         val DEVICE_ID = stringPreferencesKey("device_id")
         val DEVICE_NAME = stringPreferencesKey("device_name")
+        val LOGGED_IN_ACCOUNT_EMAIL = stringPreferencesKey("logged_in_account_email")
+        val LOGGED_IN_ACCOUNT_NAME = stringPreferencesKey("logged_in_account_name")
     }
 
     private fun defaultDeviceName(): String =
@@ -77,7 +81,9 @@ class SettingsPreferences(private val context: Context) {
             pairedAccountEmail = prefs[Keys.PAIRED_ACCOUNT_EMAIL] ?: "",
             vercelRelayUrl = prefs[Keys.VERCEL_RELAY_URL] ?: "",
             deviceId = prefs[Keys.DEVICE_ID] ?: "",
-            deviceName = (prefs[Keys.DEVICE_NAME] ?: "").ifBlank { defaultDeviceName() }
+            deviceName = (prefs[Keys.DEVICE_NAME] ?: "").ifBlank { defaultDeviceName() },
+            loggedInAccountEmail = prefs[Keys.LOGGED_IN_ACCOUNT_EMAIL] ?: "",
+            loggedInAccountName = prefs[Keys.LOGGED_IN_ACCOUNT_NAME] ?: ""
         )
     }
 
@@ -144,5 +150,19 @@ class SettingsPreferences(private val context: Context) {
     suspend fun setVercelRelayUrl(url: String) {
         val cleaned = url.trim().trimEnd('/')
         context.dataStore.edit { it[Keys.VERCEL_RELAY_URL] = cleaned }
+    }
+
+    suspend fun setLoggedInAccount(email: String, displayName: String) {
+        context.dataStore.edit {
+            it[Keys.LOGGED_IN_ACCOUNT_EMAIL] = email.trim().lowercase()
+            it[Keys.LOGGED_IN_ACCOUNT_NAME] = displayName.trim()
+        }
+    }
+
+    suspend fun clearLoggedInAccount() {
+        context.dataStore.edit {
+            it[Keys.LOGGED_IN_ACCOUNT_EMAIL] = ""
+            it[Keys.LOGGED_IN_ACCOUNT_NAME] = ""
+        }
     }
 }

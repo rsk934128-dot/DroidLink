@@ -66,7 +66,10 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import com.example.data.auth.onGoogleSignInClicked
 import com.example.data.auth.signOutFromGoogle
+import com.example.data.remote.CloudDeviceRecord
+import com.example.data.remote.CloudRecordingLog
 import com.example.data.remote.CloudUiState
 import com.example.data.remote.FirebaseCloudRepository
 import com.example.ui.AppStrings
@@ -82,6 +85,7 @@ import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.FirebaseFirestore
+import kotlinx.coroutines.flow.MutableStateFlow
 
 object Routes {
     const val ROUTE_DASHBOARD = "dashboard"
@@ -124,21 +128,39 @@ fun DroidLinkRoot(viewModel: DroidLinkViewModel = viewModel()) {
     }
 
     val user = currentUser
-    if (user == null) {
+    val isSignedIn = user != null || settings.loggedInAccountEmail.isNotBlank()
+    if (!isSignedIn) {
         AuthScreen(
             useBengali = settings.useBengaliUi,
+            savedVercelUrl = settings.vercelRelayUrl,
+            savedEmail = settings.pairedAccountEmail,
             onToggleLanguage = { viewModel.toggleLanguage() },
             onAuthSuccess = {
                 currentUser = Firebase.auth.currentUser
+            },
+            onGmailPasswordSubmit = { email, password, isRegister, vercelUrl, name, onResult ->
+                viewModel.authenticateWithGmailPassword(
+                    email = email,
+                    password = password,
+                    isRegister = isRegister,
+                    vercelUrl = vercelUrl,
+                    displayName = name,
+                    onResult = onResult
+                )
             }
         )
     } else {
-        key(user.uid) {
+        val sessionKey = user?.uid ?: "local:${settings.loggedInAccountEmail}"
+        key(sessionKey) {
             DroidLinkAuthenticatedShell(
                 viewModel = viewModel,
-                userId = user.uid,
-                userEmail = user.email.orEmpty(),
-                userDisplayName = user.displayName.orEmpty()
+                firebaseUserId = user?.uid,
+                userEmail = user?.email?.takeIf { it.isNotBlank() } ?: settings.loggedInAccountEmail,
+                userDisplayName = user?.displayName?.takeIf { it.isNotBlank() }
+                    ?: settings.loggedInAccountName,
+                onFirebaseAuthUpdated = {
+                    currentUser = Firebase.auth.currentUser
+                }
             )
         }
     }
@@ -148,9 +170,10 @@ fun DroidLinkRoot(viewModel: DroidLinkViewModel = viewModel()) {
 @Composable
 private fun DroidLinkAuthenticatedShell(
     viewModel: DroidLinkViewModel,
-    userId: String,
+    firebaseUserId: String?,
     userEmail: String,
-    userDisplayName: String
+    userDisplayName: String,
+    onFirebaseAuthUpdated: () -> Unit
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -159,25 +182,37 @@ private fun DroidLinkAuthenticatedShell(
     val coroutineScope = rememberCoroutineScope()
     val credentialManager = remember(context) { CredentialManager.create(context) }
 
-    val cloudViewModel: CloudSyncViewModel = viewModel(
-        key = userId,
-        factory = viewModelFactory {
-            initializer {
-                val app = checkNotNull(this[APPLICATION_KEY])
-                val db = FirebaseFirestore.getInstance(app.getString(R.string.firestore_database_id))
-                CloudSyncViewModel(FirebaseCloudRepository(db), userId)
+    val cloudViewModel: CloudSyncViewModel? = if (!firebaseUserId.isNullOrBlank()) {
+        viewModel(
+            key = firebaseUserId,
+            factory = viewModelFactory {
+                initializer {
+                    val app = checkNotNull(this[APPLICATION_KEY])
+                    val db = FirebaseFirestore.getInstance(app.getString(R.string.firestore_database_id))
+                    CloudSyncViewModel(FirebaseCloudRepository(db), firebaseUserId)
+                }
             }
-        }
-    )
+        )
+    } else {
+        null
+    }
+
+    val emptyDevicesFlow = remember {
+        MutableStateFlow<CloudUiState<List<CloudDeviceRecord>>>(CloudUiState.Success(emptyList()))
+    }
+    val emptyRecordingsFlow = remember {
+        MutableStateFlow<CloudUiState<List<CloudRecordingLog>>>(CloudUiState.Success(emptyList()))
+    }
+    val emptySyncErrorFlow = remember { MutableStateFlow<String?>(null) }
 
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val liveState by viewModel.liveState.collectAsStateWithLifecycle()
     val recordings by viewModel.recordings.collectAsStateWithLifecycle()
     val permissions by viewModel.permissions.collectAsStateWithLifecycle()
     val feedback by viewModel.feedback.collectAsStateWithLifecycle()
-    val cloudDevicesState by cloudViewModel.devicesState.collectAsStateWithLifecycle()
-    val cloudRecordingsState by cloudViewModel.recordingsState.collectAsStateWithLifecycle()
-    val lastSyncError by cloudViewModel.lastSyncError.collectAsStateWithLifecycle()
+    val cloudDevicesState by (cloudViewModel?.devicesState ?: emptyDevicesFlow).collectAsStateWithLifecycle()
+    val cloudRecordingsState by (cloudViewModel?.recordingsState ?: emptyRecordingsFlow).collectAsStateWithLifecycle()
+    val lastSyncError by (cloudViewModel?.lastSyncError ?: emptySyncErrorFlow).collectAsStateWithLifecycle()
 
     val strings = AppStrings.forLang(settings.useBengaliUi)
 
@@ -193,14 +228,14 @@ private fun DroidLinkAuthenticatedShell(
     val androidVersion = remember { Build.VERSION.RELEASE ?: Build.VERSION.SDK_INT.toString() }
 
     LaunchedEffect(
-        userId,
+        firebaseUserId,
         settings.deviceId,
         settings.deviceName,
         settings.vercelRelayUrl,
         permissions.accessibility,
         liveState.isPortalRunning
     ) {
-        if (settings.deviceId.isNotBlank()) {
+        if (cloudViewModel != null && settings.deviceId.isNotBlank()) {
             cloudViewModel.syncCurrentDevice(
                 deviceId = settings.deviceId,
                 deviceName = settings.deviceName,
@@ -214,8 +249,8 @@ private fun DroidLinkAuthenticatedShell(
         }
     }
 
-    LaunchedEffect(userId, recordings, settings.deviceId, settings.deviceName) {
-        if (settings.deviceId.isNotBlank() && recordings.isNotEmpty()) {
+    LaunchedEffect(firebaseUserId, recordings, settings.deviceId, settings.deviceName) {
+        if (cloudViewModel != null && settings.deviceId.isNotBlank() && recordings.isNotEmpty()) {
             cloudViewModel.syncRecordingsMetadata(
                 recordings = recordings,
                 deviceId = settings.deviceId,
@@ -224,7 +259,7 @@ private fun DroidLinkAuthenticatedShell(
         }
     }
 
-    LaunchedEffect(userId, userEmail) {
+    LaunchedEffect(firebaseUserId, userEmail) {
         if (userEmail.isNotBlank()) {
             viewModel.ensurePairedEmail(userEmail)
         }
@@ -520,13 +555,32 @@ private fun DroidLinkAuthenticatedShell(
                             feedback = feedback,
                             firebaseEmail = userEmail,
                             firebaseDisplayName = userDisplayName,
+                            isFirebaseLinked = !firebaseUserId.isNullOrBlank(),
                             cloudDevicesState = cloudDevicesState,
                             cloudRecordingsCount = cloudRecordingsCount,
                             onRemoveCloudDevice = { devId ->
-                                cloudViewModel.removeCloudDevice(devId)
+                                cloudViewModel?.removeCloudDevice(devId)
+                            },
+                            onLinkGoogleAccount = {
+                                onGoogleSignInClicked(
+                                    context = context,
+                                    credentialManager = credentialManager,
+                                    onAuthSuccess = {
+                                        onFirebaseAuthUpdated()
+                                        viewModel.showMessage(strings.cloudSyncActive)
+                                    },
+                                    onAuthError = { msg -> viewModel.showMessage(msg) },
+                                    scope = coroutineScope,
+                                    onAuthCancelled = { hint ->
+                                        if (!hint.isNullOrBlank()) viewModel.showMessage(hint)
+                                    }
+                                )
                             },
                             onFirebaseSignOut = {
-                                signOutFromGoogle(credentialManager, coroutineScope)
+                                viewModel.signOutLocalAccount()
+                                signOutFromGoogle(credentialManager, coroutineScope) {
+                                    onFirebaseAuthUpdated()
+                                }
                             },
                             onSaveConfig = { url, port, pin, vercelUrl, deviceName ->
                                 viewModel.saveWebsiteConfig(url, port, pin, vercelUrl, deviceName)

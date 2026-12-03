@@ -3,6 +3,8 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#070b14" />
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%230b1220'/%3E%3Cpath d='M25 39l-5 5a8 8 0 0 1-11-11l8-8a8 8 0 0 1 11 0' fill='none' stroke='%2300e5a3' stroke-width='5' stroke-linecap='round'/%3E%3Cpath d='M39 25l5-5a8 8 0 0 1 11 11l-8 8a8 8 0 0 1-11 0' fill='none' stroke='%2338bdf8' stroke-width='5' stroke-linecap='round'/%3E%3Cpath d='M26 38l12-12' stroke='%2300e5a3' stroke-width='5' stroke-linecap='round'/%3E%3C/svg%3E" />
   <title>DroidLink — WebRTC Remote Device Console</title>
   <style>
     :root {
@@ -51,10 +53,11 @@
     }
     .brand { display: flex; align-items: center; gap: 12px; }
     .brand-logo {
-      width: 38px; height: 38px; border-radius: 12px;
-      background: linear-gradient(135deg, var(--emerald), var(--cyan));
-      display: grid; place-items: center;
-      color: #06211a; font-weight: 800; font-size: 1.05rem;
+      width: 40px; height: 40px; border-radius: 12px;
+      background: linear-gradient(135deg, #0b1628, #132542);
+      border: 1px solid rgba(0, 229, 163, 0.45);
+      box-shadow: 0 0 14px rgba(0, 229, 163, 0.18);
+      display: grid; place-items: center; flex-shrink: 0;
     }
     .brand-text h1 { font-size: 1.15rem; font-weight: 700; }
     .brand-text p { font-size: 0.78rem; color: var(--muted); }
@@ -237,7 +240,13 @@
 <body>
   <header class="topbar">
     <div class="brand">
-      <div class="brand-logo">DL</div>
+      <div class="brand-logo" aria-label="DroidLink Logo">
+        <svg width="24" height="24" viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg">
+          <path d="M25 39l-5 5a8 8 0 0 1-11-11l8-8a8 8 0 0 1 11 0" stroke="#00e5a3" stroke-width="5.5" stroke-linecap="round"/>
+          <path d="M39 25l5-5a8 8 0 0 1 11 11l-8 8a8 8 0 0 1-11 0" stroke="#38bdf8" stroke-width="5.5" stroke-linecap="round"/>
+          <path d="M26 38l12-12" stroke="#00e5a3" stroke-width="5.5" stroke-linecap="round"/>
+        </svg>
+      </div>
       <div class="brand-text">
         <h1>DroidLink WebRTC Console</h1>
         <p id="deviceSummary">Connecting...</p>

@@ -10,20 +10,36 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CloudDone
+import androidx.compose.material.icons.filled.Email
+import androidx.compose.material.icons.filled.Language
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Login
+import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material.icons.filled.Translate
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -37,11 +53,18 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.credentials.CredentialManager
@@ -52,16 +75,46 @@ import com.example.data.auth.onGoogleSignInClicked
 @Composable
 fun AuthScreen(
     useBengali: Boolean,
+    savedVercelUrl: String = "",
+    savedEmail: String = "",
     onToggleLanguage: () -> Unit,
     onAuthSuccess: () -> Unit,
+    onGmailPasswordSubmit: (
+        email: String,
+        password: String,
+        isRegister: Boolean,
+        vercelUrl: String,
+        displayName: String,
+        onResult: (Result<String>) -> Unit
+    ) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val focusManager = LocalFocusManager.current
     val credentialManager = remember(context) { CredentialManager.create(context) }
 
-    var isLoading by remember { mutableStateOf(false) }
+    var isRegisterMode by remember { mutableStateOf(false) }
+    var emailInput by remember { mutableStateOf(savedEmail) }
+    var passwordInput by remember { mutableStateOf("") }
+    var showPassword by remember { mutableStateOf(false) }
+    var vercelUrlInput by remember { mutableStateOf(savedVercelUrl) }
+
+    var isSubmittingCreds by remember { mutableStateOf(false) }
+    var isGoogleLoading by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(savedEmail) {
+        if (emailInput.isBlank() && savedEmail.isNotBlank()) {
+            emailInput = savedEmail
+        }
+    }
+
+    LaunchedEffect(savedVercelUrl) {
+        if (vercelUrlInput.isBlank() && savedVercelUrl.isNotBlank()) {
+            vercelUrlInput = savedVercelUrl
+        }
+    }
 
     LaunchedEffect(Unit) {
         attemptAutoSignIn(
@@ -73,20 +126,46 @@ fun AuthScreen(
         )
     }
 
+    val submitGmailPassword: () -> Unit = {
+        focusManager.clearFocus()
+        errorMessage = null
+        isSubmittingCreds = true
+        onGmailPasswordSubmit(
+            emailInput,
+            passwordInput,
+            isRegisterMode,
+            vercelUrlInput,
+            ""
+        ) { result ->
+            isSubmittingCreds = false
+            result.onSuccess {
+                onAuthSuccess()
+            }.onFailure { err ->
+                errorMessage = err.localizedMessage ?: if (useBengali) {
+                    "লগইন ব্যর্থ হয়েছে"
+                } else {
+                    "Authentication failed"
+                }
+            }
+        }
+    }
+
     Scaffold(modifier = modifier.fillMaxSize()) { innerPadding ->
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
-                .padding(24.dp),
-            contentAlignment = Alignment.Center
+                .imePadding(),
+            contentAlignment = Alignment.TopCenter
         ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .widthIn(max = 460.dp),
+                    .widthIn(max = 480.dp)
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 20.dp, vertical = 16.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(16.dp)
+                verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -111,7 +190,7 @@ fun AuthScreen(
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(156.dp)
+                        .height(136.dp)
                         .clip(RoundedCornerShape(22.dp))
                 ) {
                     Image(
@@ -124,10 +203,10 @@ fun AuthScreen(
                         modifier = Modifier
                             .fillMaxSize()
                             .background(
-                                androidx.compose.ui.graphics.Brush.verticalGradient(
+                                Brush.verticalGradient(
                                     colors = listOf(
-                                        androidx.compose.ui.graphics.Color(0x660B101B),
-                                        androidx.compose.ui.graphics.Color(0xE60B101B)
+                                        Color(0x660B101B),
+                                        Color(0xE60B101B)
                                     )
                                 )
                             )
@@ -135,22 +214,22 @@ fun AuthScreen(
                     Column(
                         modifier = Modifier
                             .align(Alignment.BottomStart)
-                            .padding(18.dp)
+                            .padding(16.dp)
                     ) {
                         Text(
                             text = if (useBengali) "ড্রয়েডলিংক" else "DroidLink",
                             style = MaterialTheme.typography.headlineMedium,
                             fontWeight = FontWeight.Bold,
-                            color = androidx.compose.ui.graphics.Color.White
+                            color = Color.White
                         )
                         Text(
                             text = if (useBengali) {
-                                "Firebase ক্লাউড সিঙ্ক, মাল্টি-ডিভাইস ফ্লিট ও WebRTC রিমোট হোস্ট"
+                                "পারমিশন হাব, ওয়েব পোর্টাল ও ক্লাউড রিমোট হোস্ট"
                             } else {
-                                "Firebase Cloud Sync, Multi-Device Fleet & WebRTC Host"
+                                "Permissions Hub, Web Portal & Cloud Remote Host"
                             },
                             style = MaterialTheme.typography.bodyMedium,
-                            color = androidx.compose.ui.graphics.Color(0xFFCBD5E1)
+                            color = Color(0xFFCBD5E1)
                         )
                     }
                 }
@@ -162,25 +241,174 @@ fun AuthScreen(
                     ) {
                         Icon(
                             imageVector = Icons.Filled.CloudDone,
-                            contentDescription = "Firebase Sync",
+                            contentDescription = "Account Sign In",
                             tint = MaterialTheme.colorScheme.primary
                         )
                         Column {
                             Text(
-                                text = if (useBengali) "Google দিয়ে সাইন ইন করুন" else "Sign in with Google",
+                                text = if (useBengali) "Gmail ও পাসওয়ার্ড দিয়ে প্রবেশ করুন" else "Sign In with Gmail & Password",
                                 style = MaterialTheme.typography.titleMedium
                             )
                             Text(
                                 text = if (useBengali) {
-                                    "আপনার ডিভাইস তালিকা এবং কল রেকর্ডিং মেটাডাটা নিরাপদে Firebase Firestore-এ সংরক্ষিত থাকবে।"
+                                    "ওয়েবসাইটের Gmail ও পাসওয়ার্ড ব্যবহার করে সরাসরি অ্যাপে লগইন বা নতুন অ্যাকাউন্ট তৈরি করুন।"
                                 } else {
-                                    "Your paired devices and call recording logs stay securely synced in Firebase Firestore."
+                                    "Log in or create an account with your Gmail & password to enter DroidLink."
                                 },
-                                style = MaterialTheme.typography.bodyMedium,
+                                style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
                     }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        FilterChip(
+                            selected = !isRegisterMode,
+                            onClick = {
+                                isRegisterMode = false
+                                errorMessage = null
+                            },
+                            label = {
+                                Text(if (useBengali) "লগইন" else "Login")
+                            },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.Filled.Login,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            },
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .testTag("auth_mode_login")
+                        )
+                        FilterChip(
+                            selected = isRegisterMode,
+                            onClick = {
+                                isRegisterMode = true
+                                errorMessage = null
+                            },
+                            label = {
+                                Text(if (useBengali) "নতুন অ্যাকাউন্ট" else "Create Account")
+                            },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.Filled.PersonAdd,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            },
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .testTag("auth_mode_register")
+                        )
+                    }
+
+                    OutlinedTextField(
+                        value = emailInput,
+                        onValueChange = { emailInput = it },
+                        label = { Text(if (useBengali) "Gmail ঠিকানা" else "Gmail Address") },
+                        placeholder = { Text("example@gmail.com") },
+                        leadingIcon = {
+                            Icon(imageVector = Icons.Filled.Email, contentDescription = null)
+                        },
+                        keyboardOptions = KeyboardOptions(
+                            keyboardType = KeyboardType.Email,
+                            imeAction = ImeAction.Next
+                        ),
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("auth_email_input")
+                    )
+
+                    OutlinedTextField(
+                        value = passwordInput,
+                        onValueChange = { passwordInput = it },
+                        label = {
+                            Text(
+                                if (useBengali) {
+                                    "পাসওয়ার্ড (কমপক্ষে ৬ অক্ষর)"
+                                } else {
+                                    "Password (min 6 chars)"
+                                }
+                            )
+                        },
+                        leadingIcon = {
+                            Icon(imageVector = Icons.Filled.Lock, contentDescription = null)
+                        },
+                        trailingIcon = {
+                            IconButton(
+                                onClick = { showPassword = !showPassword },
+                                modifier = Modifier.size(48.dp)
+                            ) {
+                                Icon(
+                                    imageVector = if (showPassword) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
+                                    contentDescription = if (showPassword) "Hide password" else "Show password"
+                                )
+                            }
+                        },
+                        visualTransformation = if (showPassword) {
+                            VisualTransformation.None
+                        } else {
+                            PasswordVisualTransformation()
+                        },
+                        keyboardOptions = KeyboardOptions(
+                            keyboardType = KeyboardType.Password,
+                            imeAction = ImeAction.Done
+                        ),
+                        keyboardActions = KeyboardActions(
+                            onDone = {
+                                if (!isSubmittingCreds && !isGoogleLoading) {
+                                    submitGmailPassword()
+                                }
+                            }
+                        ),
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("auth_password_input")
+                    )
+
+                    OutlinedTextField(
+                        value = vercelUrlInput,
+                        onValueChange = { vercelUrlInput = it },
+                        label = {
+                            Text(
+                                if (useBengali) {
+                                    "Vercel ওয়েবসাইট URL (ঐচ্ছিক)"
+                                } else {
+                                    "Vercel Website URL (Optional)"
+                                }
+                            )
+                        },
+                        placeholder = { Text("https://your-droidlink.vercel.app") },
+                        supportingText = {
+                            Text(
+                                if (useBengali) {
+                                    "ওয়েবসাইটের URL দিলে সরাসরি ওয়েবসাইট অ্যাকাউন্ট ও PIN সিঙ্ক হবে; খালি রাখলেও প্রবেশ করা যাবে।"
+                                } else {
+                                    "Enter your Vercel URL to verify against the website & sync PIN, or leave blank."
+                                }
+                            )
+                        },
+                        leadingIcon = {
+                            Icon(imageVector = Icons.Filled.Language, contentDescription = null)
+                        },
+                        keyboardOptions = KeyboardOptions(
+                            keyboardType = KeyboardType.Uri,
+                            imeAction = ImeAction.Done
+                        ),
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("auth_vercel_url_input")
+                    )
 
                     if (!errorMessage.isNullOrBlank()) {
                         Surface(
@@ -199,36 +427,14 @@ fun AuthScreen(
                     }
 
                     Button(
-                        onClick = {
-                            errorMessage = null
-                            isLoading = true
-                            onGoogleSignInClicked(
-                                context = context,
-                                credentialManager = credentialManager,
-                                onAuthSuccess = {
-                                    isLoading = false
-                                    onAuthSuccess()
-                                },
-                                onAuthError = { msg ->
-                                    isLoading = false
-                                    errorMessage = msg
-                                },
-                                scope = scope,
-                                onAuthCancelled = { hint ->
-                                    isLoading = false
-                                    if (!hint.isNullOrBlank()) {
-                                        errorMessage = hint
-                                    }
-                                }
-                            )
-                        },
-                        enabled = !isLoading,
+                        onClick = submitGmailPassword,
+                        enabled = !isSubmittingCreds && !isGoogleLoading,
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(50.dp)
-                            .testTag("google_sign_in_button")
+                            .testTag("gmail_password_submit_button")
                     ) {
-                        if (isLoading) {
+                        if (isSubmittingCreds) {
                             CircularProgressIndicator(
                                 modifier = Modifier.size(22.dp),
                                 color = MaterialTheme.colorScheme.onPrimary,
@@ -236,14 +442,82 @@ fun AuthScreen(
                             )
                         } else {
                             Icon(
-                                imageVector = Icons.Filled.Login,
-                                contentDescription = "Sign in with Google",
+                                imageVector = if (isRegisterMode) Icons.Filled.PersonAdd else Icons.Filled.Login,
+                                contentDescription = null,
                                 modifier = Modifier.size(20.dp)
                             )
                             Spacer(modifier = Modifier.width(8.dp))
                             Text(
-                                text = if (useBengali) "Google দিয়ে এগিয়ে যান" else "Sign in with Google",
+                                text = when {
+                                    isRegisterMode && useBengali -> "নতুন অ্যাকাউন্ট তৈরি করে প্রবেশ করুন"
+                                    isRegisterMode -> "Create Account & Enter"
+                                    useBengali -> "Gmail ও পাসওয়ার্ড দিয়ে প্রবেশ করুন"
+                                    else -> "Sign In & Enter App"
+                                },
                                 style = MaterialTheme.typography.titleSmall
+                            )
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        HorizontalDivider(modifier = Modifier.weight(1f))
+                        Text(
+                            text = if (useBengali) "অথবা" else "OR",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        HorizontalDivider(modifier = Modifier.weight(1f))
+                    }
+
+                    OutlinedButton(
+                        onClick = {
+                            errorMessage = null
+                            isGoogleLoading = true
+                            onGoogleSignInClicked(
+                                context = context,
+                                credentialManager = credentialManager,
+                                onAuthSuccess = {
+                                    isGoogleLoading = false
+                                    onAuthSuccess()
+                                },
+                                onAuthError = { msg ->
+                                    isGoogleLoading = false
+                                    errorMessage = msg
+                                },
+                                scope = scope,
+                                onAuthCancelled = { hint ->
+                                    isGoogleLoading = false
+                                    if (!hint.isNullOrBlank()) {
+                                        errorMessage = hint
+                                    }
+                                }
+                            )
+                        },
+                        enabled = !isSubmittingCreds && !isGoogleLoading,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("google_sign_in_button")
+                    ) {
+                        if (isGoogleLoading) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(20.dp),
+                                strokeWidth = 2.dp
+                            )
+                        } else {
+                            Icon(
+                                imageVector = Icons.Filled.Login,
+                                contentDescription = "Sign in with Google",
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = if (useBengali) "Google ওয়ান-ট্যাপ দিয়ে এগিয়ে যান" else "Sign in with Google",
+                                style = MaterialTheme.typography.labelLarge
                             )
                         }
                     }
