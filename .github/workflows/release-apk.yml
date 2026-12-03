@@ -50,8 +50,20 @@ jobs:
       - name: Prepare Gradle wrapper & debug keystore
         run: |
           chmod +x gradlew
-          if [ -f debug.keystore.base64 ] && [ ! -f debug.keystore ]; then
-            base64 -di debug.keystore.base64 > debug.keystore
+          if [ -s debug.keystore.base64 ] && [ ! -s debug.keystore ]; then
+            base64 -di debug.keystore.base64 > debug.keystore || rm -f debug.keystore
+          fi
+          if [ ! -s debug.keystore ]; then
+            echo "debug.keystore.base64 missing or empty; generating debug.keystore via keytool..."
+            keytool -genkeypair -v \
+              -keystore debug.keystore \
+              -storepass android \
+              -keypass android \
+              -alias androiddebugkey \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000 \
+              -dname "CN=Android Debug,O=Android,C=US"
           fi
 
       - name: Resolve release version & tag
@@ -182,9 +194,9 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ env.TAG_NAME }}
-          name: "DroidLink ${TAG_NAME}"
+          name: "DroidLink ${{ env.TAG_NAME }}"
           body_path: release-output/RELEASE_NOTES.md
-          prerelease: ${{ inputs.prerelease || false }}
+          prerelease: ${{ inputs.prerelease == true }}
           generate_release_notes: true
           files: |
             release-output/DroidLink-${{ env.TAG_NAME }}-release.apk
