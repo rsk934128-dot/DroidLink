@@ -42,8 +42,10 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
@@ -64,7 +66,6 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
-import com.example.data.auth.authStateFlow
 import com.example.data.auth.signOutFromGoogle
 import com.example.data.remote.CloudUiState
 import com.example.data.remote.FirebaseCloudRepository
@@ -78,6 +79,7 @@ import com.example.ui.screens.QrScannerScreen
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.theme.DroidLinkTheme
 import com.google.firebase.Firebase
+import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.FirebaseFirestore
 
@@ -111,15 +113,24 @@ class MainActivity : ComponentActivity() {
 @Composable
 fun DroidLinkRoot(viewModel: DroidLinkViewModel = viewModel()) {
     val settings by viewModel.settings.collectAsStateWithLifecycle()
-    val currentUser by Firebase.auth.authStateFlow()
-        .collectAsStateWithLifecycle(initialValue = Firebase.auth.currentUser)
+    var currentUser by remember { mutableStateOf(Firebase.auth.currentUser) }
+
+    DisposableEffect(Unit) {
+        val listener = FirebaseAuth.AuthStateListener { auth ->
+            currentUser = auth.currentUser
+        }
+        Firebase.auth.addAuthStateListener(listener)
+        onDispose { Firebase.auth.removeAuthStateListener(listener) }
+    }
 
     val user = currentUser
     if (user == null) {
         AuthScreen(
             useBengali = settings.useBengaliUi,
             onToggleLanguage = { viewModel.toggleLanguage() },
-            onAuthSuccess = {}
+            onAuthSuccess = {
+                currentUser = Firebase.auth.currentUser
+            }
         )
     } else {
         key(user.uid) {

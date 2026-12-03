@@ -111,7 +111,7 @@ fun AuthScreen(
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(150.dp)
+                        .height(156.dp)
                         .clip(RoundedCornerShape(22.dp))
                 ) {
                     Image(
@@ -123,7 +123,14 @@ fun AuthScreen(
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
-                            .background(MaterialTheme.colorScheme.scrim.copy(alpha = 0.42f))
+                            .background(
+                                androidx.compose.ui.graphics.Brush.verticalGradient(
+                                    colors = listOf(
+                                        androidx.compose.ui.graphics.Color(0x660B101B),
+                                        androidx.compose.ui.graphics.Color(0xE60B101B)
+                                    )
+                                )
+                            )
                     )
                     Column(
                         modifier = Modifier
@@ -134,7 +141,7 @@ fun AuthScreen(
                             text = if (useBengali) "ড্রয়েডলিংক" else "DroidLink",
                             style = MaterialTheme.typography.headlineMedium,
                             fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onPrimary
+                            color = androidx.compose.ui.graphics.Color.White
                         )
                         Text(
                             text = if (useBengali) {
@@ -143,7 +150,7 @@ fun AuthScreen(
                                 "Firebase Cloud Sync, Multi-Device Fleet & WebRTC Host"
                             },
                             style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.9f)
+                            color = androidx.compose.ui.graphics.Color(0xFFCBD5E1)
                         )
                     }
                 }
@@ -207,8 +214,11 @@ fun AuthScreen(
                                     errorMessage = msg
                                 },
                                 scope = scope,
-                                onAuthCancelled = {
+                                onAuthCancelled = { hint ->
                                     isLoading = false
+                                    if (!hint.isNullOrBlank()) {
+                                        errorMessage = hint
+                                    }
                                 }
                             )
                         },
