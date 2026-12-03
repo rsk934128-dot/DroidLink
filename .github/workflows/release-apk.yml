@@ -114,27 +114,95 @@ jobs:
           GOOGLE_SERVICES_JSON_BASE64: ${{ secrets.GOOGLE_SERVICES_JSON_BASE64 }}
           GOOGLE_SERVICES_JSON_RAW: ${{ secrets.GOOGLE_SERVICES_JSON }}
         run: |
-          GS_FILE="app/google-services.json"
-          if [ -n "${GOOGLE_SERVICES_JSON_BASE64}" ]; then
-            printf '%s' "${GOOGLE_SERVICES_JSON_BASE64}" | tr -d ' \n\r\t' | base64 -d > "${GS_FILE}"
-            echo "GOOGLE_SERVICES_MODE=secret" >> "$GITHUB_ENV"
-            echo "Loaded app/google-services.json from GOOGLE_SERVICES_JSON_BASE64 secret."
-          elif [ -n "${GOOGLE_SERVICES_JSON_RAW}" ]; then
-            printf '%s' "${GOOGLE_SERVICES_JSON_RAW}" > "${GS_FILE}"
-            echo "GOOGLE_SERVICES_MODE=secret" >> "$GITHUB_ENV"
-            echo "Loaded app/google-services.json from GOOGLE_SERVICES_JSON secret."
-          elif [ -s "${GS_FILE}" ]; then
-            echo "GOOGLE_SERVICES_MODE=repo" >> "$GITHUB_ENV"
-            echo "Using committed app/google-services.json from repository."
-          elif [ -s "google-services.json" ]; then
-            cp "google-services.json" "${GS_FILE}"
-            echo "GOOGLE_SERVICES_MODE=root-copy" >> "$GITHUB_ENV"
-            echo "Copied root google-services.json into app/google-services.json."
-          else
-            printf '%s\n' '{"project_info":{"project_number":"000000000000","project_id":"droidlink-ci-placeholder"},"client":[{"client_info":{"mobilesdk_app_id":"1:000000000000:android:0000000000000000000000","android_client_info":{"package_name":"com.aistudio.droidlink.qrxmvt"}},"oauth_client":[{"client_id":"000000000000-placeholder.apps.googleusercontent.com","client_type":3}],"api_key":[{"current_key":"CI_PLACEHOLDER_SET_GOOGLE_SERVICES_JSON_BASE64_SECRET"}]}],"configuration_version":"1"}' > "${GS_FILE}"
-            echo "GOOGLE_SERVICES_MODE=placeholder" >> "$GITHUB_ENV"
-            echo "::warning::app/google-services.json missing and GOOGLE_SERVICES_JSON_BASE64 secret not set. Using CI placeholder so compilation succeeds; set GOOGLE_SERVICES_JSON_BASE64 for live Firebase Sign-In & Firestore in GitHub APKs."
-          fi
+          python3 - <<'PY'
+          import base64, json, os, pathlib, shutil
+
+          gs_file = pathlib.Path("app/google-services.json")
+          root_gs = pathlib.Path("google-services.json")
+          raw_secret = os.environ.get("GOOGLE_SERVICES_JSON_RAW", "").lstrip("\ufeff").strip()
+          b64_secret = os.environ.get("GOOGLE_SERVICES_JSON_BASE64", "").lstrip("\ufeff").strip()
+
+          def valid_gs(text: str):
+              try:
+                  obj = json.loads(text)
+                  return isinstance(obj, dict) and "client" in obj and "project_info" in obj
+              except Exception:
+                  return False
+
+          def decode_b64(val: str):
+              cleaned = "".join(val.split())
+              if not cleaned:
+                  return None
+              pad = (-len(cleaned)) % 4
+              if pad:
+                  cleaned += "=" * pad
+              for decoder in (base64.b64decode, base64.urlsafe_b64decode):
+                  try:
+                      decoded = decoder(cleaned).decode("utf-8").lstrip("\ufeff").strip()
+                      if valid_gs(decoded):
+                          return decoded
+                  except Exception:
+                      pass
+              return None
+
+          mode = None
+          if raw_secret and valid_gs(raw_secret):
+              gs_file.write_text(raw_secret, encoding="utf-8")
+              mode = "secret"
+              print("Loaded app/google-services.json from GOOGLE_SERVICES_JSON secret.")
+          elif raw_secret and decode_b64(raw_secret):
+              gs_file.write_text(decode_b64(raw_secret), encoding="utf-8")
+              mode = "secret"
+              print("Decoded base64 app/google-services.json from GOOGLE_SERVICES_JSON secret.")
+          elif b64_secret and valid_gs(b64_secret):
+              gs_file.write_text(b64_secret, encoding="utf-8")
+              mode = "secret"
+              print("Loaded raw JSON app/google-services.json from GOOGLE_SERVICES_JSON_BASE64 secret.")
+          elif b64_secret and decode_b64(b64_secret):
+              gs_file.write_text(decode_b64(b64_secret), encoding="utf-8")
+              mode = "secret"
+              print("Decoded app/google-services.json from GOOGLE_SERVICES_JSON_BASE64 secret.")
+          elif gs_file.is_file() and valid_gs(gs_file.read_text(encoding="utf-8", errors="ignore")):
+              mode = "repo"
+              print("Using committed app/google-services.json from repository.")
+          elif root_gs.is_file() and valid_gs(root_gs.read_text(encoding="utf-8", errors="ignore")):
+              shutil.copyfile(root_gs, gs_file)
+              mode = "root-copy"
+              print("Copied root google-services.json into app/google-services.json.")
+          else:
+              placeholder = {
+                  "project_info": {
+                      "project_number": "000000000000",
+                      "project_id": "droidlink-ci-placeholder",
+                  },
+                  "client": [
+                      {
+                          "client_info": {
+                              "mobilesdk_app_id": "1:000000000000:android:0000000000000000000000",
+                              "android_client_info": {"package_name": "com.aistudio.droidlink.qrxmvt"},
+                          },
+                          "oauth_client": [
+                              {
+                                  "client_id": "000000000000-placeholder.apps.googleusercontent.com",
+                                  "client_type": 3,
+                              }
+                          ],
+                          "api_key": [
+                              {"current_key": "CI_PLACEHOLDER_SET_GOOGLE_SERVICES_JSON_SECRET"}
+                          ],
+                      }
+                  ],
+                  "configuration_version": "1",
+              }
+              gs_file.write_text(json.dumps(placeholder, indent=2), encoding="utf-8")
+              mode = "placeholder"
+              print("::warning::Valid google-services.json not found in secrets or repo; using CI placeholder.")
+
+          gh_env = os.environ.get("GITHUB_ENV")
+          if gh_env:
+              with open(gh_env, "a", encoding="utf-8") as f:
+                  f.write(f"GOOGLE_SERVICES_MODE={mode}\n")
+          PY
 
       - name: Run unit tests
         run: ./gradlew :app:testDebugUnitTest --no-daemon
@@ -146,8 +214,16 @@ jobs:
           SECRET_KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
           KEYSTORE_FILE="${GITHUB_WORKSPACE}/my-upload-key.jks"
+          USE_PROD_SIGNING="false"
           if [ -n "${ANDROID_KEYSTORE_BASE64}" ] && [ -n "${SECRET_STORE_PASSWORD}" ] && [ -n "${SECRET_KEY_PASSWORD}" ]; then
-            printf '%s' "${ANDROID_KEYSTORE_BASE64}" | base64 -di > "${KEYSTORE_FILE}"
+            if printf '%s' "${ANDROID_KEYSTORE_BASE64}" | tr -d ' \n\r\t' | base64 -d > "${KEYSTORE_FILE}" 2>/dev/null && [ -s "${KEYSTORE_FILE}" ]; then
+              USE_PROD_SIGNING="true"
+            else
+              rm -f "${KEYSTORE_FILE}"
+              echo "::warning::ANDROID_KEYSTORE_BASE64 is invalid base64; falling back to temporary CI keystore."
+            fi
+          fi
+          if [ "${USE_PROD_SIGNING}" = "true" ]; then
             echo "KEYSTORE_PATH=${KEYSTORE_FILE}" >> "$GITHUB_ENV"
             echo "STORE_PASSWORD=${SECRET_STORE_PASSWORD}" >> "$GITHUB_ENV"
             echo "KEY_PASSWORD=${SECRET_KEY_PASSWORD}" >> "$GITHUB_ENV"
