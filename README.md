@@ -74,6 +74,11 @@
 ৩. আপনার Vercel ওয়েবসাইটটি ব্রাউজারে খুলে **Gmail ও Password** দিয়ে নতুন একাউন্ট খুলুন বা লগইন করুন।  
 ৪. ওয়েবসাইটের **QR কোডটি** মোবাইল অ্যাপের **"QR স্ক্যান করে কানেক্ট"** দিয়ে স্ক্যান করুন — একাধিক ফোন যুক্ত করতে চাইলে অন্য ফোনেও একইভাবে স্ক্যান করুন!
 
+> 💡 **Android 13+ এ Accessibility চালু করতে `"Restricted setting"` দেখালে:**  
+> ১. আগে Accessibility থেকে **DroidLink Remote Control**-এ একবার ট্যাপ করুন (তারপর OK চাপুন)।  
+> ২. অ্যাপের ভেতর থেকে **১. App Info (আনলক)** বাটনে (অথবা ফোনের *Settings → Apps → DroidLink*) গিয়ে ডানদিকের **`⋮` (৩ ডট)** মেনু থেকে **Allow restricted settings** অন করুন।  
+> ৩. এরপর আবার **Accessibility → Downloaded apps → DroidLink Remote Control** চালু করুন।
+
 ---
 
 ## 📦 GitHub থেকে APK রিলিজ করার নিয়ম (Automated APK Releases)

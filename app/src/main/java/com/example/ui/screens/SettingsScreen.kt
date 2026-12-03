@@ -1,7 +1,5 @@
 package com.example.ui.screens
 
-import android.content.Intent
-import android.provider.Settings
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -322,21 +320,24 @@ fun SettingsScreen(
                         ) {
                             Text(strings.grantPermission)
                         }
-                        OutlinedButton(
-                            onClick = {
-                                context.startActivity(
-                                    Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).apply {
-                                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                                    }
-                                )
-                            },
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(48.dp)
-                                .testTag("settings_accessibility_button")
-                        ) {
-                            Text("Accessibility")
+                        if (permissions.accessibility) {
+                            OutlinedButton(
+                                onClick = { openAccessibilitySettings(context) },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
+                                    .testTag("settings_accessibility_button")
+                            ) {
+                                Text("Accessibility")
+                            }
                         }
+                    }
+
+                    if (!permissions.accessibility) {
+                        AccessibilityUnlockControls(
+                            strings = strings,
+                            tagPrefix = "settings"
+                        )
                     }
                 }
             }

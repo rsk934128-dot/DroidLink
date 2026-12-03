@@ -717,21 +717,10 @@ fun DashboardScreen(
                             }
 
                             if (!permissions.accessibility) {
-                                OutlinedButton(
-                                    onClick = {
-                                        context.startActivity(
-                                            Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).apply {
-                                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                                            }
-                                        )
-                                    },
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(48.dp)
-                                        .testTag("open_accessibility_settings_button")
-                                ) {
-                                    Text(strings.openAccessibilitySettings)
-                                }
+                                AccessibilityUnlockControls(
+                                    strings = strings,
+                                    tagPrefix = "dashboard"
+                                )
                             } else if (liveState.lastWebEvent != null) {
                                 Text(
                                     text = "Last Web Command (#${liveState.remoteControlCommandCount}): ${liveState.lastWebEvent}",

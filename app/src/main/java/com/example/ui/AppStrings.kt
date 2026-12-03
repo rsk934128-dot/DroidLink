@@ -82,7 +82,12 @@ data class LocalizedText(
     val speakerOffLabel: String,
     val deviceNameLabel: String,
     val deviceIdLabel: String,
-    val multiDeviceReadyHint: String
+    val multiDeviceReadyHint: String,
+    val restrictedGuideTitle: String,
+    val restrictedGuideSteps: String,
+    val openAppInfoRestrictedBtn: String,
+    val openAccessibilityStepBtn: String,
+    val restrictedHowToBtn: String
 )
 
 object AppStrings {
@@ -168,7 +173,12 @@ object AppStrings {
         speakerOffLabel = "স্পিকার বন্ধ",
         deviceNameLabel = "এই ডিভাইসের নাম (Multi-Device Alias)",
         deviceIdLabel = "ডিভাইস আইডি",
-        multiDeviceReadyHint = "একই জিমেইল ও QR দিয়ে একাধিক ফোন সংযুক্ত করা যাবে"
+        multiDeviceReadyHint = "একই জিমেইল ও QR দিয়ে একাধিক ফোন সংযুক্ত করা যাবে",
+        restrictedGuideTitle = "Restricted setting দেখালে যেভাবে চালু করবেন",
+        restrictedGuideSteps = "১. আগে Accessibility পেজে গিয়ে DroidLink Remote Control-এ একবার ট্যাপ করুন।\n২. 'Restricted setting' দেখালে OK চেপে নিচের 'App Info (আনলক)' বাটনে ট্যাপ করুন।\n৩. App Info-এর উপরে ডানপাশে ⋮ (৩ ডট) মেনু থেকে 'Allow restricted settings' দিন।\n৪. এরপর আবার Accessibility-তে গিয়ে DroidLink Remote Control চালু করুন।",
+        openAppInfoRestrictedBtn = "১. App Info (আনলক)",
+        openAccessibilityStepBtn = "২. Accessibility চালু",
+        restrictedHowToBtn = "Restricted setting সমাধান দেখুন"
     )
 
     val english = LocalizedText(
@@ -253,7 +263,12 @@ object AppStrings {
         speakerOffLabel = "Speaker Off",
         deviceNameLabel = "Device Alias (Multi-Device Name)",
         deviceIdLabel = "Device ID",
-        multiDeviceReadyHint = "Scan the same QR on multiple phones to manage them together"
+        multiDeviceReadyHint = "Scan the same QR on multiple phones to manage them together",
+        restrictedGuideTitle = "How to unlock 'Restricted setting' (Android 13+)",
+        restrictedGuideSteps = "1. First open Accessibility and tap DroidLink Remote Control once.\n2. If 'Restricted setting' appears, press OK and tap '1. App Info (Unlock)' below.\n3. On App Info, tap the top-right ⋮ (3-dot) menu → 'Allow restricted settings'.\n4. Return to Accessibility and turn ON DroidLink Remote Control.",
+        openAppInfoRestrictedBtn = "1. App Info (Unlock)",
+        openAccessibilityStepBtn = "2. Accessibility",
+        restrictedHowToBtn = "Fix 'Restricted setting' guide"
     )
 
     fun forLang(useBengali: Boolean): LocalizedText = if (useBengali) bengali else english
