@@ -4,14 +4,19 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta name="theme-color" content="#070b14" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <meta property="og:title" content="DroidLink — Vercel Cloud WebRTC Console" />
   <meta property="og:description" content="Remote Screen, Camera, Microphone Exchange & Call Recording Console" />
   <meta property="og:image" content="/images/droidlink-hero.jpg" />
-  <link rel="icon" type="image/jpeg" href="/images/droidlink-logo.jpg" />
-  <link rel="apple-touch-icon" href="/images/droidlink-logo.jpg" />
+  <link rel="icon" type="image/png" sizes="192x192" href="/icons/icon-192.png" />
+  <link rel="apple-touch-icon" sizes="512x512" href="/icons/icon-512.png" />
   <link rel="manifest" href="/manifest.webmanifest" />
   <title>DroidLink — Vercel Cloud WebRTC Console</title>
   <script src="https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.min.js" defer></script>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" defer></script>
   <style>
     :root {
       --bg: #070b14;
@@ -88,8 +93,38 @@
       display: grid; grid-template-columns: 245px 1fr; gap: 20px; flex: 1;
     }
     @media (max-width: 860px) {
-      .shell { grid-template-columns: 1fr; }
-      .sidebar { flex-direction: row !important; overflow-x: auto; }
+      .topbar { padding: 10px 14px; gap: 8px; }
+      .shell { margin: 12px auto; padding: 0 12px 24px; grid-template-columns: 1fr; gap: 12px; }
+      .sidebar {
+        display: grid !important;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 6px;
+        padding: 8px !important;
+        overflow: visible;
+      }
+      .nav-btn {
+        padding: 9px 10px !important;
+        font-size: 0.78rem !important;
+        text-align: center !important;
+        white-space: normal !important;
+        line-height: 1.25;
+      }
+      .sidebar .nav-btn:last-child {
+        grid-column: auto;
+      }
+      .tracker-map-box { height: 280px !important; }
+      .card { padding: 14px; gap: 12px; }
+      .viewport { min-height: 280px !important; max-height: 60vh !important; }
+      button, a.action-link { padding: 8px 11px; font-size: 0.8rem; }
+    }
+    a.action-link {
+      display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+      text-decoration: none; border-radius: 10px; padding: 8px 12px;
+      font-weight: 700; font-size: 0.82rem; cursor: pointer;
+    }
+    a.action-link.primary {
+      background: linear-gradient(135deg, var(--emerald), #00bf88);
+      color: #04281d; border: none;
     }
     .sidebar {
       background: var(--bg-elevated); border: 1px solid var(--border);
@@ -273,6 +308,7 @@
     </div>
 
     <div class="btn-row">
+      <button class="primary" onclick="installPwaApp()" id="pwaInstallBtn" style="display:none;" data-i18n="btnInstallPwa">📲 অ্যাপ ইনস্টল</button>
       <button onclick="toggleLang()" id="langBtn">EN</button>
       <button class="danger" onclick="logout()" id="logoutBtn" style="display:none;" data-i18n="btnLogout">লগআউট</button>
     </div>
@@ -286,13 +322,30 @@
       <button class="nav-btn" onclick="switchTab('mic', this)" data-i18n="tabMic">মাইক্রোফোন এক্সচেঞ্জ</button>
       <button class="nav-btn" onclick="switchTab('recordings', this)" data-i18n="tabRec">কল রেকর্ডিং</button>
       <button class="nav-btn" onclick="switchTab('device', this)" data-i18n="tabDevice">ডিভাইস ও Vercel স্ট্যাটাস</button>
+      <button id="navTabMapBtn" class="nav-btn" onclick="switchTab('map', this)" data-i18n="tabMap">🗺️ IP, সিম ও ম্যাপ</button>
+      <button class="nav-btn" onclick="switchTab('admin', this)" data-i18n="tabAdmin">🛡️ এডমিন প্যানেল</button>
     </aside>
 
     <main>
-      <div id="liveEventBanner" class="card" style="display:none; padding:12px 16px; border-color:rgba(245,158,11,0.55); background:rgba(245,158,11,0.10); margin-bottom:14px;">
-        <div style="display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap;">
-          <span id="liveEventText" style="font-size:0.86rem; font-weight:600; color:#fde68a;"></span>
-          <span id="livePermStrip" class="pill" style="font-size:0.75rem;"></span>
+      <div id="geofenceAlertBanner" class="card" style="display:none; padding:12px 14px; border-color:rgba(248,113,113,0.75); background:rgba(239,68,68,0.16); margin-bottom:12px; gap:10px;">
+        <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;">
+          <span id="geofenceBannerText" style="font-size:0.88rem; font-weight:700; color:#fecaca; line-height:1.4;"></span>
+          <span id="geofenceBannerPill" class="pill offline" style="font-size:0.75rem;">BREACH</span>
+        </div>
+        <div class="btn-row">
+          <button type="button" class="primary" onclick="switchTab('map', document.getElementById('navTabMapBtn'))">🗺️ ম্যাপে দেখুন</button>
+          <button type="button" class="danger" onclick="clearGeofenceAlerts()" data-i18n="btnGeoClear">অ্যালার্ট মুছুন</button>
+        </div>
+      </div>
+
+      <div id="liveEventBanner" class="card" style="display:none; padding:12px 14px; border-color:rgba(245,158,11,0.55); background:rgba(245,158,11,0.10); margin-bottom:12px; gap:10px;">
+        <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;">
+          <span id="liveEventText" style="font-size:0.84rem; font-weight:600; color:#fde68a; line-height:1.4;"></span>
+          <span id="livePermStrip" class="pill" style="font-size:0.74rem;"></span>
+        </div>
+        <div id="liveEventActions" class="btn-row" style="display:none;">
+          <a id="approveScreenLink" class="action-link primary" href="droidlink://action/screen" style="display:none;">📲 স্ক্রিন শেয়ার অনুমোদন খুলুন</a>
+          <button id="openA11yBtn" type="button" class="cyan-btn" onclick="openAccessibilityOnPhone()" style="display:none;">⚙️ Accessibility চালু করুন</button>
         </div>
       </div>
 
@@ -533,6 +586,237 @@
           <div class="diag-grid" id="diagGrid"></div>
         </div>
       </section>
+
+      <!-- TAB 4b: IP Search, SIM Lookup & Live Map -->
+      <section id="tab-map" class="tab-pane">
+        <div class="card">
+          <div class="card-head">
+            <div>
+              <div class="card-title" data-i18n="mapTitle">লাইভ ডিভাইস ম্যাপ ও লোকেশন</div>
+              <div class="card-sub" data-i18n="mapSub">মোবাইলের GPS, সিম নেটওয়ার্ক এবং Public IP লোকেশন ম্যাপে দেখুন</div>
+            </div>
+            <div class="btn-row">
+              <span id="mapLocBadge" class="pill">GPS: --</span>
+              <span id="mapGeoBadge" class="pill">Geofence: OFF</span>
+              <span id="mapIpBadge" class="pill cyan">IP: --</span>
+            </div>
+          </div>
+
+          <div class="btn-row">
+            <button type="button" class="primary" onclick="refreshLocationFromCloud()" data-i18n="btnRefreshLoc">📍 লোকেশন ও IP রিফ্রেশ</button>
+            <button type="button" class="cyan-btn" onclick="focusDevicePin()" data-i18n="btnFocusDevice">🎯 ফোনে ফোকাস</button>
+            <a id="openGmapsLink" class="action-link primary" href="https://maps.google.com" target="_blank" rel="noopener" style="display:none;" data-i18n="btnOpenGmaps">🗺️ Google Maps-এ দেখুন</a>
+          </div>
+
+          <div id="trackerMap" class="tracker-map-box" style="height:360px; width:100%; border-radius:14px; border:1px solid var(--border); background:#091020; z-index:1;"></div>
+          <div id="mapCoordsSummary" class="card-sub" style="font-family:monospace;">Waiting for device GPS / Public IP telemetry...</div>
+          <div class="card-sub" data-i18n="geoMapClickHint" style="font-size:0.78rem;">টিপস: ম্যাপের যেকোনো জায়গায় ক্লিক করে জিওফেন্স কেন্দ্র সেট করতে পারবেন</div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <div>
+              <div class="card-title" data-i18n="geoCardTitle">🛡️ জিওফেন্সিং ও অ্যালার্ট (Safe Zone)</div>
+              <div class="card-sub" data-i18n="geoCardSub">নির্দিষ্ট এলাকার বাইরে ফোন গেলে রিয়েল-টাইমে এডমিনকে অ্যালার্ট পাঠাবে</div>
+            </div>
+            <span id="geoCardStatusPill" class="pill">OFF</span>
+          </div>
+
+          <div id="geoStatusSummary" class="card-sub" style="font-family:monospace;">Geofence inactive — click map or use Phone GPS to configure</div>
+
+          <label class="toggle-row" style="display:flex; align-items:center; gap:8px; cursor:pointer; font-size:0.88rem; margin:4px 0;">
+            <input id="geoEnableChk" type="checkbox" style="width:18px; height:18px; accent-color:var(--emerald);" />
+            <span data-i18n="geoEnableLbl">জিওফেন্স অ্যালার্ট চালু রাখুন</span>
+          </label>
+
+          <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(170px, 1fr)); gap:10px;">
+            <div>
+              <label class="card-sub" for="geoZoneNameInput">Zone Name</label>
+              <input id="geoZoneNameInput" type="text" placeholder="Safe Zone / Showroom" style="width:100%; margin-top:4px;" />
+            </div>
+            <div>
+              <label class="card-sub" for="geoRadiusInput">Radius (meters)</label>
+              <input id="geoRadiusInput" type="number" min="50" max="100000" value="500" style="width:100%; margin-top:4px;" />
+            </div>
+            <div>
+              <label class="card-sub" for="geoLatInput">Center Latitude</label>
+              <input id="geoLatInput" type="number" step="0.00001" placeholder="23.81030" style="width:100%; margin-top:4px;" />
+            </div>
+            <div>
+              <label class="card-sub" for="geoLonInput">Center Longitude</label>
+              <input id="geoLonInput" type="number" step="0.00001" placeholder="90.41250" style="width:100%; margin-top:4px;" />
+            </div>
+          </div>
+
+          <div class="btn-row" style="margin-top:4px;">
+            <button type="button" class="cyan-btn" onclick="setGeoRadiusPreset(200)">200m</button>
+            <button type="button" class="cyan-btn" onclick="setGeoRadiusPreset(500)">500m</button>
+            <button type="button" class="cyan-btn" onclick="setGeoRadiusPreset(1000)">1km</button>
+            <button type="button" class="cyan-btn" onclick="setGeoRadiusPreset(3000)">3km</button>
+          </div>
+
+          <div class="btn-row">
+            <button type="button" class="cyan-btn" onclick="fillGeofenceFromPhone()" data-i18n="btnGeoPhoneGps">📍 ফোনের GPS বসান</button>
+            <button type="button" class="primary" onclick="saveGeofenceFromCloud()" data-i18n="btnGeoSave">🛡️ জিওফেন্স সেভ</button>
+            <button type="button" class="danger" onclick="clearGeofenceAlerts()" data-i18n="btnGeoClear">অ্যালার্ট মুছুন</button>
+          </div>
+
+          <div class="card-title" style="font-size:0.9rem; margin-top:4px;" data-i18n="geoAlertsTitle">🚨 জিওফেন্স ব্রেচ অ্যালার্ট হিস্ট্রি</div>
+          <div id="geoAlertList" class="rec-list"></div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <div>
+              <div class="card-title" data-i18n="ipSearchTitle">IP নাম্বার সার্চ (IP Geolocation)</div>
+              <div class="card-sub" data-i18n="ipSearchSub">যেকোনো IPv4/IPv6 এড্রেস লিখে দেশ, শহর, ISP, ASN ও ম্যাপের পিন দেখুন</div>
+            </div>
+          </div>
+
+          <div class="btn-row" style="align-items:stretch;">
+            <input id="ipSearchInput" type="search" placeholder="8.8.8.8 অথবা 103.x.x.x" style="flex:1; min-width:210px;" onkeydown="if(event.key==='Enter') searchIpNow()" />
+            <button type="button" class="primary" onclick="searchIpNow()" data-i18n="btnSearchIp">🔍 IP খুঁজুন</button>
+            <button type="button" class="cyan-btn" onclick="searchPhonePublicIp()" data-i18n="btnPhonePublicIp">📱 ফোনের Public IP</button>
+            <button type="button" class="cyan-btn" onclick="searchIpNow('self')" data-i18n="btnMyIp">🌐 আমার IP</button>
+          </div>
+          <div id="ipSearchResult" class="diag-grid"></div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <div>
+              <div class="card-title" data-i18n="simSearchTitle">সিম ও নাম্বার সার্চ</div>
+              <div class="card-sub" data-i18n="simSearchSub">ফোন নাম্বার বা অপারেটর লিখে অপারেটর/দেশ এবং সংযুক্ত ফোনের সিম কার্ড তথ্য খুঁজুন</div>
+            </div>
+          </div>
+
+          <div class="btn-row" style="align-items:stretch;">
+            <input id="simSearchInput" type="search" placeholder="+88017... / 018... / Grameenphone" style="flex:1; min-width:210px;" onkeydown="if(event.key==='Enter') searchSimNow()" />
+            <button type="button" class="primary" onclick="searchSimNow()" data-i18n="btnSearchSim">🔍 সিম / নাম্বার খুঁজুন</button>
+          </div>
+          <div id="simSearchResult" class="rec-list"></div>
+
+          <div class="card-title" style="font-size:0.95rem; margin-top:4px;" data-i18n="activeSimsTitle">📱 ফোনের সক্রিয় সিম ও নেটওয়ার্ক</div>
+          <div id="deviceSimList" class="diag-grid"></div>
+        </div>
+      </section>
+
+      <!-- TAB 5: Admin Panel -->
+      <section id="tab-admin" class="tab-pane">
+        <div class="card">
+          <div class="card-head">
+            <div>
+              <div class="card-title" data-i18n="admTitle">ড্রয়েডলিংক এডমিন প্যানেল ও আন-ইনস্টল সুরক্ষা</div>
+              <div class="card-sub" data-i18n="admSub">ক্লাউড থেকে Device Admin আন-ইনস্টল গার্ড, রিমোট স্ক্রিন লক ও সেশন কন্ট্রোল</div>
+            </div>
+            <span id="admOverallBadge" class="pill">Checking...</span>
+          </div>
+
+          <div class="diag-grid">
+            <div class="diag-item">
+              <span class="diag-label" data-i18n="admStatAdmin">Device Admin সুরক্ষা</span>
+              <span id="admPillAdmin" class="pill">--</span>
+            </div>
+            <div class="diag-item">
+              <span class="diag-label" data-i18n="admStatUninstall">আন-ইনস্টল গার্ড</span>
+              <span id="admPillUninstall" class="pill">--</span>
+            </div>
+            <div class="diag-item">
+              <span class="diag-label" data-i18n="admStatOwner">Enterprise Device Owner</span>
+              <span id="admPillOwner" class="pill">--</span>
+            </div>
+            <div class="diag-item">
+              <span class="diag-label" data-i18n="admStatReset">ফ্যাক্টরি রিসেট লক</span>
+              <span id="admPillReset" class="pill">--</span>
+            </div>
+            <div class="diag-item">
+              <span class="diag-label" data-i18n="admStatAntiBypass">Anti-Bypass EMI লক</span>
+              <span id="admPillAntiBypass" class="pill">--</span>
+            </div>
+          </div>
+
+          <div class="btn-row">
+            <button class="primary" onclick="sendCloudCommand({type:'admin_activate_prompt'})" data-i18n="admBtnActivate">🛡️ ফোনে Device Admin চালু করুন</button>
+            <button class="cyan-btn" onclick="sendCloudCommand({type:'admin_lock'})" data-i18n="admBtnLock">📱 ফোন স্ক্রিন লক করুন</button>
+            <button class="cyan-btn" onclick="sendCloudCommand({type:'admin_restart_host'})" data-i18n="admBtnRestartHost">🔄 হোস্ট রিফ্রেশ</button>
+            <button class="cyan-btn" onclick="sendCloudCommand({type:'admin_sync_now'})" data-i18n="admBtnSyncNow">☁️ রেকর্ড সিঙ্ক</button>
+            <button class="danger" onclick="sendCloudCommand({type:'admin_stop_all'})" data-i18n="admBtnStopAll">🛑 সব সেশন বন্ধ</button>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <div>
+              <div class="card-title" data-i18n="admEmiTitle">কিস্তি (EMI) অটো-লক ও কাস্টম পেমেন্ট স্ক্রিন (Kiosk Lock)</div>
+              <div class="card-sub" data-i18n="admEmiSub">গ্রাহকের নাম, IMEI ও কিস্তির তারিখ যুক্ত করুন — তারিখ পার হলে ফোন অটো লক হয়ে বকেয়া পেমেন্ট দেখাবে (শুধু জরুরি কল), টাকা পরিশোধ করলে প্যানেল থেকেই অটো আনলক হবে</div>
+            </div>
+            <span id="emiStatusPill" class="pill">--</span>
+          </div>
+
+          <label style="display:flex; align-items:center; gap:10px; font-size:0.9rem; font-weight:600; cursor:pointer;">
+            <input id="emiEnabledCheckbox" type="checkbox" style="width:18px; height:18px; accent-color:var(--emerald);" />
+            <span data-i18n="admEmiEnableLbl">কিস্তির তারিখ পার হলে অটো-লক চালু রাখুন</span>
+          </label>
+
+          <div class="diag-grid" style="grid-template-columns:repeat(auto-fit, minmax(210px, 1fr));">
+            <input id="emiCustomerInput" type="text" maxlength="80" placeholder="গ্রাহকের নাম (Customer Name)" />
+            <input id="emiImeiInput" type="text" maxlength="32" placeholder="ফোনের IMEI নাম্বার" />
+            <input id="emiDueDateInput" type="date" title="Due Date (YYYY-MM-DD)" />
+            <input id="emiDueAmountInput" type="text" maxlength="48" placeholder="বকেয়া পরিমাণ (যেমন: 5,500 BDT)" />
+            <input id="emiSupportPhoneInput" type="tel" maxlength="32" placeholder="বিক্রেতার যোগাযোগ নাম্বার" />
+            <input id="emiPaymentInput" type="text" maxlength="240" placeholder="পেমেন্ট তথ্য (bKash / Nagad / Bank)" />
+          </div>
+
+          <div class="btn-row">
+            <button type="button" class="cyan-btn" onclick="saveEmiConfigCloud()" data-i18n="admEmiSaveBtn">💾 কিস্তি তথ্য সেভ</button>
+            <button type="button" class="danger" onclick="lockEmiKioskCloud()" data-i18n="admEmiLockBtn">🔒 এখনই Kiosk লক</button>
+            <button type="button" class="primary" onclick="markEmiPaidCloud()" data-i18n="admEmiPaidBtn">✅ টাকা পরিশোধ ও অটো-আনলক</button>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <div>
+              <div class="card-title" data-i18n="admEntTitle">Enterprise Device Owner (রিসেট ও আন-ইনস্টল স্থায়ী লক)</div>
+              <div class="card-sub" data-i18n="admEntSub">ফ্যাক্টরি রিসেট ব্লক ও স্থায়ী আন-ইনস্টল লকের জন্য ফোনে এন্টারপ্রাইজ Device Owner প্রয়োজন</div>
+            </div>
+          </div>
+
+          <div class="btn-row">
+            <button class="cyan-btn" onclick="sendCloudCommand({type:'admin_uninstall_block', blocked:true})" data-i18n="admBtnUninstallLockOn">🔒 আন-ইনস্টল লক (ON)</button>
+            <button onclick="sendCloudCommand({type:'admin_uninstall_block', blocked:false})" data-i18n="admBtnUninstallLockOff">🔓 আন-ইনস্টল আনলক</button>
+            <button class="cyan-btn" onclick="sendCloudCommand({type:'admin_reset_block', blocked:true})" data-i18n="admBtnResetLockOn">🔐 ফ্যাক্টরি রিসেট লক (ON)</button>
+            <button onclick="sendCloudCommand({type:'admin_reset_block', blocked:false})" data-i18n="admBtnResetLockOff">🔓 রিসেট লক বন্ধ</button>
+            <button class="primary" onclick="sendCloudCommand({type:'admin_anti_bypass', enabled:true})" data-i18n="admBtnAntiBypassOn">🛡️ Anti-Bypass Lock (ON)</button>
+            <button onclick="sendCloudCommand({type:'admin_anti_bypass', enabled:false})" data-i18n="admBtnAntiBypassOff">🔓 Anti-Bypass (OFF)</button>
+          </div>
+
+          <div class="btn-row" style="align-items:stretch;">
+            <input id="admLockNoticeInput" type="text" maxlength="120" placeholder="লক স্ক্রিন সতর্কবার্তা লিখুন (যেমন: কিস্তি পরিশোধ না করা পর্যন্ত লক থাকবে)" style="flex:1; min-width:220px;" />
+            <button type="button" class="cyan-btn" onclick="applyCloudLockNotice()" data-i18n="admBtnApplyNotice">লক স্ক্রিনে দেখান</button>
+          </div>
+
+          <div style="background:var(--card); border:1px solid var(--border); border-radius:12px; padding:14px; display:flex; flex-direction:column; gap:8px;">
+            <div class="card-sub" style="color:#fde68a; line-height:1.55;" data-i18n="admOsNote">
+              কিস্তি/EMI ফোনের আসল পদ্ধতি: বিক্রির আগে ফোনের IMEI Google Android Enterprise Zero-Touch বা Samsung Knox Guard-এ যুক্ত থাকলে রিসেটের পরও অ্যাপ অটো ইনস্টল হয়ে Device Owner লক হয়ে যায়। আর নতুন রিসেট করা ফোনের ওয়েলকাম স্ক্রিনে ৬ বার ট্যাপ করে DroidLink অ্যাপের এডমিন ট্যাবের Enterprise QR স্ক্যান করেও Anti-Bypass (Reset/SafeBoot/ADB/Uninstall ব্লক) চালু করা যায়।
+            </div>
+            <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
+              <code id="admProvisionCmd" style="font-family:monospace; font-size:0.82rem; color:var(--emerald); word-break:break-all; flex:1;">adb shell dpm set-device-owner com.aistudio.droidlink.qrxmvt/com.example.service.DroidLinkDeviceAdminReceiver</code>
+              <button type="button" onclick="copyProvisionCmd()" data-i18n="admBtnCopyCmd">কমান্ড কপি</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <div>
+              <div class="card-title" data-i18n="admAuditTitle">এডমিন অ্যাক্টিভিটি লগ</div>
+              <div class="card-sub" data-i18n="admAuditSub">ডিভাইস এডমিন, লক ও রিমোট কন্ট্রোল ইভেন্টসমূহ</div>
+            </div>
+          </div>
+          <div id="admAuditList" class="rec-list"></div>
+        </div>
+      </section>
     </main>
   </div>
 
@@ -559,6 +843,9 @@
         <input id="authEmail" type="email" placeholder="example@gmail.com" autocomplete="email" required />
         <input id="authPassword" type="password" placeholder="Password (কমপক্ষে ৬ অক্ষর)" autocomplete="current-password" required />
         <div id="authError" class="auth-error"></div>
+        <div id="authQuickSwitchWrap" style="display:none;">
+          <button type="button" class="cyan-btn" id="authQuickSwitchBtn" onclick="quickSwitchAndSubmit()" style="width:100%;"></button>
+        </div>
         <button type="submit" class="primary" id="authSubmitBtn" data-i18n="authBtnLogin">লগইন করুন</button>
       </form>
     </div>
@@ -630,7 +917,63 @@
         tileMicDesc: 'টু-ওয়ে অডিও এক্সচেঞ্জ ও কল রেকর্ডিং শুনুন',
         btnMatchPin: 'PIN মেলান',
         btnCopyOrigin: 'URL কপি',
-        btnCheckConn: '↻ সংযোগ দেখুন'
+        btnCheckConn: '↻ সংযোগ দেখুন',
+        tabAdmin: '🛡️ এডমিন প্যানেল',
+        btnInstallPwa: '📲 অ্যাপ ইনস্টল',
+        admTitle: 'ড্রয়েডলিংক এডমিন প্যানেল ও আন-ইনস্টল সুরক্ষা',
+        admSub: 'ক্লাউড থেকে Device Admin আন-ইনস্টল গার্ড, রিমোট স্ক্রিন লক ও সেশন কন্ট্রোল',
+        admStatAdmin: 'Device Admin সুরক্ষা',
+        admStatUninstall: 'আন-ইনস্টল গার্ড',
+        admStatOwner: 'Enterprise Device Owner',
+        admStatReset: 'ফ্যাক্টরি রিসেট লক',
+        admStatAntiBypass: 'Anti-Bypass EMI লক',
+        admBtnActivate: '🛡️ ফোনে Device Admin চালু করুন',
+        admBtnLock: '📱 ফোন স্ক্রিন লক করুন',
+        admBtnRestartHost: '🔄 হোস্ট রিফ্রেশ',
+        admBtnSyncNow: '☁️ রেকর্ড সিঙ্ক',
+        admBtnStopAll: '🛑 সব সেশন বন্ধ',
+        admEntTitle: 'Enterprise Device Owner (রিসেট ও আন-ইনস্টল স্থায়ী লক)',
+        admEntSub: 'ফ্যাক্টরি রিসেট ব্লক ও স্থায়ী আন-ইনস্টল লকের জন্য ফোনে এন্টারপ্রাইজ Device Owner প্রয়োজন',
+        admBtnUninstallLockOn: '🔒 আন-ইনস্টল লক (ON)',
+        admBtnUninstallLockOff: '🔓 আন-ইনস্টল আনলক',
+        admBtnResetLockOn: '🔐 ফ্যাক্টরি রিসেট লক (ON)',
+        admBtnResetLockOff: '🔓 রিসেট লক বন্ধ',
+        admBtnAntiBypassOn: '🛡️ Anti-Bypass Lock (ON)',
+        admBtnAntiBypassOff: '🔓 Anti-Bypass (OFF)',
+        admBtnApplyNotice: 'লক স্ক্রিনে দেখান',
+        admOsNote: 'কিস্তি/EMI ফোনের আসল পদ্ধতি: বিক্রির আগে ফোনের IMEI Google Android Enterprise Zero-Touch বা Samsung Knox Guard-এ যুক্ত থাকলে রিসেটের পরও অ্যাপ অটো ইনস্টল হয়ে Device Owner লক হয়ে যায়। আর নতুন রিসেট করা ফোনের ওয়েলকাম স্ক্রিনে ৬ বার ট্যাপ করে DroidLink অ্যাপের এডমিন ট্যাবের Enterprise QR স্ক্যান করেও Anti-Bypass (Reset/SafeBoot/ADB/Uninstall ব্লক) চালু করা যায়।',
+        admBtnCopyCmd: 'কমান্ড কপি',
+        admAuditTitle: 'এডমিন অ্যাক্টিভিটি লগ',
+        admAuditSub: 'ডিভাইস এডমিন, লক ও রিমোট কন্ট্রোল ইভেন্টসমূহ',
+        admEmiTitle: 'কিস্তি (EMI) অটো-লক ও কাস্টম পেমেন্ট স্ক্রিন (Kiosk Lock)',
+        admEmiSub: 'গ্রাহকের নাম, IMEI ও কিস্তির তারিখ যুক্ত করুন — তারিখ পার হলে ফোন অটো লক হয়ে বকেয়া পেমেন্ট দেখাবে (শুধু জরুরি কল), টাকা পরিশোধ করলে প্যানেল থেকেই অটো আনলক হবে',
+        admEmiEnableLbl: 'কিস্তির তারিখ পার হলে অটো-লক চালু রাখুন',
+        admEmiSaveBtn: '💾 কিস্তি তথ্য সেভ',
+        admEmiLockBtn: '🔒 এখনই Kiosk লক',
+        admEmiPaidBtn: '✅ টাকা পরিশোধ ও অটো-আনলক',
+        tabMap: '🗺️ IP, সিম ও ম্যাপ',
+        mapTitle: 'লাইভ ডিভাইস ম্যাপ ও লোকেশন',
+        mapSub: 'মোবাইলের GPS, সিম নেটওয়ার্ক এবং Public IP লোকেশন ম্যাপে দেখুন',
+        btnRefreshLoc: '📍 লোকেশন ও IP রিফ্রেশ',
+        btnFocusDevice: '🎯 ফোনে ফোকাস',
+        btnOpenGmaps: '🗺️ Google Maps-এ দেখুন',
+        ipSearchTitle: 'IP নাম্বার সার্চ (IP Geolocation)',
+        ipSearchSub: 'যেকোনো IPv4/IPv6 এড্রেস লিখে দেশ, শহর, ISP, ASN ও ম্যাপের পিন দেখুন',
+        btnSearchIp: '🔍 IP খুঁজুন',
+        btnPhonePublicIp: '📱 ফোনের Public IP',
+        btnMyIp: '🌐 আমার IP',
+        simSearchTitle: 'সিম ও নাম্বার সার্চ',
+        simSearchSub: 'ফোন নাম্বার বা অপারেটর লিখে অপারেটর/দেশ এবং সংযুক্ত ফোনের সিম কার্ড তথ্য খুঁজুন',
+        btnSearchSim: '🔍 সিম / নাম্বার খুঁজুন',
+        activeSimsTitle: '📱 ফোনের সক্রিয় সিম ও নেটওয়ার্ক',
+        geoMapClickHint: 'টিপস: ম্যাপের যেকোনো জায়গায় ক্লিক করে জিওফেন্স কেন্দ্র সেট করতে পারবেন',
+        geoCardTitle: '🛡️ জিওফেন্সিং ও অ্যালার্ট (Safe Zone)',
+        geoCardSub: 'নির্দিষ্ট এলাকার বাইরে ফোন গেলে রিয়েল-টাইমে এডমিনকে অ্যালার্ট পাঠাবে',
+        geoEnableLbl: 'জিওফেন্স অ্যালার্ট চালু রাখুন',
+        btnGeoPhoneGps: '📍 ফোনের GPS বসান',
+        btnGeoSave: '🛡️ জিওফেন্স সেভ',
+        btnGeoClear: 'অ্যালার্ট মুছুন',
+        geoAlertsTitle: '🚨 জিওফেন্স ব্রেচ অ্যালার্ট হিস্ট্রি'
       },
       en: {
         tabPair: 'QR Connect & Account',
@@ -694,14 +1037,70 @@
         tileMicDesc: 'Two-way live audio exchange & call recordings',
         btnMatchPin: 'Match PIN',
         btnCopyOrigin: 'Copy URL',
-        btnCheckConn: '↻ Check Status'
+        btnCheckConn: '↻ Check Status',
+        tabAdmin: '🛡️ Admin Panel',
+        btnInstallPwa: '📲 Install App',
+        admTitle: 'DroidLink Admin Panel & Uninstall Guard',
+        admSub: 'Cloud Device Admin uninstall guard, remote lock & session controls',
+        admStatAdmin: 'Device Admin Protection',
+        admStatUninstall: 'Uninstall Guard',
+        admStatOwner: 'Enterprise Device Owner',
+        admStatReset: 'Factory Reset Lock',
+        admStatAntiBypass: 'Anti-Bypass EMI Lock',
+        admBtnActivate: '🛡️ Prompt Device Admin on Phone',
+        admBtnLock: '📱 Lock Screen Now',
+        admBtnRestartHost: '🔄 Refresh Host',
+        admBtnSyncNow: '☁️ Sync Recordings',
+        admBtnStopAll: '🛑 Stop All Sessions',
+        admEntTitle: 'Enterprise Device Owner (Reset & Uninstall Lock)',
+        admEntSub: 'Provision Enterprise Device Owner on a freshly reset phone for OS-level reset & uninstall lock',
+        admBtnUninstallLockOn: '🔒 Uninstall Lock (ON)',
+        admBtnUninstallLockOff: '🔓 Unlock Uninstall',
+        admBtnResetLockOn: '🔐 Factory Reset Lock (ON)',
+        admBtnResetLockOff: '🔓 Clear Reset Lock',
+        admBtnAntiBypassOn: '🛡️ Anti-Bypass Lock (ON)',
+        admBtnAntiBypassOff: '🔓 Anti-Bypass (OFF)',
+        admBtnApplyNotice: 'Apply Notice',
+        admOsNote: 'How EMI / Installment Locks Survive Reset: Before sale, sellers bind the device IMEI via Google Android Enterprise Zero-Touch or Samsung Knox Guard so Android auto-installs the Device Owner app after any hardware wipe. For already-reset phones, tap the Android Welcome screen 6 times and scan DroidLink\'s Enterprise Setup QR in the mobile Admin tab to lock Reset, Safe Boot, ADB, and Uninstall.',
+        admBtnCopyCmd: 'Copy Command',
+        admAuditTitle: 'Admin Activity Audit Log',
+        admAuditSub: 'Device Admin, screen lock & host control history',
+        admEmiTitle: 'EMI Auto-Lock & Kiosk Payment Screen',
+        admEmiSub: 'Set customer name, IMEI & due date — auto-locks full screen when overdue (Emergency Call only) and auto-unlocks once marked Paid',
+        admEmiEnableLbl: 'Enable automatic Kiosk lock after due date passes',
+        admEmiSaveBtn: '💾 Save EMI Config',
+        admEmiLockBtn: '🔒 Lock Kiosk Now',
+        admEmiPaidBtn: '✅ Mark Paid & Auto-Unlock',
+        tabMap: '🗺️ IP, SIM & Map',
+        mapTitle: 'Live Device Map & Location',
+        mapSub: 'View mobile GPS, active SIM cards, and Public IP geolocation on map',
+        btnRefreshLoc: '📍 Refresh GPS & IP',
+        btnFocusDevice: '🎯 Focus Phone',
+        btnOpenGmaps: '🗺️ Open Google Maps',
+        ipSearchTitle: 'IP Address Search (Geolocation)',
+        ipSearchSub: 'Lookup country, city, ISP, ASN & map coordinates for any IPv4/IPv6',
+        btnSearchIp: '🔍 Search IP',
+        btnPhonePublicIp: '📱 Phone Public IP',
+        btnMyIp: '🌐 My IP',
+        simSearchTitle: 'SIM & Number Search',
+        simSearchSub: 'Identify operator/country by phone prefix and inspect paired device SIM slots',
+        btnSearchSim: '🔍 Search SIM / Number',
+        activeSimsTitle: '📱 Active Phone SIM Slots & Network',
+        geoMapClickHint: 'Tip: Click anywhere on the map to set the Geofence center coordinates',
+        geoCardTitle: '🛡️ Geofencing & Admin Alerts (Safe Zone)',
+        geoCardSub: 'Alerts the Admin immediately if the device moves outside the Safe Zone',
+        geoEnableLbl: 'Enable Geofence Breach Alerts',
+        btnGeoPhoneGps: '📍 Use Phone GPS',
+        btnGeoSave: '🛡️ Save Geofence',
+        btnGeoClear: 'Clear Alerts',
+        geoAlertsTitle: '🚨 Geofence Alert History'
       }
     };
 
-    const TOKEN_STORAGE_KEY = 'droidlink_auth_token';
     let lang = 'bn';
     let authMode = 'login';
-    let authToken = localStorage.getItem(TOKEN_STORAGE_KEY) || '';
+    let authToken = '';
+    let pendingQuickMode = '';
     let dragStart = null;
     let allRecordings = [];
     let lastRttMs = null;
@@ -738,10 +1137,13 @@
 
     function setAuthMode(mode) {
       authMode = mode;
+      pendingQuickMode = '';
       document.getElementById('tabBtnLogin').classList.toggle('active', mode === 'login');
       document.getElementById('tabBtnRegister').classList.toggle('active', mode === 'register');
       document.getElementById('authName').style.display = mode === 'register' ? 'block' : 'none';
       document.getElementById('authError').textContent = '';
+      const wrap = document.getElementById('authQuickSwitchWrap');
+      if (wrap) wrap.style.display = 'none';
       applyLang();
     }
     applyLang();
@@ -764,12 +1166,36 @@
       document.querySelectorAll('.nav-btn').forEach(b => b.classList.remove('active'));
       document.getElementById('tab-' + name).classList.add('active');
       if (btn) btn.classList.add('active');
+      if (name === 'map') {
+        initTrackerMap();
+        setTimeout(() => { if (trackerMap) trackerMap.invalidateSize(); }, 90);
+      }
+    }
+
+    function showQuickSwitchAction(targetMode, label) {
+      pendingQuickMode = targetMode;
+      const wrap = document.getElementById('authQuickSwitchWrap');
+      const btn = document.getElementById('authQuickSwitchBtn');
+      if (wrap && btn) {
+        btn.textContent = label;
+        wrap.style.display = 'block';
+      }
+    }
+
+    async function quickSwitchAndSubmit() {
+      const target = pendingQuickMode || 'register';
+      setAuthMode(target);
+      await submitAuth();
     }
 
     async function submitAuth(e) {
-      e.preventDefault();
+      if (e && e.preventDefault) e.preventDefault();
       const errEl = document.getElementById('authError');
+      const quickWrap = document.getElementById('authQuickSwitchWrap');
       errEl.textContent = '';
+      if (quickWrap) quickWrap.style.display = 'none';
+      pendingQuickMode = '';
+
       const payload = {
         name: document.getElementById('authName').value.trim(),
         email: document.getElementById('authEmail').value.trim(),
@@ -777,16 +1203,40 @@
       };
       const res = await fetch(`/api/auth?action=${authMode}`, {
         method: 'POST',
+        credentials: 'same-origin',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload)
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        errEl.textContent = data.error || 'Authentication failed';
+        if (data.errorCode === 'ACCOUNT_NOT_FOUND') {
+          errEl.textContent = lang === 'bn'
+            ? (data.storageMode === 'memory'
+                ? 'এই Gmail-এ এখনো একাউন্ট তৈরি হয়নি বা সার্ভার রিস্টার্ট হয়েছে। নিচের বাটনে চাপ দিয়ে এই Gmail ও পাসওয়ার্ড দিয়ে এখনই প্রবেশ করুন।'
+                : 'এই Gmail-এ এখনো কোনো একাউন্ট নেই। নিচের বাটনে চাপ দিয়ে নতুন একাউন্ট তৈরি করুন।')
+            : (data.error || 'No account found for this Gmail — create your account below.');
+          showQuickSwitchAction(
+            'register',
+            lang === 'bn' ? '✨ এই Gmail দিয়ে নতুন একাউন্ট তৈরি করে প্রবেশ করুন' : '✨ Create Account & Sign In Now'
+          );
+        } else if (data.errorCode === 'WRONG_PASSWORD') {
+          errEl.textContent = lang === 'bn'
+            ? 'পাসওয়ার্ড মেলেনি — অনুগ্রহ করে সঠিক পাসওয়ার্ড দিয়ে আবার চেষ্টা করুন।'
+            : 'Incorrect password for this Gmail. Please check your password.';
+        } else if (data.errorCode === 'ACCOUNT_EXISTS') {
+          errEl.textContent = lang === 'bn'
+            ? 'এই Gmail-এ আগে থেকেই একাউন্ট তৈরি করা আছে। নিচের বাটনে ক্লিক করে লগইন করুন।'
+            : 'An account already exists for this Gmail — switch to Login.';
+          showQuickSwitchAction(
+            'login',
+            lang === 'bn' ? '🔑 লগইন ট্যাবে গিয়ে প্রবেশ করুন' : '🔑 Log In with Existing Account'
+          );
+        } else {
+          errEl.textContent = data.error || (lang === 'bn' ? 'লগইন সম্পন্ন হয়নি' : 'Authentication failed');
+        }
         return;
       }
       authToken = data.token || '';
-      if (authToken) localStorage.setItem(TOKEN_STORAGE_KEY, authToken);
       onSignedIn(data);
     }
 
@@ -838,7 +1288,6 @@
       }
       if (data.token) {
         authToken = data.token;
-        localStorage.setItem(TOKEN_STORAGE_KEY, authToken);
       }
       document.getElementById('qrPairCode').textContent = data.pairCode || cleaned;
       input.value = data.pairCode || cleaned;
@@ -857,9 +1306,8 @@
 
     async function logout() {
       closeAllPeers();
-      await fetch('/api/auth?action=logout', { method: 'POST', headers: authHeaders() }).catch(() => {});
+      await fetch('/api/auth?action=logout', { method: 'POST', credentials: 'same-origin', headers: authHeaders() }).catch(() => {});
       authToken = '';
-      localStorage.removeItem(TOKEN_STORAGE_KEY);
       document.getElementById('logoutBtn').style.display = 'none';
       document.getElementById('authModal').classList.add('visible');
     }
@@ -871,17 +1319,247 @@
       }
       const res = await fetch('/api/control', {
         method: 'POST',
+        credentials: 'same-origin',
         headers: authHeaders(),
         body: JSON.stringify(payload)
       });
       if (res.status === 401) {
         authToken = '';
-        localStorage.removeItem(TOKEN_STORAGE_KEY);
         document.getElementById('authModal').classList.add('visible');
         return;
       }
       const data = await res.json().catch(() => ({}));
       if (data.message) showToast(data.message);
+    }
+
+    function inferApprovalAction(ev) {
+      if (!ev) return '';
+      if (/approve Screen Share|Screen projection failed|Screen share consent|to allow Screen Share/i.test(ev)) return 'screen';
+      if (/blocked.*Mic|Mic blocked|to start Mic/i.test(ev)) return 'mic';
+      if (/blocked.*Camera|Camera blocked|to start Camera/i.test(ev)) return 'camera';
+      if (/blocked.*Recording|Recording blocked|to start Recording/i.test(ev)) return 'rec';
+      if (/Activate Device Admin/i.test(ev)) return 'admin';
+      return '';
+    }
+
+    function updateActionButtons(actionType, showA11yFallback) {
+      const actionsRow = document.getElementById('liveEventActions');
+      const approveLink = document.getElementById('approveScreenLink');
+      const a11yBtn = document.getElementById('openA11yBtn');
+      if (!actionsRow || !approveLink || !a11yBtn) return;
+
+      const meta = {
+        screen: {
+          href: 'droidlink://action/screen',
+          bn: '📲 ফোনে স্ক্রিন শেয়ার অনুমোদন খুলুন',
+          en: '📲 Approve Screen Share Now'
+        },
+        mic: {
+          href: 'droidlink://action/mic',
+          bn: '🎙️ ফোনে মাইক্রোফোন চালু করুন',
+          en: '🎙️ Start Mic on Phone'
+        },
+        camera: {
+          href: 'droidlink://action/camera',
+          bn: '📷 ফোনে ক্যামেরা চালু করুন',
+          en: '📷 Start Camera on Phone'
+        },
+        rec: {
+          href: 'droidlink://action/rec',
+          bn: '⏺️ ফোনে কল রেকর্ডার চালু করুন',
+          en: '⏺️ Start Recorder on Phone'
+        },
+        admin: {
+          href: 'droidlink://action/admin',
+          bn: '🛡️ ফোনে Device Admin চালু করুন',
+          en: '🛡️ Activate Device Admin on Phone'
+        }
+      }[actionType] || null;
+
+      if (meta) {
+        approveLink.href = meta.href;
+        approveLink.textContent = lang === 'bn' ? meta.bn : meta.en;
+        approveLink.style.display = 'inline-flex';
+      } else {
+        approveLink.style.display = 'none';
+      }
+      a11yBtn.style.display = showA11yFallback ? 'inline-block' : 'none';
+      a11yBtn.textContent = lang === 'bn' ? '⚙️ Accessibility চালু করুন' : '⚙️ Enable Accessibility';
+      actionsRow.style.display = (meta || showA11yFallback) ? 'flex' : 'none';
+    }
+
+    function formatDeviceEvent(ev) {
+      if (!ev) return '';
+      if (lang !== 'bn') return ev;
+      if (/Tap DroidLink notification on phone to approve Screen Share/i.test(ev) ||
+          /Tap.*notification.*Screen Share/i.test(ev) ||
+          /Tap Approve Screen Share/i.test(ev)) {
+        return 'ফোনের উপরের DroidLink নোটিফিকেশনে ট্যাপ করে স্ক্রিন শেয়ার অনুমোদন দিন (অথবা ফোনের ব্রাউজার হলে নিচের "স্ক্রিন শেয়ার অনুমোদন খুলুন" বাটনে চাপ দিন)।';
+      }
+      if (/Must register a callback/i.test(ev) || /Screen projection failed/i.test(ev)) {
+        return 'স্ক্রিন শেয়ার শুরু করতে সমস্যা হয়েছে — নিচের "স্ক্রিন শেয়ার অনুমোদন খুলুন" বাটনে চাপ দিয়ে আবার চেষ্টা করুন।';
+      }
+      if (/blocked.*Camera|Camera blocked|to start Camera/i.test(ev)) {
+        return 'Android 14+ ব্যাকগ্রাউন্ডে ক্যামেরা সীমাবদ্ধ করেছে — নিচের "ফোনে ক্যামেরা চালু করুন" বা ফোনের DroidLink নোটিফিকেশনে ট্যাপ করুন, অথবা Accessibility চালু করুন।';
+      }
+      if (/blocked.*Mic|Mic blocked|to start Mic/i.test(ev)) {
+        return 'Android 14+ ব্যাকগ্রাউন্ডে মাইক্রোফোন সীমাবদ্ধ করেছে — নিচের "ফোনে মাইক্রোফোন চালু করুন" বা ফোনের DroidLink নোটিফিকেশনে ট্যাপ করুন, অথবা Accessibility চালু করুন।';
+      }
+      if (/blocked.*Recording|Recording blocked|to start Recording/i.test(ev)) {
+        return 'Android 14+ ব্যাকগ্রাউন্ডে কল রেকর্ডিং সীমাবদ্ধ করেছে — নিচের "ফোনে কল রেকর্ডার চালু করুন" বা নোটিফিকেশনে ট্যাপ করুন, অথবা Accessibility চালু করুন।';
+      }
+      if (/Screen Monitor active/i.test(ev)) return 'স্ক্রিন মনিটর চালু আছে';
+      if (/Remote Mic Exchange active|Remote Mic live/i.test(ev)) return 'রিমোট মাইক্রোফোন চালু আছে';
+      if (/Camera streaming active/i.test(ev)) return 'রিমোট ক্যামেরা চালু আছে';
+      if (/WebRTC screen connected/i.test(ev)) return 'WebRTC লাইভ স্ক্রিন সংযুক্ত';
+      if (/WebRTC control connected/i.test(ev)) return 'রিমোট কন্ট্রোল সংযুক্ত';
+      if (/WebRTC camera connected/i.test(ev)) return 'WebRTC রিমোট ক্যামেরা সংযুক্ত';
+      if (/WebRTC mic connected/i.test(ev)) return 'WebRTC রিমোট মাইক্রোফোন সংযুক্ত';
+      return ev;
+    }
+
+    async function openAccessibilityOnPhone() {
+      await sendCloudCommand({ type: 'open_accessibility' });
+      if (/Android/i.test(navigator.userAgent || '')) {
+        window.location.href = 'droidlink://action/accessibility';
+      }
+    }
+
+    function copyProvisionCmd() {
+      const txt = document.getElementById('admProvisionCmd')?.textContent || '';
+      if (!txt) return;
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(txt).then(() => showToast('Copied command')).catch(() => showToast(txt));
+      } else {
+        showToast(txt);
+      }
+    }
+
+    function applyCloudLockNotice() {
+      const inp = document.getElementById('admLockNoticeInput');
+      const notice = inp ? inp.value.trim() : '';
+      sendCloudCommand({ type: 'admin_lock_notice', notice });
+    }
+
+    let lastEmiSyncKey = '';
+
+    async function saveEmiConfigCloud() {
+      const enabled = Boolean(document.getElementById('emiEnabledCheckbox')?.checked);
+      const customerName = (document.getElementById('emiCustomerInput')?.value || '').trim();
+      const imei = (document.getElementById('emiImeiInput')?.value || '').trim();
+      const dueDate = (document.getElementById('emiDueDateInput')?.value || '').trim();
+      const dueAmount = (document.getElementById('emiDueAmountInput')?.value || '').trim();
+      const paymentDetails = (document.getElementById('emiPaymentInput')?.value || '').trim();
+      const supportPhone = (document.getElementById('emiSupportPhoneInput')?.value || '').trim();
+      lastEmiSyncKey = '';
+      await sendCloudCommand({
+        type: 'admin_emi_save',
+        enabled,
+        customerName,
+        imei,
+        dueDate,
+        dueAmount,
+        paymentDetails,
+        supportPhone
+      });
+    }
+
+    async function lockEmiKioskCloud() {
+      await sendCloudCommand({ type: 'admin_emi_lock' });
+    }
+
+    async function markEmiPaidCloud() {
+      lastEmiSyncKey = '';
+      await sendCloudCommand({ type: 'admin_emi_paid' });
+    }
+
+    function renderAdminPanel(d) {
+      const setPill = (id, on, onText, offText) => {
+        const el = document.getElementById(id);
+        if (!el) return;
+        el.className = on ? 'pill live' : 'pill';
+        el.textContent = on ? onText : offText;
+      };
+      const safeD = d || {};
+      setPill('admOverallBadge', Boolean(safeD.deviceAdminActive), lang === 'bn' ? 'সুরক্ষিত' : 'PROTECTED', lang === 'bn' ? 'চালু নয়' : 'INACTIVE');
+      setPill('admPillAdmin', Boolean(safeD.deviceAdminActive), lang === 'bn' ? 'সক্রিয়' : 'ACTIVE', lang === 'bn' ? 'চালু নয়' : 'OFF');
+      setPill('admPillUninstall', Boolean(safeD.uninstallBlocked), lang === 'bn' ? 'গার্ড চালু' : 'GUARDED', lang === 'bn' ? 'খোলা' : 'OPEN');
+      setPill('admPillOwner', Boolean(safeD.deviceOwner), 'DEVICE OWNER', 'STANDARD');
+      setPill('admPillReset', Boolean(safeD.factoryResetBlocked), lang === 'bn' ? 'লক করা' : 'LOCKED', lang === 'bn' ? 'সাধারণ' : 'STANDARD');
+      setPill('admPillAntiBypass', Boolean(safeD.antiBypassLocked), lang === 'bn' ? 'সুরক্ষিত' : 'LOCKED', lang === 'bn' ? 'সাধারণ' : 'OFF');
+
+      const emiStatus = String(safeD.emiStatus || (safeD.emiEnabled ? 'ACTIVE' : 'INACTIVE')).toUpperCase();
+      const emiPill = document.getElementById('emiStatusPill');
+      if (emiPill) {
+        const isDanger = Boolean(safeD.emiLocked) || emiStatus === 'LOCKED' || emiStatus === 'OVERDUE';
+        emiPill.className = isDanger ? 'pill danger' : (emiStatus === 'PAID' || emiStatus === 'ACTIVE' ? 'pill live' : 'pill');
+        emiPill.textContent = emiStatus;
+      }
+
+      const emiKey = [
+        selectedDeviceId || '',
+        Boolean(safeD.emiEnabled),
+        safeD.emiCustomerName || '',
+        safeD.emiImei || '',
+        safeD.emiDueDate || '',
+        safeD.emiDueAmount || '',
+        safeD.emiPaymentDetails || '',
+        safeD.emiSupportPhone || ''
+      ].join('|');
+      const emiIds = [
+        'emiEnabledCheckbox',
+        'emiCustomerInput',
+        'emiImeiInput',
+        'emiDueDateInput',
+        'emiDueAmountInput',
+        'emiPaymentInput',
+        'emiSupportPhoneInput'
+      ];
+      const editingEmi = emiIds.some(id => document.activeElement && document.activeElement.id === id);
+      if (!editingEmi && emiKey !== lastEmiSyncKey) {
+        lastEmiSyncKey = emiKey;
+        const cb = document.getElementById('emiEnabledCheckbox');
+        if (cb) cb.checked = Boolean(safeD.emiEnabled);
+        const setVal = (id, v) => {
+          const el = document.getElementById(id);
+          if (el) el.value = v || '';
+        };
+        setVal('emiCustomerInput', safeD.emiCustomerName);
+        setVal('emiImeiInput', safeD.emiImei);
+        setVal('emiDueDateInput', safeD.emiDueDate);
+        setVal('emiDueAmountInput', safeD.emiDueAmount);
+        setVal('emiPaymentInput', safeD.emiPaymentDetails);
+        setVal('emiSupportPhoneInput', safeD.emiSupportPhone);
+      }
+
+      const noticeInp = document.getElementById('admLockNoticeInput');
+      if (noticeInp && document.activeElement !== noticeInp && typeof safeD.lockScreenMessage === 'string' && safeD.lockScreenMessage) {
+        noticeInp.value = safeD.lockScreenMessage;
+      }
+
+      const cmdEl = document.getElementById('admProvisionCmd');
+      if (cmdEl && safeD.enterpriseProvisionCmd) cmdEl.textContent = safeD.enterpriseProvisionCmd;
+
+      const listEl = document.getElementById('admAuditList');
+      if (!listEl) return;
+      listEl.textContent = '';
+      const logs = Array.isArray(safeD.adminAuditLogs) ? safeD.adminAuditLogs : [];
+      if (!logs.length) {
+        const empty = document.createElement('div');
+        empty.className = 'card-sub';
+        empty.textContent = lang === 'bn' ? 'এখনও কোনো এডমিন লগ নেই।' : 'No admin events logged yet.';
+        listEl.appendChild(empty);
+      } else {
+        logs.forEach(entry => {
+          const row = document.createElement('div');
+          row.className = 'rec-card';
+          row.style.padding = '10px 12px';
+          row.style.fontFamily = 'monospace';
+          row.style.fontSize = '0.82rem';
+          row.textContent = String(entry);
+          listEl.appendChild(row);
+        });
+      }
     }
 
     function selectDevice(deviceId) {
@@ -1372,10 +2050,7 @@
         const qs = selectedDeviceId ? `&deviceId=${encodeURIComponent(selectedDeviceId)}` : '';
         const res = await fetch('/api/device?action=status' + qs, { headers: authHeaders() });
         if (res.status === 401) {
-          if (authToken) {
-            authToken = '';
-            localStorage.removeItem(TOKEN_STORAGE_KEY);
-          }
+          authToken = '';
           document.getElementById('authModal').classList.add('visible');
           return;
         }
@@ -1417,20 +2092,45 @@
           const banner = document.getElementById('liveEventBanner');
           const bannerTxt = document.getElementById('liveEventText');
           const permStrip = document.getElementById('livePermStrip');
+          const actionsRow = document.getElementById('liveEventActions');
+          const approveLink = document.getElementById('approveScreenLink');
+          const a11yBtn = document.getElementById('openA11yBtn');
+
           const missing = [];
           if (d.cameraPermission === false) missing.push('Camera');
           if (d.micPermission === false) missing.push('Mic');
           if (d.accessibilityReady === false) missing.push('Accessibility');
-          const ev = (d.lastWebEvent || '').trim();
-          const isWarn = /blocked|failed|error|missing|denied|tap|enable|needed/i.test(ev) || missing.length > 0;
-          if (ev || missing.length > 0) {
-            banner.style.display = 'block';
-            banner.style.borderColor = isWarn ? 'rgba(245,158,11,0.6)' : 'rgba(0,229,163,0.4)';
-            banner.style.background = isWarn ? 'rgba(245,158,11,0.10)' : 'rgba(0,229,163,0.08)';
-            bannerTxt.style.color = isWarn ? '#fde68a' : '#6ee7b7';
-            bannerTxt.textContent = ev || ('Grant on phone: ' + missing.join(', '));
-            permStrip.textContent = missing.length ? ('Missing: ' + missing.join(' • ')) : 'All Permissions OK';
+
+          const rawEv = (d.lastWebEvent || '').trim();
+          const inferred = inferApprovalAction(rawEv);
+          const stillNeedsAction =
+            (inferred === 'screen' && !d.screenMonitoring) ||
+            (inferred === 'mic' && !d.micActive) ||
+            (inferred === 'camera' && !d.cameraStreaming) ||
+            (inferred === 'rec' && !d.callRecording);
+          const isWarnEv = /blocked|failed|error|missing|denied|tap|enable|needed|declined|approve/i.test(rawEv) &&
+            (inferred === '' || stillNeedsAction);
+          const needsA11y = d.accessibilityReady === false;
+          const showBanner = isWarnEv || missing.length > 0;
+
+          if (showBanner) {
+            banner.style.display = 'flex';
+            banner.style.borderColor = isWarnEv ? 'rgba(245,158,11,0.65)' : 'rgba(56,189,248,0.45)';
+            banner.style.background = isWarnEv ? 'rgba(245,158,11,0.10)' : 'rgba(56,189,248,0.08)';
+            bannerTxt.style.color = isWarnEv ? '#fde68a' : '#bae6fd';
+            if (isWarnEv) {
+              bannerTxt.textContent = formatDeviceEvent(rawEv);
+            } else {
+              bannerTxt.textContent = lang === 'bn'
+                ? 'রিমোট টাচ কন্ট্রোল ও অটো-লঞ্চের জন্য ফোনে বাকি পারমিশন চালু করুন: ' + missing.join(', ')
+                : 'Enable on phone for automatic remote touch & launch: ' + missing.join(', ');
+            }
+            permStrip.textContent = missing.length
+              ? ((lang === 'bn' ? 'বাকি আছে: ' : 'Missing: ') + missing.join(' • '))
+              : (lang === 'bn' ? 'সব পারমিশন ঠিক আছে' : 'All Permissions OK');
             permStrip.className = missing.length ? 'pill' : 'pill live';
+
+            updateActionButtons(stillNeedsAction ? inferred : '', needsA11y);
           } else {
             banner.style.display = 'none';
           }
@@ -1496,11 +2196,14 @@
             ['Android OS', d.androidVersion],
             ['Battery', `${d.batteryPercent}%`],
             ['Accessibility', d.accessibilityReady ? 'ACTIVE' : 'DISABLED'],
+            ['Device Admin', d.deviceAdminActive ? 'PROTECTED' : 'INACTIVE'],
             ['Mic Exchange', d.micActive ? (d.micMuted ? 'MUTED' : 'LIVE') : 'IDLE'],
             ['Speakerphone', d.speakerphoneOn ? 'ON' : 'OFF'],
             ['WebRTC Latency', lastRttMs !== null ? `${lastRttMs} ms` : '--'],
             ['Last Event', d.lastWebEvent || 'None']
           ]);
+          renderAdminPanel(d);
+          updateMapDeviceTelemetry(d);
         } else {
           connPill.className = 'pill';
           connLabel.textContent = 'Device Offline';
@@ -1512,6 +2215,8 @@
             ['Paired Fleet', `${knownDevices.length} device(s)`],
             ['Phone Host', 'Offline — Scan QR from DroidLink app']
           ]);
+          renderAdminPanel({});
+          if (d) updateMapDeviceTelemetry(d);
         }
       } catch (_e) {}
     }
@@ -1559,8 +2264,7 @@
         return;
       }
       filtered.forEach(item => {
-        const tokenQs = authToken ? `&token=${encodeURIComponent(authToken)}` : '';
-        const audioUrl = `/api/recordings?action=audio&id=${encodeURIComponent(item.id)}${tokenQs}`;
+        const audioUrl = `/api/recordings?action=audio&id=${encodeURIComponent(item.id)}`;
         const card = document.createElement('div');
         card.className = 'rec-card';
         const head = document.createElement('div');
@@ -1589,17 +2293,557 @@
       });
     }
 
-    // Boot session check
-    fetch('/api/auth', { headers: authHeaders() })
+    // PWA Service Worker & Install Prompt (PWABuilder-ready)
+    let deferredInstallPrompt = null;
+    if ('serviceWorker' in navigator) {
+      window.addEventListener('load', () => {
+        navigator.serviceWorker.register('/sw.js', { scope: '/' }).catch(() => {});
+      });
+    }
+    window.addEventListener('beforeinstallprompt', (e) => {
+      e.preventDefault();
+      deferredInstallPrompt = e;
+      const btn = document.getElementById('pwaInstallBtn');
+      if (btn) btn.style.display = 'inline-block';
+    });
+    window.addEventListener('appinstalled', () => {
+      deferredInstallPrompt = null;
+      const btn = document.getElementById('pwaInstallBtn');
+      if (btn) btn.style.display = 'none';
+      showToast(lang === 'bn' ? 'DroidLink PWA ইনস্টল সম্পন্ন হয়েছে!' : 'DroidLink App installed!');
+    });
+    async function installPwaApp() {
+      if (!deferredInstallPrompt) return;
+      deferredInstallPrompt.prompt();
+      await deferredInstallPrompt.userChoice.catch(() => {});
+      deferredInstallPrompt = null;
+      const btn = document.getElementById('pwaInstallBtn');
+      if (btn) btn.style.display = 'none';
+    }
+
+    // Apply ?tab= from PWA Shortcuts
+    (function applyShortcutTab() {
+      const tabParam = new URLSearchParams(window.location.search).get('tab');
+      if (!tabParam) return;
+      const pane = document.getElementById('tab-' + tabParam);
+      if (!pane) return;
+      const navBtns = Array.from(document.querySelectorAll('.nav-btn'));
+      const matchedBtn = navBtns.find(b => (b.getAttribute('onclick') || '').includes("'" + tabParam + "'"));
+      switchTab(tabParam, matchedBtn || null);
+    })();
+
+    // Boot session check via HttpOnly cookie
+    fetch('/api/auth', { credentials: 'same-origin', headers: authHeaders() })
       .then(r => {
-        if (r.status === 401 && authToken) {
-          authToken = '';
-          localStorage.removeItem(TOKEN_STORAGE_KEY);
-        }
+        if (r.status === 401) authToken = '';
         return r.ok ? r.json() : null;
       })
       .then(user => { if (user && user.email) onSignedIn(user); })
       .catch(() => {});
+
+    // ---------- IP Search, SIM Lookup & Live Leaflet Map ----------
+    let trackerMap = null;
+    let deviceMapMarker = null;
+    let searchMapMarker = null;
+    let gpsTrailPolyline = null;
+    let geofenceCircle = null;
+    let geofenceCenterMarker = null;
+    let lastDeviceTelemetry = null;
+    let hasAutoCenteredMap = false;
+    let lastSyncedGeoKey = '';
+    let lastHeardGeofenceAlertAt = -1;
+
+    function playGeofenceAlertBeep() {
+      try {
+        const AudioCtx = window.AudioContext || window.webkitAudioContext;
+        if (!AudioCtx) return;
+        const ctx = new AudioCtx();
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = 'triangle';
+        osc.frequency.setValueAtTime(880, ctx.currentTime);
+        osc.frequency.setValueAtTime(660, ctx.currentTime + 0.14);
+        gain.gain.setValueAtTime(0.08, ctx.currentTime);
+        gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.35);
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start();
+        osc.stop(ctx.currentTime + 0.36);
+      } catch (_e) {}
+    }
+
+    function initTrackerMap() {
+      const box = document.getElementById('trackerMap');
+      if (!box || trackerMap || typeof L === 'undefined') return;
+      trackerMap = L.map('trackerMap', { zoomControl: true }).setView([23.8103, 90.4125], 6);
+      L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+        maxZoom: 19,
+        attribution: '&copy; OpenStreetMap'
+      }).addTo(trackerMap);
+
+      trackerMap.on('click', (e) => {
+        const lat = Number(e.latlng.lat.toFixed(5));
+        const lon = Number(e.latlng.lng.toFixed(5));
+        const latInp = document.getElementById('geoLatInput');
+        const lonInp = document.getElementById('geoLonInput');
+        if (latInp) latInp.value = String(lat);
+        if (lonInp) lonInp.value = String(lon);
+        const rad = Number(document.getElementById('geoRadiusInput')?.value || 500) || 500;
+        const zone = document.getElementById('geoZoneNameInput')?.value || 'Safe Zone';
+        drawGeofenceOverlay(lat, lon, rad, zone, false, true);
+        showToast((lang === 'bn' ? 'জিওফেন্স কেন্দ্র নির্বাচিত: ' : 'Geofence center selected: ') + lat + ', ' + lon);
+      });
+
+      if (lastDeviceTelemetry) updateMapDeviceTelemetry(lastDeviceTelemetry);
+    }
+
+    function drawGeofenceOverlay(lat, lon, radiusMeters, zoneName, breached, forceShow) {
+      if (!trackerMap && typeof L !== 'undefined') initTrackerMap();
+      if (!trackerMap) return;
+      if (!forceShow && (typeof lat !== 'number' || typeof lon !== 'number' || !Number.isFinite(lat) || !Number.isFinite(lon) || (lat === 0 && lon === 0))) {
+        if (geofenceCircle) { trackerMap.removeLayer(geofenceCircle); geofenceCircle = null; }
+        if (geofenceCenterMarker) { trackerMap.removeLayer(geofenceCenterMarker); geofenceCenterMarker = null; }
+        return;
+      }
+      const stroke = breached ? '#f87171' : '#38bdf8';
+      const fill = breached ? '#ef4444' : '#38bdf8';
+      if (!geofenceCircle) {
+        geofenceCircle = L.circle([lat, lon], {
+          radius: Math.max(50, Number(radiusMeters) || 500),
+          color: stroke,
+          fillColor: fill,
+          fillOpacity: 0.14,
+          weight: 2
+        }).addTo(trackerMap);
+      } else {
+        geofenceCircle.setLatLng([lat, lon]);
+        geofenceCircle.setRadius(Math.max(50, Number(radiusMeters) || 500));
+        geofenceCircle.setStyle({ color: stroke, fillColor: fill });
+      }
+      if (!geofenceCenterMarker) {
+        geofenceCenterMarker = L.circleMarker([lat, lon], {
+          radius: 5,
+          color: stroke,
+          fillColor: '#ffffff',
+          fillOpacity: 0.9,
+          weight: 2
+        }).addTo(trackerMap);
+      } else {
+        geofenceCenterMarker.setLatLng([lat, lon]);
+        geofenceCenterMarker.setStyle({ color: stroke });
+      }
+      geofenceCenterMarker.bindPopup((zoneName || 'Safe Zone') + ' (' + Math.round(radiusMeters || 500) + 'm)');
+    }
+
+    function setDevicePin(lat, lon, titleText, fly) {
+      if (typeof lat !== 'number' || typeof lon !== 'number' || !Number.isFinite(lat) || !Number.isFinite(lon)) return;
+      if (!trackerMap && typeof L !== 'undefined') initTrackerMap();
+      if (!trackerMap) return;
+      if (!deviceMapMarker) {
+        deviceMapMarker = L.circleMarker([lat, lon], {
+          radius: 9,
+          color: '#00e5a3',
+          fillColor: '#00e5a3',
+          fillOpacity: 0.75,
+          weight: 2
+        }).addTo(trackerMap);
+      } else {
+        deviceMapMarker.setLatLng([lat, lon]);
+      }
+      deviceMapMarker.bindPopup(titleText || 'DroidLink Device');
+      if (fly) {
+        trackerMap.setView([lat, lon], 14, { animate: true });
+      }
+    }
+
+    function setSearchPin(lat, lon, titleText) {
+      if (typeof lat !== 'number' || typeof lon !== 'number' || !Number.isFinite(lat) || !Number.isFinite(lon)) return;
+      if (!trackerMap && typeof L !== 'undefined') initTrackerMap();
+      if (!trackerMap) return;
+      if (!searchMapMarker) {
+        searchMapMarker = L.circleMarker([lat, lon], {
+          radius: 9,
+          color: '#38bdf8',
+          fillColor: '#38bdf8',
+          fillOpacity: 0.75,
+          weight: 2
+        }).addTo(trackerMap);
+      } else {
+        searchMapMarker.setLatLng([lat, lon]);
+      }
+      searchMapMarker.bindPopup(titleText || 'IP Result').openPopup();
+      trackerMap.setView([lat, lon], 11, { animate: true });
+    }
+
+    function focusDevicePin() {
+      if (!lastDeviceTelemetry) {
+        showToast(lang === 'bn' ? 'ডিভাইসের লোকেশন ডেটা এখনও আসেনি' : 'Waiting for device telemetry');
+        return;
+      }
+      const d = lastDeviceTelemetry;
+      const lat = typeof d.gpsLat === 'number' ? d.gpsLat : d.ipLat;
+      const lon = typeof d.gpsLon === 'number' ? d.gpsLon : d.ipLon;
+      if (typeof lat !== 'number' || typeof lon !== 'number') {
+        showToast(lang === 'bn' ? 'GPS বা IP কো-অর্ডিনেট পাওয়া যায়নি' : 'No GPS or IP coordinates available');
+        return;
+      }
+      setDevicePin(lat, lon, `${d.deviceName || d.deviceModel || 'Phone'} (${typeof d.gpsLat === 'number' ? 'GPS' : 'IP'})`, true);
+    }
+
+    function makeDiagCell(label, val) {
+      const item = document.createElement('div');
+      item.className = 'diag-item';
+      const l = document.createElement('span');
+      l.className = 'diag-label';
+      l.textContent = label;
+      const v = document.createElement('span');
+      v.className = 'diag-val';
+      v.textContent = String(val || '--');
+      item.appendChild(l);
+      item.appendChild(v);
+      return item;
+    }
+
+    function setGeoRadiusPreset(meters) {
+      const rInp = document.getElementById('geoRadiusInput');
+      if (rInp) rInp.value = String(meters);
+      const lat = parseFloat(document.getElementById('geoLatInput')?.value || '');
+      const lon = parseFloat(document.getElementById('geoLonInput')?.value || '');
+      if (Number.isFinite(lat) && Number.isFinite(lon)) {
+        drawGeofenceOverlay(lat, lon, meters, document.getElementById('geoZoneNameInput')?.value || 'Safe Zone', false, true);
+      }
+    }
+
+    function fillGeofenceFromPhone() {
+      const d = lastDeviceTelemetry;
+      const lat = typeof d?.gpsLat === 'number' ? d.gpsLat : d?.ipLat;
+      const lon = typeof d?.gpsLon === 'number' ? d.gpsLon : d?.ipLon;
+      if (typeof lat !== 'number' || typeof lon !== 'number') {
+        showToast(lang === 'bn' ? 'আগে ফোনের GPS রিফ্রেশ করুন' : 'Refresh phone GPS first');
+        return;
+      }
+      document.getElementById('geoLatInput').value = lat.toFixed(5);
+      document.getElementById('geoLonInput').value = lon.toFixed(5);
+      const rad = Number(document.getElementById('geoRadiusInput')?.value || 500) || 500;
+      const zone = document.getElementById('geoZoneNameInput')?.value || 'Safe Zone';
+      drawGeofenceOverlay(lat, lon, rad, zone, false, true);
+      showToast(lang === 'bn' ? 'ফোনের বর্তমান GPS বসানো হয়েছে' : 'Phone GPS coordinates filled');
+    }
+
+    async function saveGeofenceFromCloud() {
+      const enabled = Boolean(document.getElementById('geoEnableChk')?.checked);
+      const name = (document.getElementById('geoZoneNameInput')?.value || 'Safe Zone').trim();
+      const lat = parseFloat(document.getElementById('geoLatInput')?.value || '');
+      const lon = parseFloat(document.getElementById('geoLonInput')?.value || '');
+      const radiusMeters = parseInt(document.getElementById('geoRadiusInput')?.value || '500', 10) || 500;
+      if (!Number.isFinite(lat) || !Number.isFinite(lon) || lat < -90 || lat > 90 || lon < -180 || lon > 180) {
+        showToast(lang === 'bn' ? 'সঠিক Latitude/Longitude দিন বা ম্যাপে ক্লিক করুন' : 'Enter valid Lat/Lon or click the map');
+        return;
+      }
+      lastSyncedGeoKey = '';
+      await sendCloudCommand({ type: 'geofence_save', enabled, name, lat, lon, radiusMeters });
+      showToast(lang === 'bn' ? 'জিওফেন্স কনফিগারেশন ফোনে পাঠানো হয়েছে' : 'Geofence config sent to phone');
+      setTimeout(pollStatus, 800);
+    }
+
+    async function clearGeofenceAlerts() {
+      await sendCloudCommand({ type: 'geofence_clear_alerts' });
+      showToast(lang === 'bn' ? 'জিওফেন্স অ্যালার্ট মুছে ফেলা হয়েছে' : 'Geofence alerts cleared');
+      setTimeout(pollStatus, 700);
+    }
+
+    function updateMapDeviceTelemetry(d) {
+      lastDeviceTelemetry = d;
+      const locBadge = document.getElementById('mapLocBadge');
+      const geoBadge = document.getElementById('mapGeoBadge');
+      const ipBadge = document.getElementById('mapIpBadge');
+      const coordsEl = document.getElementById('mapCoordsSummary');
+      const gmapsLink = document.getElementById('openGmapsLink');
+      const simGrid = document.getElementById('deviceSimList');
+      if (!locBadge || !ipBadge || !coordsEl || !simGrid) return;
+
+      const hasGps = typeof d.gpsLat === 'number' && typeof d.gpsLon === 'number';
+      const hasIpGeo = typeof d.ipLat === 'number' && typeof d.ipLon === 'number';
+      locBadge.className = hasGps ? 'pill live' : 'pill';
+      locBadge.textContent = hasGps
+        ? `GPS: ${d.gpsLat.toFixed(4)}, ${d.gpsLon.toFixed(4)}`
+        : (d.locationPermission ? 'GPS: Waiting fix' : 'GPS: Perm needed');
+      ipBadge.textContent = `Public IP: ${d.publicIp || d.localIp || '--'}`;
+
+      const geoEnabled = Boolean(d.geofenceEnabled);
+      const geoConfigured = Boolean(d.geofenceConfigured);
+      const geoBreached = Boolean(d.geofenceBreached);
+      const geoDist = typeof d.geofenceDistanceMeters === 'number' ? Math.round(d.geofenceDistanceMeters) : null;
+      const trail = Array.isArray(d.gpsTrail) ? d.gpsTrail : [];
+
+      if (geoBadge) {
+        if (!geoEnabled || !geoConfigured) {
+          geoBadge.className = 'pill';
+          geoBadge.textContent = 'Geofence: OFF';
+        } else if (geoBreached) {
+          geoBadge.className = 'pill offline';
+          geoBadge.textContent = `BREACHED${geoDist !== null ? ' • ' + geoDist + 'm' : ''}`;
+        } else {
+          geoBadge.className = 'pill live';
+          geoBadge.textContent = `SAFE${geoDist !== null ? ' • ' + geoDist + 'm' : ''}`;
+        }
+      }
+
+      const geoBanner = document.getElementById('geofenceAlertBanner');
+      const geoBannerText = document.getElementById('geofenceBannerText');
+      const geoBannerPill = document.getElementById('geofenceBannerPill');
+      if (geoBanner && geoBannerText && geoBannerPill) {
+        if (geoEnabled && geoBreached) {
+          geoBanner.style.display = 'flex';
+          geoBannerText.textContent = d.geofenceLastAlertMessage || (`GEOFENCE BREACH: ${d.geofenceName || 'Safe Zone'}`);
+          geoBannerPill.textContent = `${d.geofenceName || 'Zone'} • ${geoDist !== null ? geoDist + 'm' : 'OUT'}`;
+          const alertTs = Number(d.geofenceLastAlertAt || 0);
+          if (alertTs > 0 && lastHeardGeofenceAlertAt !== alertTs) {
+            if (lastHeardGeofenceAlertAt !== -1) playGeofenceAlertBeep();
+            lastHeardGeofenceAlertAt = alertTs;
+          }
+        } else {
+          geoBanner.style.display = 'none';
+          if (lastHeardGeofenceAlertAt === -1) lastHeardGeofenceAlertAt = 0;
+        }
+      }
+
+      const geoCardPill = document.getElementById('geoCardStatusPill');
+      const geoSummary = document.getElementById('geoStatusSummary');
+      if (geoCardPill && geoSummary) {
+        if (!geoEnabled || !geoConfigured) {
+          geoCardPill.className = 'pill';
+          geoCardPill.textContent = 'OFF';
+          geoSummary.textContent = `Trail Points: ${trail.length} • Geofence inactive — click map or use Phone GPS`;
+        } else if (geoBreached) {
+          geoCardPill.className = 'pill offline';
+          geoCardPill.textContent = 'BREACHED!';
+          geoSummary.textContent = `Zone: ${d.geofenceName || 'Safe Zone'} (${d.geofenceRadiusMeters || 500}m) • Distance: ${geoDist ?? '--'}m • Trail: ${trail.length} pts`;
+        } else {
+          geoCardPill.className = 'pill live';
+          geoCardPill.textContent = 'INSIDE';
+          geoSummary.textContent = `Zone: ${d.geofenceName || 'Safe Zone'} (${d.geofenceRadiusMeters || 500}m) • Distance: ${geoDist ?? '--'}m • Trail: ${trail.length} pts`;
+        }
+      }
+
+      const geoKey = `${geoEnabled}|${geoConfigured}|${d.geofenceName || ''}|${d.geofenceLat || 0}|${d.geofenceLon || 0}|${d.geofenceRadiusMeters || 500}`;
+      const activeId = document.activeElement?.id || '';
+      const editingGeo = ['geoZoneNameInput', 'geoLatInput', 'geoLonInput', 'geoRadiusInput', 'geoEnableChk'].includes(activeId);
+      if (!editingGeo && geoKey !== lastSyncedGeoKey) {
+        lastSyncedGeoKey = geoKey;
+        const chk = document.getElementById('geoEnableChk');
+        const zInp = document.getElementById('geoZoneNameInput');
+        const latInp = document.getElementById('geoLatInput');
+        const lonInp = document.getElementById('geoLonInput');
+        const rInp = document.getElementById('geoRadiusInput');
+        if (chk) chk.checked = geoEnabled;
+        if (zInp) zInp.value = d.geofenceName || 'Safe Zone';
+        if (rInp) rInp.value = String(d.geofenceRadiusMeters || 500);
+        if (geoConfigured && typeof d.geofenceLat === 'number' && typeof d.geofenceLon === 'number') {
+          if (latInp) latInp.value = d.geofenceLat.toFixed(5);
+          if (lonInp) lonInp.value = d.geofenceLon.toFixed(5);
+        }
+      }
+
+      const alertListEl = document.getElementById('geoAlertList');
+      if (alertListEl) {
+        alertListEl.textContent = '';
+        const alerts = Array.isArray(d.geofenceAlerts) ? d.geofenceAlerts : [];
+        if (!alerts.length) {
+          const empty = document.createElement('div');
+          empty.className = 'card-sub';
+          empty.textContent = lang === 'bn' ? 'এখনও কোনো জিওফেন্স অ্যালার্ট নেই' : 'No geofence alerts yet';
+          alertListEl.appendChild(empty);
+        } else {
+          alerts.slice(0, 8).forEach(entry => {
+            const card = document.createElement('div');
+            card.className = 'rec-card';
+            card.style.borderColor = 'rgba(248,113,113,0.45)';
+            card.textContent = entry;
+            alertListEl.appendChild(card);
+          });
+        }
+      }
+
+      const lat = hasGps ? d.gpsLat : (hasIpGeo ? d.ipLat : null);
+      const lon = hasGps ? d.gpsLon : (hasIpGeo ? d.ipLon : null);
+      if (typeof lat === 'number' && typeof lon === 'number') {
+        const src = hasGps ? `GPS (${d.gpsProvider || 'device'}, ±${Math.round(d.gpsAccuracy || 0)}m)` : `IP Geo (${d.ipCity || ''} ${d.ipCountry || ''})`;
+        coordsEl.textContent = `${src} • Lat: ${lat.toFixed(5)}, Lon: ${lon.toFixed(5)} • Trail: ${trail.length} pts • Public IP: ${d.publicIp || '--'}`;
+        if (gmapsLink) {
+          gmapsLink.href = `https://www.google.com/maps?q=${lat},${lon}`;
+          gmapsLink.style.display = 'inline-flex';
+        }
+        const paneActive = document.getElementById('tab-map')?.classList.contains('active');
+        if (paneActive || trackerMap) {
+          setDevicePin(lat, lon, `${d.deviceName || d.deviceModel || 'Phone'} • ${src}`, !hasAutoCenteredMap);
+          hasAutoCenteredMap = true;
+          if (trackerMap) {
+            const latLngs = trail
+              .filter(p => typeof p.lat === 'number' && typeof p.lon === 'number')
+              .map(p => [p.lat, p.lon]);
+            if (latLngs.length >= 2) {
+              if (!gpsTrailPolyline) {
+                gpsTrailPolyline = L.polyline(latLngs, {
+                  color: '#00e5a3',
+                  weight: 3,
+                  opacity: 0.78,
+                  dashArray: '6,6'
+                }).addTo(trackerMap);
+              } else {
+                gpsTrailPolyline.setLatLngs(latLngs);
+              }
+            }
+            if (geoConfigured && typeof d.geofenceLat === 'number' && typeof d.geofenceLon === 'number') {
+              drawGeofenceOverlay(d.geofenceLat, d.geofenceLon, d.geofenceRadiusMeters || 500, d.geofenceName || 'Safe Zone', geoBreached, false);
+            }
+          }
+        }
+      } else {
+        coordsEl.textContent = `Local IP: ${d.localIp || '--'} • Public IP: ${d.publicIp || '--'} • ${d.locationPermission ? 'Tap Refresh GPS & IP' : 'Grant Location permission on phone for exact GPS'}`;
+        if (gmapsLink) gmapsLink.style.display = 'none';
+      }
+
+      simGrid.textContent = '';
+      simGrid.appendChild(makeDiagCell('Local Wi-Fi / LAN IP', d.localIp || '--'));
+      simGrid.appendChild(makeDiagCell('Public IP', d.publicIp ? `${d.publicIp} (${d.ipCountry || ''})` : '--'));
+      simGrid.appendChild(makeDiagCell('ISP / Network', d.ipIsp || '--'));
+      const sims = Array.isArray(d.simCards) ? d.simCards : [];
+      if (!sims.length) {
+        simGrid.appendChild(makeDiagCell('SIM Slots', d.phonePermission ? 'No active SIM detected' : 'Grant Phone permission on app'));
+      } else {
+        sims.forEach((sim, idx) => {
+          const title = `SIM ${sim.slotIndex || idx + 1} (${sim.carrierName || sim.displayName || 'Carrier'})`;
+          const desc = [
+            sim.phoneNumber ? `No: ${sim.phoneNumber}` : 'Number: Carrier hidden',
+            sim.networkType || '',
+            sim.mcc || sim.mnc ? `MCC/MNC: ${sim.mcc || '-'}/${sim.mnc || '-'}` : '',
+            sim.countryIso || ''
+          ].filter(Boolean).join(' • ');
+          simGrid.appendChild(makeDiagCell(title, desc));
+        });
+      }
+    }
+
+    async function refreshLocationFromCloud() {
+      await sendCloudCommand({ type: 'refresh_location' });
+      setTimeout(pollStatus, 700);
+    }
+
+    function searchPhonePublicIp() {
+      const pub = lastDeviceTelemetry?.publicIp || '';
+      if (!pub) {
+        showToast(lang === 'bn' ? 'ফোনের Public IP এখনও লোড হয়নি — লোকেশন রিফ্রেশ করুন' : 'Phone Public IP not loaded yet');
+        return;
+      }
+      document.getElementById('ipSearchInput').value = pub;
+      searchIpNow(pub);
+    }
+
+    async function searchIpNow(overrideIp) {
+      const inp = document.getElementById('ipSearchInput');
+      const query = (overrideIp !== undefined ? String(overrideIp) : (inp?.value || '')).trim();
+      const box = document.getElementById('ipSearchResult');
+      if (!query) {
+        showToast(lang === 'bn' ? 'একটি IP নাম্বার লিখুন' : 'Enter an IP address');
+        return;
+      }
+      box.textContent = '';
+      box.appendChild(makeDiagCell('Searching...', query));
+      try {
+        const res = await fetch('/api/lookup?ip=' + encodeURIComponent(query), { headers: authHeaders() });
+        const data = await res.json().catch(() => ({}));
+        const r = data.ipResult;
+        box.textContent = '';
+        if (!res.ok || !r || !r.success) {
+          box.appendChild(makeDiagCell('IP Lookup Error', r?.error || data.error || 'Failed to resolve IP'));
+          return;
+        }
+        if (inp && query !== 'self') inp.value = r.ip || query;
+        box.appendChild(makeDiagCell('IP Address', r.ip));
+        box.appendChild(makeDiagCell('Country', [r.country, r.countryCode].filter(Boolean).join(' • ')));
+        box.appendChild(makeDiagCell('Region & City', [r.city, r.region, r.postal].filter(Boolean).join(', ')));
+        box.appendChild(makeDiagCell('ISP / Organization', [r.isp, r.org].filter(Boolean).join(' / ')));
+        box.appendChild(makeDiagCell('ASN & Timezone', [r.asn, r.timezone].filter(Boolean).join(' • ')));
+        if (typeof r.latitude === 'number' && typeof r.longitude === 'number') {
+          box.appendChild(makeDiagCell('Coordinates', `${r.latitude.toFixed(5)}, ${r.longitude.toFixed(5)}`));
+          setSearchPin(r.latitude, r.longitude, `IP: ${r.ip} (${r.city || ''} ${r.country || ''})`);
+        }
+      } catch (_e) {
+        box.textContent = '';
+        box.appendChild(makeDiagCell('IP Lookup Error', 'Cloud lookup unavailable'));
+      }
+    }
+
+    async function searchSimNow() {
+      const inp = document.getElementById('simSearchInput');
+      const query = (inp?.value || '').trim();
+      const box = document.getElementById('simSearchResult');
+      if (!query) {
+        showToast(lang === 'bn' ? 'ফোন নাম্বার বা অপারেটরের নাম লিখুন' : 'Enter a phone number or carrier name');
+        return;
+      }
+      box.textContent = '';
+      try {
+        const res = await fetch('/api/lookup?number=' + encodeURIComponent(query), { headers: authHeaders() });
+        const data = await res.json().catch(() => ({}));
+        const r = data.simResult;
+        if (!res.ok || !r) {
+          showToast('Search failed');
+          return;
+        }
+        const summaryCard = document.createElement('div');
+        summaryCard.className = 'rec-card';
+        const title = document.createElement('strong');
+        title.textContent = `${r.carrier} • ${r.country}`;
+        const sub = document.createElement('div');
+        sub.className = 'card-sub';
+        sub.textContent = `Normalized: ${r.normalized} • ${r.networkNote}`;
+        summaryCard.appendChild(title);
+        summaryCard.appendChild(sub);
+        box.appendChild(summaryCard);
+
+        const matches = Array.isArray(r.deviceMatches) ? r.deviceMatches : [];
+        if (matches.length) {
+          matches.forEach(dev => {
+            const card = document.createElement('div');
+            card.className = 'rec-card';
+            card.style.borderColor = 'var(--emerald)';
+            const head = document.createElement('strong');
+            head.textContent = `Matched Device: ${dev.deviceName || dev.deviceModel} (${dev.deviceId})`;
+            const meta = document.createElement('div');
+            meta.className = 'card-sub';
+            const sims = (dev.simCards || []).map(s => `SIM${s.slotIndex}: ${s.carrierName || ''} (${s.phoneNumber || 'hidden'})`).join(' | ');
+            meta.textContent = `Public IP: ${dev.publicIp || '--'} • Local IP: ${dev.localIp || '--'} • ${sims}`;
+            card.appendChild(head);
+            card.appendChild(meta);
+            const lat = typeof dev.gpsLat === 'number' ? dev.gpsLat : dev.ipLat;
+            const lon = typeof dev.gpsLon === 'number' ? dev.gpsLon : dev.ipLon;
+            if (typeof lat === 'number' && typeof lon === 'number') {
+              const btnRow = document.createElement('div');
+              btnRow.className = 'btn-row';
+              const mapBtn = document.createElement('button');
+              mapBtn.type = 'button';
+              mapBtn.className = 'cyan-btn';
+              mapBtn.textContent = lang === 'bn' ? '📍 ম্যাপে দেখুন' : '📍 Show on Map';
+              mapBtn.onclick = () => setSearchPin(lat, lon, `${dev.deviceName || dev.deviceModel}`);
+              btnRow.appendChild(mapBtn);
+              card.appendChild(btnRow);
+            }
+            box.appendChild(card);
+          });
+        } else {
+          const note = document.createElement('div');
+          note.className = 'card-sub';
+          note.textContent = lang === 'bn'
+            ? 'আপনার পেয়ার করা ডিভাইসগুলোর সাথে সরাসরি সিম/নাম্বার ম্যাচ পাওয়া যায়নি (প্রিফিক্স অনুযায়ী অপারেটর দেখানো হয়েছে)।'
+            : 'No exact match across your paired devices (prefix carrier & country shown above).';
+          box.appendChild(note);
+        }
+      } catch (_e) {
+        showToast('Search failed');
+      }
+    }
 
     setInterval(pollStatus, 2200);
     setInterval(loadRecordings, 10000);

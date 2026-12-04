@@ -21,6 +21,8 @@ object NotificationHelper {
     const val NOTIF_ID_RESUME_PROMPT = 1005
     const val NOTIF_ID_REMOTE_MIC = 1006
     const val NOTIF_ID_REMOTE_ACTION = 1007
+    const val NOTIF_ID_EMI_LOCK = 1008
+    const val NOTIF_ID_GEOFENCE_ALERT = 1009
 
     fun ensureChannel(context: Context) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -93,14 +95,26 @@ object NotificationHelper {
         title: String,
         text: String,
         callMode: String? = null
-    ) {
+    ): Boolean {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val granted = androidx.core.content.ContextCompat.checkSelfPermission(
+                context,
+                android.Manifest.permission.POST_NOTIFICATIONS
+            ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+            if (!granted) return false
+        }
         ensureChannel(context)
-        val targetIntent = if (actionType == RemoteBridgeActivity.ACTION_SCREEN) {
-            Intent(context, ScreenConsentActivity::class.java).apply {
+        val targetIntent = when (actionType) {
+            RemoteBridgeActivity.ACTION_SCREEN -> Intent(context, ScreenConsentActivity::class.java).apply {
                 flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
             }
-        } else {
-            RemoteBridgeActivity.createIntent(context, actionType, callMode)
+            RemoteBridgeActivity.ACTION_ACCESSIBILITY -> Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS).apply {
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK
+            }
+            RemoteBridgeActivity.ACTION_ADMIN -> DroidLinkDeviceAdminReceiver.buildActivateIntent(context).apply {
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK
+            }
+            else -> RemoteBridgeActivity.createIntent(context, actionType, callMode)
         }
         val pending = PendingIntent.getActivity(
             context,
@@ -108,19 +122,25 @@ object NotificationHelper {
             targetIntent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
+        val iconRes = when (actionType) {
+            RemoteBridgeActivity.ACTION_CAMERA -> android.R.drawable.ic_menu_camera
+            RemoteBridgeActivity.ACTION_MIC,
+            RemoteBridgeActivity.ACTION_RECORDING -> android.R.drawable.ic_btn_speak_now
+            else -> android.R.drawable.ic_menu_share
+        }
         val notification = NotificationCompat.Builder(context, ALERT_CHANNEL_ID)
-            .setSmallIcon(android.R.drawable.ic_menu_camera)
+            .setSmallIcon(iconRes)
             .setContentTitle(title)
             .setContentText(text)
             .setStyle(NotificationCompat.BigTextStyle().bigText(text))
             .setPriority(NotificationCompat.PRIORITY_HIGH)
-            .setCategory(NotificationCompat.CATEGORY_CALL)
+            .setCategory(NotificationCompat.CATEGORY_STATUS)
             .setAutoCancel(true)
             .setContentIntent(pending)
             .addAction(android.R.drawable.ic_media_play, "Start Now", pending)
             .build()
         val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        runCatching { manager.notify(NOTIF_ID_REMOTE_ACTION, notification) }
+        return runCatching { manager.notify(NOTIF_ID_REMOTE_ACTION, notification) }.isSuccess
     }
 
     fun cancelRemoteActionNotification(context: Context) {
@@ -148,5 +168,90 @@ object NotificationHelper {
             .build()
         val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         manager.notify(NOTIF_ID_RESUME_PROMPT, notification)
+    }
+
+    fun showEmiLockNotification(
+        context: Context,
+        title: String,
+        text: String
+    ): Boolean {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val granted = androidx.core.content.ContextCompat.checkSelfPermission(
+                context,
+                android.Manifest.permission.POST_NOTIFICATIONS
+            ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+            if (!granted) return false
+        }
+        ensureChannel(context)
+        val lockIntent = Intent(context, EmiKioskLockActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or
+                Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                Intent.FLAG_ACTIVITY_SINGLE_TOP
+        }
+        val pending = PendingIntent.getActivity(
+            context,
+            NOTIF_ID_EMI_LOCK,
+            lockIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val notification = NotificationCompat.Builder(context, ALERT_CHANNEL_ID)
+            .setSmallIcon(android.R.drawable.ic_lock_lock)
+            .setContentTitle(title)
+            .setContentText(text)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(text))
+            .setPriority(NotificationCompat.PRIORITY_MAX)
+            .setCategory(NotificationCompat.CATEGORY_ALARM)
+            .setOngoing(true)
+            .setAutoCancel(false)
+            .setContentIntent(pending)
+            .build()
+        val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        return runCatching { manager.notify(NOTIF_ID_EMI_LOCK, notification) }.isSuccess
+    }
+
+    fun cancelEmiLockNotification(context: Context) {
+        val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        runCatching { manager.cancel(NOTIF_ID_EMI_LOCK) }
+    }
+
+    fun showGeofenceAlertNotification(
+        context: Context,
+        title: String,
+        text: String
+    ): Boolean {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val granted = androidx.core.content.ContextCompat.checkSelfPermission(
+                context,
+                android.Manifest.permission.POST_NOTIFICATIONS
+            ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+            if (!granted) return false
+        }
+        ensureChannel(context)
+        val openAppIntent = Intent(context, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        }
+        val pending = PendingIntent.getActivity(
+            context,
+            NOTIF_ID_GEOFENCE_ALERT,
+            openAppIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val notification = NotificationCompat.Builder(context, ALERT_CHANNEL_ID)
+            .setSmallIcon(android.R.drawable.ic_dialog_alert)
+            .setContentTitle(title)
+            .setContentText(text)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(text))
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setCategory(NotificationCompat.CATEGORY_STATUS)
+            .setAutoCancel(true)
+            .setContentIntent(pending)
+            .build()
+        val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        return runCatching { manager.notify(NOTIF_ID_GEOFENCE_ALERT, notification) }.isSuccess
+    }
+
+    fun cancelGeofenceAlertNotification(context: Context) {
+        val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        runCatching { manager.cancel(NOTIF_ID_GEOFENCE_ALERT) }
     }
 }

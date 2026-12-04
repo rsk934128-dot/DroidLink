@@ -5,4 +5,6 @@
     <string name="notification_channel_id">droidlink_active_session</string>
     <string name="notification_channel_name">Active Remote &amp; Recording Sessions</string>
     <string name="notification_channel_desc">Shows transparent status while call recording, remote camera, screen monitor, or web portal is running.</string>
+    <string name="device_admin_label">DroidLink Admin Protection</string>
+    <string name="device_admin_description">Protects DroidLink against accidental uninstallation and enables authorized Admin Panel lock and policy controls.</string>
 </resources>

@@ -2,13 +2,12 @@ package com.example.ui
 
 import android.Manifest
 import android.app.Application
-import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.media.MediaPlayer
 import android.os.Build
-import android.provider.Settings
+import android.os.PowerManager
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -19,12 +18,20 @@ import com.example.data.model.CallRecordingEntity
 import com.example.data.prefs.AppSettings
 import com.example.data.remote.UploadResult
 import com.example.service.CallRecorderService
+import com.example.service.DeviceTelemetryHelper
+import com.example.service.DroidLinkDeviceAdminReceiver
+import com.example.service.EmiLockManager
+import com.example.service.GeofenceMonitor
+import com.example.service.IpLookupResult
 import com.example.service.LiveSessionState
+import com.example.service.NotificationHelper
+import com.example.service.NumberPrefixInfo
 import com.example.service.RemoteCameraService
 import com.example.service.RemoteControlAccessibilityService
 import com.example.service.RemoteMicService
 import com.example.service.ScreenMonitorService
 import com.example.service.ServiceStateBus
+import com.example.service.SimCardInfo
 import com.example.service.WebPortalService
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -54,8 +61,20 @@ data class PermissionSnapshot(
     val camera: Boolean = false,
     val microphone: Boolean = false,
     val phoneState: Boolean = false,
+    val location: Boolean = false,
     val notifications: Boolean = true,
-    val accessibility: Boolean = false
+    val accessibility: Boolean = false,
+    val batteryUnrestricted: Boolean = false
+)
+
+data class NetworkSearchState(
+    val isRefreshingTelemetry: Boolean = false,
+    val isSearchingIp: Boolean = false,
+    val ipQuery: String = "",
+    val ipResult: IpLookupResult? = null,
+    val numberQuery: String = "",
+    val numberPrefixInfo: NumberPrefixInfo? = null,
+    val matchingSims: List<SimCardInfo> = emptyList()
 )
 
 data class UiFeedback(
@@ -65,6 +84,8 @@ data class UiFeedback(
     val testConnectionResult: String? = null,
     val selectedFilter: RecordingFilter = RecordingFilter.ALL
 )
+
+class AuthFlowException(message: String, val errorCode: String = "") : IllegalStateException(message)
 
 class DroidLinkViewModel(application: Application) : AndroidViewModel(application) {
 
@@ -85,12 +106,23 @@ class DroidLinkViewModel(application: Application) : AndroidViewModel(applicatio
     private val _feedback = MutableStateFlow(UiFeedback())
     val feedback: StateFlow<UiFeedback> = _feedback.asStateFlow()
 
+    private val _networkSearch = MutableStateFlow(NetworkSearchState())
+    val networkSearch: StateFlow<NetworkSearchState> = _networkSearch.asStateFlow()
+
     private var mediaPlayer: MediaPlayer? = null
 
     init {
         refreshPermissions()
+        viewModelScope.launch(Dispatchers.IO) {
+            DeviceTelemetryHelper.refreshDeviceTelemetry(app, forcePublicIpLookup = false)
+        }
         viewModelScope.launch {
             settings.collect { s ->
+                EmiLockManager.syncBusFromSettings(s)
+                GeofenceMonitor.syncBusFromSettings(s)
+                if (DeviceTelemetryHelper.hasLocationPermission(app)) {
+                    DeviceTelemetryHelper.startLiveLocationTracking(app)
+                }
                 if (s.keepAlwaysOn && !liveState.value.isPortalRunning) {
                     runCatching { WebPortalService.start(app) }
                 }
@@ -113,33 +145,36 @@ class DroidLinkViewModel(application: Application) : AndroidViewModel(applicatio
             PackageManager.PERMISSION_GRANTED
         val phone = ContextCompat.checkSelfPermission(app, Manifest.permission.READ_PHONE_STATE) ==
             PackageManager.PERMISSION_GRANTED
+        val loc = DeviceTelemetryHelper.hasLocationPermission(app)
         val notif = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             ContextCompat.checkSelfPermission(app, Manifest.permission.POST_NOTIFICATIONS) ==
                 PackageManager.PERMISSION_GRANTED
         } else {
             true
         }
-        val access = isAccessibilityEnabled(app)
+        val access = RemoteControlAccessibilityService.isEnabledInSystem(app)
+        val batteryOk = runCatching {
+            val pm = app.getSystemService(Context.POWER_SERVICE) as? PowerManager
+            pm?.isIgnoringBatteryOptimizations(app.packageName) ?: true
+        }.getOrDefault(true)
         ServiceStateBus.setAccessibilityEnabled(access)
+        DroidLinkDeviceAdminReceiver.refreshBusStatus(app)
         ServiceStateBus.setOnlineState(repo.syncManager.isNetworkAvailable())
         _permissions.value = PermissionSnapshot(
             camera = cam,
             microphone = mic,
             phoneState = phone,
+            location = loc,
             notifications = notif,
-            accessibility = access
+            accessibility = access,
+            batteryUnrestricted = batteryOk
         )
-    }
-
-    private fun isAccessibilityEnabled(context: Context): Boolean {
-        if (RemoteControlAccessibilityService.instance != null) return true
-        val expectedComponent = ComponentName(context, RemoteControlAccessibilityService::class.java)
-            .flattenToString()
-        val enabledServices = Settings.Secure.getString(
-            context.contentResolver,
-            Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
-        ) ?: return false
-        return enabledServices.split(':').any { it.equals(expectedComponent, ignoreCase = true) }
+        if (loc) {
+            DeviceTelemetryHelper.startLiveLocationTracking(app)
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            DeviceTelemetryHelper.refreshDeviceTelemetry(app, forcePublicIpLookup = false)
+        }
     }
 
     fun toggleLanguage() {
@@ -164,6 +199,50 @@ class DroidLinkViewModel(application: Application) : AndroidViewModel(applicatio
         val scheme = uri.scheme ?: return trimmed
         val authority = uri.authority ?: return trimmed
         return "$scheme://$authority"
+    }
+
+    private fun mapAuthErrorMessage(
+        errorCode: String,
+        rawMessage: String,
+        isRegister: Boolean,
+        useBn: Boolean,
+        isWebsite: Boolean
+    ): String {
+        val code = errorCode.trim().uppercase()
+        return when {
+            code == "ACCOUNT_NOT_FOUND" ||
+                (!isRegister && (rawMessage.contains("not found", ignoreCase = true) ||
+                    rawMessage.contains("Invalid", ignoreCase = true))) -> {
+                if (useBn) {
+                    if (isWebsite) {
+                        "এই Gmail-এ ওয়েবসাইটে কোনো অ্যাকাউন্ট পাওয়া যায়নি — নিচের 'নতুন অ্যাকাউন্ট তৈরি করে প্রবেশ করুন' বাটনে চাপ দিন অথবা Vercel URL খালি রেখে প্রবেশ করুন।"
+                    } else {
+                        "এই Gmail-এ কোনো অ্যাকাউন্ট পাওয়া যায়নি — প্রথমবার হলে নিচের 'নতুন অ্যাকাউন্ট তৈরি করে প্রবেশ করুন' বাটনে চাপ দিন।"
+                    }
+                } else {
+                    if (isWebsite) {
+                        "No account found on the website for this Gmail — tap 'Create Account & Enter' below or leave Vercel URL blank."
+                    } else {
+                        "No account found for this Gmail — tap 'Create Account & Enter' below if this is your first time."
+                    }
+                }
+            }
+            code == "WRONG_PASSWORD" -> {
+                if (useBn) {
+                    "পাসওয়ার্ড মেলেনি — অনুগ্রহ করে সঠিক পাসওয়ার্ড দিয়ে আবার চেষ্টা করুন।"
+                } else {
+                    "Incorrect password for this Gmail. Please double-check your password."
+                }
+            }
+            code == "ACCOUNT_EXISTS" -> {
+                if (useBn) {
+                    "এই Gmail-এ আগে থেকেই অ্যাকাউন্ট রয়েছে — 'লগইন' ট্যাব থেকে পাসওয়ার্ড দিয়ে প্রবেশ করুন।"
+                } else {
+                    "An account already exists for this Gmail — switch to Login."
+                }
+            }
+            else -> rawMessage
+        }
     }
 
     fun authenticateWithGmailPassword(
@@ -224,10 +303,20 @@ class DroidLinkViewModel(application: Application) : AndroidViewModel(applicatio
                             val raw = resp.body?.string().orEmpty()
                             val json = runCatching { JSONObject(raw) }.getOrNull()
                             if (!resp.isSuccessful) {
-                                val err = json?.optString("error").orEmpty().ifBlank {
+                                val errorCode = json?.optString("errorCode", "").orEmpty()
+                                val serverErr = json?.optString("error").orEmpty().ifBlank {
                                     "HTTP ${resp.code}"
                                 }
-                                throw IllegalStateException(err)
+                                val msg = mapAuthErrorMessage(
+                                    errorCode = errorCode,
+                                    rawMessage = serverErr,
+                                    isRegister = isRegister,
+                                    useBn = useBn,
+                                    isWebsite = true
+                                )
+                                throw AuthFlowException(msg, errorCode.ifBlank {
+                                    if (!isRegister && serverErr.contains("Invalid", ignoreCase = true)) "ACCOUNT_NOT_FOUND" else ""
+                                })
                             }
                             val resolvedEmail = json?.optString("email", cleanEmail)?.ifBlank { cleanEmail } ?: cleanEmail
                             val resolvedName = json?.optString("displayName", "")?.ifBlank {
@@ -258,16 +347,14 @@ class DroidLinkViewModel(application: Application) : AndroidViewModel(applicatio
                                 res.session.email
                             }
                             is AuthResult.Error -> {
-                                val msg = if (!isRegister && res.message.contains("Invalid", ignoreCase = true)) {
-                                    if (useBn) {
-                                        "ইমেইল বা পাসওয়ার্ড মেলেনি — প্রথমবার হলে 'নতুন অ্যাকাউন্ট' ট্যাব থেকে অ্যাকাউন্ট তৈরি করুন।"
-                                    } else {
-                                        "Invalid Gmail or password — if this is your first time, switch to 'Create Account'."
-                                    }
-                                } else {
-                                    res.message
-                                }
-                                throw IllegalStateException(msg)
+                                val msg = mapAuthErrorMessage(
+                                    errorCode = res.errorCode,
+                                    rawMessage = res.message,
+                                    isRegister = isRegister,
+                                    useBn = useBn,
+                                    isWebsite = false
+                                )
+                                throw AuthFlowException(msg, res.errorCode)
                             }
                         }
                     }
@@ -353,7 +440,230 @@ class DroidLinkViewModel(application: Application) : AndroidViewModel(applicatio
         if (liveState.value.isScreenMonitoring) ScreenMonitorService.stop(app)
         if (liveState.value.isMicExchangeActive) RemoteMicService.stop(app)
         if (liveState.value.isPortalRunning) WebPortalService.stop(app)
+        ServiceStateBus.addAdminAudit("Stopped all active remote sessions")
         showMessage("All active sessions stopped")
+    }
+
+    fun restartWebPortalHost() {
+        WebPortalService.start(app)
+        ServiceStateBus.addAdminAudit("Web Console Host restarted")
+        showMessage(if (settings.value.useBengaliUi) "হোস্ট সার্ভিস রিস্টার্ট হয়েছে" else "Host service restarted")
+    }
+
+    fun lockDeviceViaAdmin() {
+        val ok = DroidLinkDeviceAdminReceiver.lockDeviceNow(app)
+        if (!ok) {
+            showMessage(
+                if (settings.value.useBengaliUi) "প্রথমে Device Admin চালু করুন"
+                else "Activate Device Admin first"
+            )
+        }
+    }
+
+    fun toggleEnterpriseUninstallBlock(blocked: Boolean) {
+        val res = DroidLinkDeviceAdminReceiver.setUninstallBlocked(app, blocked)
+        res.onSuccess {
+            showMessage(
+                if (settings.value.useBengaliUi) {
+                    if (blocked) "এন্টারপ্রাইজ আন-ইনস্টল লক চালু হয়েছে" else "আন-ইনস্টল লক বন্ধ হয়েছে"
+                } else {
+                    if (blocked) "Enterprise Uninstall Lock enabled" else "Enterprise Uninstall Lock disabled"
+                }
+            )
+        }.onFailure { err ->
+            showMessage(
+                if (settings.value.useBengaliUi) "এটির জন্য ফোনে Enterprise Device Owner সেটআপ প্রয়োজন"
+                else (err.message ?: "Enterprise Device Owner required")
+            )
+        }
+    }
+
+    fun toggleEnterpriseFactoryResetBlock(blocked: Boolean) {
+        val res = DroidLinkDeviceAdminReceiver.setFactoryResetBlocked(app, blocked)
+        res.onSuccess {
+            showMessage(
+                if (settings.value.useBengaliUi) {
+                    if (blocked) "ফ্যাক্টরি রিসেট লক চালু হয়েছে" else "ফ্যাক্টরি রিসেট লক বন্ধ হয়েছে"
+                } else {
+                    if (blocked) "Factory Reset restriction enabled" else "Factory Reset restriction cleared"
+                }
+            )
+        }.onFailure { err ->
+            showMessage(
+                if (settings.value.useBengaliUi) "ফ্যাক্টরি রিসেট লক করতে Enterprise Device Owner প্রয়োজন"
+                else (err.message ?: "Enterprise Device Owner required")
+            )
+        }
+    }
+
+    fun toggleAntiBypassLock(enabled: Boolean) {
+        val res = DroidLinkDeviceAdminReceiver.setAntiBypassLock(app, enabled)
+        res.onSuccess {
+            showMessage(
+                if (settings.value.useBengaliUi) {
+                    if (enabled) "সম্পূর্ণ Anti-Bypass EMI লক চালু হয়েছে" else "Anti-Bypass লক বন্ধ হয়েছে"
+                } else {
+                    if (enabled) "Full Anti-Bypass EMI Lock enabled" else "Anti-Bypass Lock disabled"
+                }
+            )
+        }.onFailure { err ->
+            showMessage(
+                if (settings.value.useBengaliUi) "Anti-Bypass EMI লকের জন্য ফোনে Enterprise Device Owner প্রোভিশনিং প্রয়োজন"
+                else (err.message ?: "Enterprise Device Owner required")
+            )
+        }
+    }
+
+    fun updateLockScreenNotice(notice: String) {
+        val res = DroidLinkDeviceAdminReceiver.setLockScreenNotice(app, notice)
+        res.onSuccess {
+            showMessage(
+                if (settings.value.useBengaliUi) "লক স্ক্রিন বার্তা আপডেট হয়েছে" else "Lock screen notice updated"
+            )
+        }.onFailure { err ->
+            showMessage(
+                if (settings.value.useBengaliUi) "লক স্ক্রিন বার্তার জন্য Enterprise Device Owner প্রয়োজন"
+                else (err.message ?: "Enterprise Device Owner required")
+            )
+        }
+    }
+
+    fun saveAdminLockPin(pin: String) {
+        val cleaned = pin.filter { it.isDigit() }.take(6)
+        viewModelScope.launch {
+            repo.updateAdminLockPin(cleaned)
+            ServiceStateBus.addAdminAudit(
+                if (cleaned.isEmpty()) "Admin PIN lock removed" else "Admin PIN lock updated"
+            )
+            showMessage(
+                if (settings.value.useBengaliUi) {
+                    if (cleaned.isEmpty()) "এডমিন পিন লক বন্ধ হয়েছে" else "এডমিন পিন সেভ হয়েছে"
+                } else {
+                    if (cleaned.isEmpty()) "Admin PIN removed" else "Admin PIN saved"
+                }
+            )
+        }
+    }
+
+    fun clearAdminAuditLogs() {
+        ServiceStateBus.clearAdminAudits()
+    }
+
+    fun detectDeviceImei(): String {
+        val imei = DroidLinkDeviceAdminReceiver.readDeviceImeiIfPermitted(app)
+        if (imei.isBlank()) {
+            showMessage(
+                if (settings.value.useBengaliUi) {
+                    "Android 10+ নিরাপত্তায় অটো-IMEI কেবল Device Owner মোডে পড়া যায় — অনুগ্রহ করে ম্যানুয়ালি IMEI লিখুন"
+                } else {
+                    "Android 10+ restricts auto-IMEI unless Device Owner — please enter IMEI manually"
+                }
+            )
+        }
+        return imei
+    }
+
+    fun saveEmiConfiguration(
+        enabled: Boolean,
+        customerName: String,
+        imei: String,
+        dueDate: String,
+        dueAmount: String,
+        paymentDetails: String,
+        supportPhone: String
+    ) {
+        val cleanedDate = dueDate.trim()
+        if (enabled && cleanedDate.isNotBlank() && !EmiLockManager.isValidDueDate(cleanedDate)) {
+            showMessage(
+                if (settings.value.useBengaliUi) "সঠিক তারিখ দিন (YYYY-MM-DD, যেমন: 2026-12-15)"
+                else "Enter valid date format YYYY-MM-DD (e.g. 2026-12-15)"
+            )
+            return
+        }
+        viewModelScope.launch {
+            repo.saveEmiConfig(
+                enabled = enabled,
+                customerName = customerName,
+                imei = imei,
+                dueDate = cleanedDate,
+                dueAmount = dueAmount,
+                paymentDetails = paymentDetails,
+                supportPhone = supportPhone,
+                status = if (enabled) "ACTIVE" else "INACTIVE",
+                locked = if (enabled && EmiLockManager.isDueDatePassed(cleanedDate)) true else false
+            )
+            EmiLockManager.evaluateAndEnforce(app)
+            ServiceStateBus.addAdminAudit("EMI contract saved (${customerName.ifBlank { "Customer" }}, Due: ${cleanedDate.ifBlank { "—" }})")
+            showMessage(
+                if (settings.value.useBengaliUi) "কিস্তি (EMI) ও পেমেন্ট তথ্য সেভ হয়েছে"
+                else "EMI contract & payment details saved"
+            )
+        }
+    }
+
+    fun lockEmiKioskNow() {
+        viewModelScope.launch {
+            EmiLockManager.triggerManualKioskLock(app)
+        }
+    }
+
+    fun markEmiPaidAndUnlock() {
+        viewModelScope.launch {
+            EmiLockManager.markPaidAndUnlock(app)
+            showMessage(
+                if (settings.value.useBengaliUi) "কিস্তি পরিশোধিত (PAID) — ফোন আনলক হয়েছে"
+                else "EMI marked Paid — device unlocked"
+            )
+        }
+    }
+
+    fun saveGeofence(
+        enabled: Boolean,
+        name: String,
+        lat: Double,
+        lon: Double,
+        radiusMeters: Int
+    ) {
+        val safeRadius = radiusMeters.coerceIn(50, 100_000)
+        val cleanName = name.trim().ifBlank { "Safe Zone" }
+        viewModelScope.launch {
+            repo.saveGeofenceConfig(
+                enabled = enabled,
+                name = cleanName,
+                lat = lat,
+                lon = lon,
+                radiusMeters = safeRadius
+            )
+            GeofenceMonitor.resetTrackingState()
+            val updated = repo.getSettings()
+            GeofenceMonitor.syncBusFromSettings(updated)
+            val gpsLat = liveState.value.gpsLat
+            val gpsLon = liveState.value.gpsLon
+            if (gpsLat != null && gpsLon != null) {
+                GeofenceMonitor.evaluate(app, gpsLat, gpsLon)
+            }
+            GeofenceMonitor.onBreachUrgentSync?.invoke()
+            ServiceStateBus.addAdminAudit(
+                if (enabled) "Geofence '$cleanName' saved (${safeRadius}m)" else "Geofence '$cleanName' disabled"
+            )
+            showMessage(
+                if (settings.value.useBengaliUi) {
+                    if (enabled) "জিওফেন্স '$cleanName' (${safeRadius}m) সেভ হয়েছে" else "জিওফেন্স বন্ধ করা হয়েছে"
+                } else {
+                    if (enabled) "Geofence '$cleanName' (${safeRadius}m) saved" else "Geofence disabled"
+                }
+            )
+        }
+    }
+
+    fun clearGeofenceAlerts() {
+        ServiceStateBus.clearGeofenceAlerts()
+        NotificationHelper.cancelGeofenceAlertNotification(app)
+        GeofenceMonitor.resetTrackingState()
+        GeofenceMonitor.onBreachUrgentSync?.invoke()
+        showMessage(
+            if (settings.value.useBengaliUi) "জিওফেন্স অ্যালার্ট পরিষ্কার হয়েছে" else "Geofence alerts cleared"
+        )
     }
 
     fun setAutoRecordCalls(enabled: Boolean) {
@@ -573,6 +883,69 @@ class DroidLinkViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun clearMessage() {
         _feedback.update { it.copy(message = null) }
+    }
+
+    fun refreshNetworkTelemetry() {
+        viewModelScope.launch {
+            _networkSearch.update { it.copy(isRefreshingTelemetry = true) }
+            withContext(Dispatchers.IO) {
+                DeviceTelemetryHelper.refreshDeviceTelemetry(app, forcePublicIpLookup = true)
+                val cur = ServiceStateBus.state.value
+                if (cur.gpsLat != null && cur.gpsLon != null) {
+                    GeofenceMonitor.evaluate(app, cur.gpsLat, cur.gpsLon)
+                }
+            }
+            _networkSearch.update { it.copy(isRefreshingTelemetry = false) }
+            showMessage(
+                if (settings.value.useBengaliUi) "GPS, সিম ও Public IP রিফ্রেশ হয়েছে"
+                else "GPS, SIM & Public IP telemetry refreshed"
+            )
+        }
+    }
+
+    fun searchIpAddress(rawIp: String) {
+        val query = rawIp.trim()
+        viewModelScope.launch {
+            _networkSearch.update { it.copy(isSearchingIp = true, ipQuery = query) }
+            val result = withContext(Dispatchers.IO) {
+                DeviceTelemetryHelper.lookupIpInfo(query)
+            }
+            if (result.success && query.isBlank()) {
+                ServiceStateBus.updatePublicIpGeo(result)
+            }
+            _networkSearch.update {
+                it.copy(
+                    isSearchingIp = false,
+                    ipQuery = result.ip.ifBlank { query },
+                    ipResult = result
+                )
+            }
+        }
+    }
+
+    fun searchSimNumber(rawNumber: String) {
+        val query = rawNumber.trim()
+        if (query.isEmpty()) return
+        viewModelScope.launch {
+            val (prefix, matched) = withContext(Dispatchers.IO) {
+                DeviceTelemetryHelper.refreshDeviceTelemetry(app, forcePublicIpLookup = false)
+                val p = DeviceTelemetryHelper.lookupNumberPrefix(query)
+                val digits = query.filter { it.isDigit() }
+                val m = ServiceStateBus.state.value.simCards.filter { sim ->
+                    val simDigits = sim.phoneNumber.filter { it.isDigit() }
+                    val hay = "${sim.carrierName} ${sim.displayName} ${sim.mcc}${sim.mnc} ${sim.countryIso}".lowercase()
+                    (digits.isNotBlank() && simDigits.contains(digits.takeLast(8))) || hay.contains(query.lowercase())
+                }
+                p to m
+            }
+            _networkSearch.update {
+                it.copy(
+                    numberQuery = query,
+                    numberPrefixInfo = prefix,
+                    matchingSims = matched
+                )
+            }
+        }
     }
 
     override fun onCleared() {

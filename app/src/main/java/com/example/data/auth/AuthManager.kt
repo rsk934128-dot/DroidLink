@@ -17,7 +17,7 @@ data class AuthSession(
 
 sealed class AuthResult {
     data class Success(val session: AuthSession) : AuthResult()
-    data class Error(val message: String) : AuthResult()
+    data class Error(val message: String, val errorCode: String = "") : AuthResult()
 }
 
 class AuthManager(private val accountDao: UserAccountDao) {
@@ -33,13 +33,13 @@ class AuthManager(private val accountDao: UserAccountDao) {
     suspend fun register(rawEmail: String, password: String, rawName: String): AuthResult {
         val email = rawEmail.trim().lowercase()
         if (!EMAIL_REGEX.matches(email)) {
-            return AuthResult.Error("Please enter a valid Gmail / email address")
+            return AuthResult.Error("Please enter a valid Gmail / email address", "INVALID_EMAIL")
         }
         if (password.length < 6) {
-            return AuthResult.Error("Password must be at least 6 characters")
+            return AuthResult.Error("Password must be at least 6 characters", "WEAK_PASSWORD")
         }
         if (accountDao.findByEmail(email) != null) {
-            return AuthResult.Error("An account with this email already exists")
+            return AuthResult.Error("An account with this email already exists", "ACCOUNT_EXISTS")
         }
 
         val salt = ByteArray(16).also { random.nextBytes(it) }
@@ -61,11 +61,14 @@ class AuthManager(private val accountDao: UserAccountDao) {
 
     suspend fun login(rawEmail: String, password: String): AuthResult {
         val email = rawEmail.trim().lowercase()
-        if (!EMAIL_REGEX.matches(email) || password.isEmpty()) {
-            return AuthResult.Error("Invalid email or password")
+        if (!EMAIL_REGEX.matches(email)) {
+            return AuthResult.Error("Please enter a valid Gmail / email address", "INVALID_EMAIL")
+        }
+        if (password.isEmpty()) {
+            return AuthResult.Error("Password is required", "MISSING_PASSWORD")
         }
         val user = accountDao.findByEmail(email)
-            ?: return AuthResult.Error("Invalid email or password")
+            ?: return AuthResult.Error("No account found for this Gmail", "ACCOUNT_NOT_FOUND")
 
         val salt = user.saltHex.hexToBytes()
         val candidateHash = pbkdf2Hash(password, salt)
@@ -74,7 +77,7 @@ class AuthManager(private val accountDao: UserAccountDao) {
             user.passwordHash.toByteArray(Charsets.UTF_8)
         )
         if (!matches) {
-            return AuthResult.Error("Invalid email or password")
+            return AuthResult.Error("Incorrect password for this Gmail", "WRONG_PASSWORD")
         }
         return AuthResult.Success(createSession(user.email, user.displayName))
     }

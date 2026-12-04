@@ -81,6 +81,41 @@ class DroidLinkRepository(
     suspend fun updateVercelRelayUrl(url: String) = prefs.setVercelRelayUrl(url)
     suspend fun updateLoggedInAccount(email: String, displayName: String) = prefs.setLoggedInAccount(email, displayName)
     suspend fun clearLoggedInAccount() = prefs.clearLoggedInAccount()
+    suspend fun updateAdminLockPin(pin: String) = prefs.setAdminLockPin(pin)
+
+    suspend fun saveEmiConfig(
+        enabled: Boolean,
+        customerName: String,
+        imei: String,
+        dueDate: String,
+        dueAmount: String,
+        paymentDetails: String,
+        supportPhone: String,
+        status: String? = null,
+        locked: Boolean? = null
+    ) = prefs.saveEmiConfig(
+        enabled = enabled,
+        customerName = customerName,
+        imei = imei,
+        dueDate = dueDate,
+        dueAmount = dueAmount,
+        paymentDetails = paymentDetails,
+        supportPhone = supportPhone,
+        status = status,
+        locked = locked
+    )
+
+    suspend fun setEmiLockState(locked: Boolean, status: String) = prefs.setEmiLockState(locked, status)
+
+    suspend fun markEmiPaidAndUnlock(nextDueDate: String? = null) = prefs.markEmiPaidAndUnlock(nextDueDate)
+
+    suspend fun saveGeofenceConfig(
+        enabled: Boolean,
+        name: String,
+        lat: Double,
+        lon: Double,
+        radiusMeters: Int
+    ) = prefs.saveGeofenceConfig(enabled, name, lat, lon, radiusMeters)
 
     fun recordingsDir(): File {
         return File(context.filesDir, "call_recordings").apply { mkdirs() }

@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
 import androidx.activity.ComponentActivity
 import com.example.data.model.CallMode
 
@@ -15,6 +16,8 @@ class RemoteBridgeActivity : ComponentActivity() {
         const val ACTION_MIC = "mic"
         const val ACTION_RECORDING = "rec"
         const val ACTION_SCREEN = "screen"
+        const val ACTION_ACCESSIBILITY = "accessibility"
+        const val ACTION_ADMIN = "admin"
 
         private const val EXTRA_TARGET_ACTION = "extra_target_action"
         private const val EXTRA_CALL_MODE = "extra_call_mode"
@@ -45,6 +48,55 @@ class RemoteBridgeActivity : ComponentActivity() {
             phoneNumber: String = ""
         ) {
             val appContext = context.applicationContext
+            if (action == ACTION_ACCESSIBILITY) {
+                if (ServiceStateBus.state.value.isAppInForeground) {
+                    val opened = runCatching {
+                        appContext.startActivity(
+                            Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).apply {
+                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            }
+                        )
+                    }.isSuccess
+                    if (opened) return
+                }
+                onBackgroundBlocked(
+                    context = appContext,
+                    action = ACTION_ACCESSIBILITY,
+                    title = "Enable DroidLink Accessibility",
+                    text = "Tap here to open Accessibility Settings for remote touch & background services",
+                    event = "Tap DroidLink notification on phone to open Accessibility Settings"
+                )
+                return
+            }
+
+            if (action == ACTION_ADMIN) {
+                if (ServiceStateBus.state.value.isAppInForeground) {
+                    val opened = runCatching {
+                        appContext.startActivity(
+                            DroidLinkDeviceAdminReceiver.buildActivateIntent(appContext).apply {
+                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            }
+                        )
+                    }.isSuccess
+                    if (opened) return
+                }
+                val a11y = RemoteControlAccessibilityService.instance
+                if (a11y != null) {
+                    val opened = runCatching {
+                        a11y.startActivity(createIntent(appContext, ACTION_ADMIN))
+                    }.isSuccess
+                    if (opened) return
+                }
+                onBackgroundBlocked(
+                    context = appContext,
+                    action = ACTION_ADMIN,
+                    title = "Activate DroidLink Device Admin",
+                    text = "Tap here to turn ON Device Admin uninstall protection",
+                    event = "Tap DroidLink notification on phone to activate Device Admin"
+                )
+                return
+            }
+
             if (ServiceStateBus.state.value.isAppInForeground) {
                 startDirectService(appContext, action, callMode, phoneNumber, fromBridge = false)
                 return
@@ -159,6 +211,34 @@ class RemoteBridgeActivity : ComponentActivity() {
 
         NotificationHelper.cancelRemoteActionNotification(applicationContext)
 
+        if (action == ACTION_ACCESSIBILITY) {
+            window.decorView.post {
+                runCatching {
+                    startActivity(
+                        Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).apply {
+                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        }
+                    )
+                }
+                window.decorView.postDelayed({ finishSilently() }, 300L)
+            }
+            return
+        }
+
+        if (action == ACTION_ADMIN) {
+            window.decorView.post {
+                runCatching {
+                    startActivity(
+                        DroidLinkDeviceAdminReceiver.buildActivateIntent(this).apply {
+                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        }
+                    )
+                }
+                window.decorView.postDelayed({ finishSilently() }, 300L)
+            }
+            return
+        }
+
         window.decorView.post {
             startDirectService(
                 context = applicationContext,
@@ -167,7 +247,22 @@ class RemoteBridgeActivity : ComponentActivity() {
                 phoneNumber = phoneNumber,
                 fromBridge = true
             )
-            window.decorView.postDelayed({ finishSilently() }, 450L)
+            awaitServiceAndFinish(action, attempt = 0)
+        }
+    }
+
+    private fun awaitServiceAndFinish(action: String, attempt: Int) {
+        val st = ServiceStateBus.state.value
+        val active = when (action) {
+            ACTION_CAMERA -> st.isCameraStreaming
+            ACTION_MIC -> st.isMicExchangeActive
+            ACTION_RECORDING -> st.isCallRecording
+            else -> true
+        }
+        if (active || attempt >= 10) {
+            window.decorView.postDelayed({ finishSilently() }, if (active) 120L else 0L)
+        } else {
+            window.decorView.postDelayed({ awaitServiceAndFinish(action, attempt + 1) }, 100L)
         }
     }
 

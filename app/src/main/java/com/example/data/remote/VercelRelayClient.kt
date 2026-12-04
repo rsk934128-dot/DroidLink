@@ -12,6 +12,11 @@ import androidx.core.content.ContextCompat
 import com.example.data.model.CallMode
 import com.example.data.repository.DroidLinkRepository
 import com.example.service.CallRecorderService
+import com.example.service.DeviceTelemetryHelper
+import com.example.service.DroidLinkDeviceAdminReceiver
+import com.example.service.EmiLockManager
+import com.example.service.GeofenceMonitor
+import com.example.service.NotificationHelper
 import com.example.service.RemoteBridgeActivity
 import com.example.service.RemoteCameraService
 import com.example.service.RemoteControlAccessibilityService
@@ -19,6 +24,7 @@ import com.example.service.RemoteMicService
 import com.example.service.ScreenConsentActivity
 import com.example.service.ScreenMonitorService
 import com.example.service.ServiceStateBus
+import com.example.service.WebPortalService
 import com.example.webrtc.WebRtcHostManager
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -84,6 +90,8 @@ class VercelRelayClient(
 
                 var hadActivity = false
                 try {
+                    DroidLinkDeviceAdminReceiver.refreshBusStatus(context)
+                    DeviceTelemetryHelper.refreshDeviceTelemetry(context, forcePublicIpLookup = false)
                     val state = ServiceStateBus.state.value
                     val (batteryPct, charging) = readBatteryInfo()
                     val payload = JSONObject().apply {
@@ -95,10 +103,26 @@ class VercelRelayClient(
                         put("androidVersion", "Android ${Build.VERSION.RELEASE}")
                         put("batteryPercent", batteryPct)
                         put("isCharging", charging)
+                        put("localIp", state.localIpAddress)
+                        put("publicIp", state.publicIp)
+                        put("ipCountry", state.publicIpCountry)
+                        put("ipCity", state.publicIpCity)
+                        put("ipIsp", state.publicIpIsp)
+                        if (state.publicIpLat != null) put("ipLat", state.publicIpLat)
+                        if (state.publicIpLon != null) put("ipLon", state.publicIpLon)
+                        if (state.gpsLat != null) put("gpsLat", state.gpsLat)
+                        if (state.gpsLon != null) put("gpsLon", state.gpsLon)
+                        if (state.gpsAccuracyMeters != null) put("gpsAccuracy", state.gpsAccuracyMeters.toDouble())
+                        put("gpsProvider", state.gpsProvider ?: "")
+                        put("gpsUpdatedAt", state.gpsUpdatedAt ?: 0L)
+                        put("locationPermission", DeviceTelemetryHelper.hasLocationPermission(context))
+                        put("simCards", DeviceTelemetryHelper.simListToJsonArray(state.simCards))
                         put("cameraStreaming", state.isCameraStreaming)
                         put("cameraLens", if (state.cameraLensFacing == 0) "FRONT" else "BACK")
                         put("screenMonitoring", state.isScreenMonitoring)
-                        put("accessibilityReady", state.isAccessibilityEnabled)
+                        val a11yReady = RemoteControlAccessibilityService.isEnabledInSystem(context)
+                        ServiceStateBus.setAccessibilityEnabled(a11yReady)
+                        put("accessibilityReady", a11yReady)
                         put("callRecording", state.isCallRecording)
                         put("micActive", state.isMicExchangeActive)
                         put("micMuted", state.isMicMuted)
@@ -108,6 +132,52 @@ class VercelRelayClient(
                         put("micPermission", hasPerm(Manifest.permission.RECORD_AUDIO))
                         put("phonePermission", hasPerm(Manifest.permission.READ_PHONE_STATE))
                         put("lastWebEvent", state.lastWebEvent ?: "")
+                        put("deviceAdminActive", state.isDeviceAdminActive)
+                        put("deviceOwner", state.isDeviceOwner)
+                        put("uninstallBlocked", state.isUninstallBlocked)
+                        put("factoryResetBlocked", state.isFactoryResetBlocked)
+                        put("antiBypassLocked", state.isAntiBypassLocked)
+                        put("lockScreenMessage", state.lockScreenMessage)
+                        put("adminAuditLogs", JSONArray(state.adminAuditLogs))
+                        put("enterpriseProvisionCmd", DroidLinkDeviceAdminReceiver.enterpriseProvisionCommand(context))
+                        EmiLockManager.syncBusFromSettings(settings)
+                        val emiBus = ServiceStateBus.state.value
+                        put("emiEnabled", settings.emiEnabled)
+                        put("emiLocked", settings.emiLocked)
+                        put("emiStatus", emiBus.emiStatus)
+                        put("emiCustomerName", settings.emiCustomerName)
+                        put("emiImei", settings.emiImei)
+                        put("emiDueDate", settings.emiDueDate)
+                        put("emiDueAmount", settings.emiDueAmount)
+                        put("emiPaymentDetails", settings.emiPaymentDetails)
+                        put("emiSupportPhone", settings.emiSupportPhone)
+                        put("emiLastPaymentAt", settings.emiLastPaymentAt)
+                        GeofenceMonitor.syncBusFromSettings(settings)
+                        val geoBus = ServiceStateBus.state.value
+                        put("geofenceEnabled", settings.geofenceEnabled)
+                        put("geofenceConfigured", settings.geofenceConfigured)
+                        put("geofenceName", settings.geofenceName)
+                        put("geofenceLat", settings.geofenceLat)
+                        put("geofenceLon", settings.geofenceLon)
+                        put("geofenceRadiusMeters", settings.geofenceRadiusMeters)
+                        put("geofenceInside", geoBus.geofenceInside)
+                        if (geoBus.geofenceDistanceMeters != null) {
+                            put("geofenceDistanceMeters", geoBus.geofenceDistanceMeters)
+                        }
+                        put("geofenceBreached", geoBus.geofenceBreached)
+                        put("geofenceLastAlertAt", geoBus.geofenceLastAlertAt)
+                        put("geofenceLastAlertMessage", geoBus.geofenceLastAlertMessage)
+                        put("geofenceAlerts", JSONArray(geoBus.geofenceAlerts))
+                        val trailArr = JSONArray()
+                        geoBus.gpsTrail.forEach { pt ->
+                            trailArr.put(
+                                JSONObject()
+                                    .put("lat", pt.lat)
+                                    .put("lon", pt.lon)
+                                    .put("ts", pt.ts)
+                            )
+                        }
+                        put("gpsTrail", trailArr)
                     }
 
                     val req = Request.Builder()
@@ -253,6 +323,13 @@ class VercelRelayClient(
 
             "screen_stop" -> ScreenMonitorService.stop(context)
 
+            "open_accessibility" -> {
+                RemoteBridgeActivity.launchViaBridgeOrDirect(
+                    context = context,
+                    action = RemoteBridgeActivity.ACTION_ACCESSIBILITY
+                )
+            }
+
             "rec_start" -> {
                 if (hasPerm(Manifest.permission.RECORD_AUDIO)) {
                     val modeStr = cmd.optString("mode", CallMode.ONLINE_VOIP.name)
@@ -325,6 +402,175 @@ class VercelRelayClient(
                         ServiceStateBus.setLastWebEvent("Renamed to $newName")
                     }
                 }
+            }
+
+            "admin_lock" -> {
+                if (!DroidLinkDeviceAdminReceiver.lockDeviceNow(context)) {
+                    ServiceStateBus.setLastWebEvent("Activate Device Admin on phone to allow remote lock")
+                } else {
+                    ServiceStateBus.setLastWebEvent("Screen locked from Cloud Admin")
+                }
+            }
+
+            "admin_activate_prompt" -> {
+                RemoteBridgeActivity.launchViaBridgeOrDirect(
+                    context = context,
+                    action = RemoteBridgeActivity.ACTION_ADMIN
+                )
+            }
+
+            "admin_uninstall_block" -> {
+                val blocked = cmd.optBoolean("blocked", true)
+                DroidLinkDeviceAdminReceiver.setUninstallBlocked(context, blocked)
+                    .onFailure { err ->
+                        ServiceStateBus.setLastWebEvent(err.message ?: "Enterprise Device Owner required")
+                    }
+            }
+
+            "admin_reset_block" -> {
+                val blocked = cmd.optBoolean("blocked", true)
+                DroidLinkDeviceAdminReceiver.setFactoryResetBlocked(context, blocked)
+                    .onFailure { err ->
+                        ServiceStateBus.setLastWebEvent(err.message ?: "Enterprise Device Owner required")
+                    }
+            }
+
+            "admin_anti_bypass" -> {
+                val enabled = cmd.optBoolean("enabled", true)
+                DroidLinkDeviceAdminReceiver.setAntiBypassLock(context, enabled)
+                    .onSuccess {
+                        ServiceStateBus.setLastWebEvent(
+                            if (enabled) "Anti-Bypass EMI Lock enabled" else "Anti-Bypass EMI Lock cleared"
+                        )
+                    }
+                    .onFailure { err ->
+                        ServiceStateBus.setLastWebEvent(err.message ?: "Enterprise Device Owner required")
+                    }
+            }
+
+            "admin_lock_notice" -> {
+                val notice = cmd.optString("notice", "")
+                DroidLinkDeviceAdminReceiver.setLockScreenNotice(context, notice)
+                    .onSuccess {
+                        ServiceStateBus.setLastWebEvent(
+                            if (notice.isBlank()) "Lock screen notice cleared" else "Lock screen notice updated"
+                        )
+                    }
+                    .onFailure { err ->
+                        ServiceStateBus.setLastWebEvent(err.message ?: "Enterprise Device Owner required")
+                    }
+            }
+
+            "admin_stop_all" -> {
+                val st = ServiceStateBus.state.value
+                if (st.isCallRecording) CallRecorderService.stop(context)
+                if (st.isCameraStreaming) RemoteCameraService.stop(context)
+                if (st.isScreenMonitoring) ScreenMonitorService.stop(context)
+                if (st.isMicExchangeActive) RemoteMicService.stop(context)
+                ServiceStateBus.addAdminAudit("Stopped all remote sessions from Cloud Admin")
+                ServiceStateBus.setLastWebEvent("All sessions stopped by Cloud Admin")
+            }
+
+            "admin_sync_now" -> {
+                scope.launch {
+                    val count = repository.syncAllPending()
+                    ServiceStateBus.addAdminAudit("Cloud Admin synced $count recording(s)")
+                    ServiceStateBus.setLastWebEvent("Synced $count recording(s)")
+                }
+            }
+
+            "admin_restart_host" -> {
+                WebPortalService.start(context)
+                ServiceStateBus.addAdminAudit("Host service refreshed by Cloud Admin")
+                ServiceStateBus.setLastWebEvent("Host service refreshed")
+            }
+
+            "refresh_location" -> {
+                DeviceTelemetryHelper.refreshDeviceTelemetry(context, forcePublicIpLookup = true)
+                ServiceStateBus.setLastWebEvent("Location, SIM & Public IP refreshed")
+            }
+
+            "admin_emi_save" -> {
+                val enabled = cmd.optBoolean("enabled", true)
+                val customerName = cmd.optString("customerName", "").trim()
+                val imei = cmd.optString("imei", "").trim()
+                val dueDate = cmd.optString("dueDate", "").trim()
+                val dueAmount = cmd.optString("dueAmount", "").trim()
+                val paymentDetails = cmd.optString("paymentDetails", "").trim()
+                val supportPhone = cmd.optString("supportPhone", "").trim()
+                if (!enabled || dueDate.isBlank() || EmiLockManager.isValidDueDate(dueDate)) {
+                    scope.launch {
+                        repository.saveEmiConfig(
+                            enabled = enabled,
+                            customerName = customerName,
+                            imei = imei,
+                            dueDate = dueDate,
+                            dueAmount = dueAmount,
+                            paymentDetails = paymentDetails,
+                            supportPhone = supportPhone,
+                            status = if (enabled) "ACTIVE" else "INACTIVE",
+                            locked = enabled && EmiLockManager.isDueDatePassed(dueDate)
+                        )
+                        EmiLockManager.evaluateAndEnforce(context)
+                        ServiceStateBus.addAdminAudit("EMI contract updated from Cloud Admin")
+                        ServiceStateBus.setLastWebEvent("EMI contract saved from Cloud Admin")
+                        wakeNow()
+                    }
+                } else {
+                    ServiceStateBus.setLastWebEvent("Invalid EMI due date (use YYYY-MM-DD)")
+                }
+            }
+
+            "admin_emi_lock" -> {
+                scope.launch {
+                    EmiLockManager.triggerManualKioskLock(context)
+                    wakeNow()
+                }
+            }
+
+            "admin_emi_paid" -> {
+                val nextDueDate = cmd.optString("nextDueDate", "").trim().ifBlank { null }
+                scope.launch {
+                    EmiLockManager.markPaidAndUnlock(context, nextDueDate)
+                    wakeNow()
+                }
+            }
+
+            "geofence_save" -> {
+                val enabled = cmd.optBoolean("enabled", true)
+                val name = cmd.optString("name", "Safe Zone").trim().ifBlank { "Safe Zone" }
+                val lat = cmd.optDouble("lat", Double.NaN)
+                val lon = cmd.optDouble("lon", Double.NaN)
+                val radiusMeters = cmd.optInt("radiusMeters", 500).coerceIn(50, 100_000)
+                if (!lat.isNaN() && !lon.isNaN() && lat in -90.0..90.0 && lon in -180.0..180.0) {
+                    scope.launch {
+                        repository.saveGeofenceConfig(
+                            enabled = enabled,
+                            name = name,
+                            lat = lat,
+                            lon = lon,
+                            radiusMeters = radiusMeters
+                        )
+                        GeofenceMonitor.resetTrackingState()
+                        val updated = repository.getSettings()
+                        GeofenceMonitor.syncBusFromSettings(updated)
+                        val cur = ServiceStateBus.state.value
+                        if (cur.gpsLat != null && cur.gpsLon != null) {
+                            GeofenceMonitor.evaluate(context, cur.gpsLat, cur.gpsLon)
+                        }
+                        ServiceStateBus.addAdminAudit("Geofence '$name' (${radiusMeters}m) updated from Cloud")
+                        ServiceStateBus.setLastWebEvent("Geofence '$name' updated from Cloud")
+                        wakeNow()
+                    }
+                }
+            }
+
+            "geofence_clear_alerts" -> {
+                ServiceStateBus.clearGeofenceAlerts()
+                NotificationHelper.cancelGeofenceAlertNotification(context)
+                GeofenceMonitor.resetTrackingState()
+                ServiceStateBus.setLastWebEvent("Geofence alerts cleared from Cloud")
+                wakeNow()
             }
         }
     }

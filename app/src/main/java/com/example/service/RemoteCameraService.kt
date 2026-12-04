@@ -167,6 +167,7 @@ class RemoteCameraService : Service(), LifecycleOwner {
     }
 
     private fun startCameraProvider() {
+        ServiceStateBus.setLastWebEvent("Camera foreground active — opening lens...")
         val future = ProcessCameraProvider.getInstance(this)
         future.addListener({
             try {

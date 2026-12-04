@@ -140,6 +140,7 @@ class ScreenMonitorService : Service() {
     }
 
     private fun startProjection(resultCode: Int, data: Intent) {
+        releaseCaptureResources()
         try {
             val manager = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
             val projection = manager.getMediaProjection(resultCode, data) ?: run {
@@ -149,55 +150,59 @@ class ScreenMonitorService : Service() {
             }
             mediaProjection = projection
 
-        val wm = getSystemService(Context.WINDOW_SERVICE) as WindowManager
-        val (fullW, fullH, dpi) = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            val bounds = wm.maximumWindowMetrics.bounds
-            Triple(bounds.width(), bounds.height(), resources.configuration.densityDpi)
-        } else {
-            val dm = DisplayMetrics()
-            @Suppress("DEPRECATION")
-            wm.defaultDisplay.getRealMetrics(dm)
-            Triple(dm.widthPixels, dm.heightPixels, dm.densityDpi)
-        }
+            val wm = getSystemService(Context.WINDOW_SERVICE) as WindowManager
+            val (fullW, fullH, dpi) = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                val bounds = wm.maximumWindowMetrics.bounds
+                Triple(bounds.width(), bounds.height(), resources.configuration.densityDpi)
+            } else {
+                val dm = DisplayMetrics()
+                @Suppress("DEPRECATION")
+                wm.defaultDisplay.getRealMetrics(dm)
+                Triple(dm.widthPixels, dm.heightPixels, dm.densityDpi)
+            }
 
-        val scale = (720f / fullW.coerceAtLeast(1).toFloat()).coerceAtMost(1f)
-        captureWidth = ((fullW * scale).toInt().coerceAtLeast(360)) and 1.inv()
-        captureHeight = ((fullH * scale).toInt().coerceAtLeast(640)) and 1.inv()
-        captureDpi = dpi
+            val scale = (720f / fullW.coerceAtLeast(1).toFloat()).coerceAtMost(1f)
+            captureWidth = ((fullW * scale).toInt().coerceAtLeast(360)) and 1.inv()
+            captureHeight = ((fullH * scale).toInt().coerceAtLeast(640)) and 1.inv()
+            captureDpi = dpi
 
-        handlerThread = HandlerThread("ScreenMonitorThread").apply { start() }
-        handler = Handler(handlerThread!!.looper)
+            val thread = HandlerThread("ScreenMonitorThread").apply { start() }
+            val threadHandler = Handler(thread.looper)
+            handlerThread = thread
+            handler = threadHandler
 
-        // Android 14+ requires registering MediaProjection.Callback BEFORE createVirtualDisplay()
-        projection.registerCallback(projectionCallback, handler)
+            // Android 14+ (SDK 34+) strictly requires registering MediaProjection.Callback BEFORE createVirtualDisplay()
+            projection.registerCallback(projectionCallback, threadHandler)
 
-        val webRtcHost = (application as DroidLinkApp).webRtcHost
-        val sth = webRtcHost.createSurfaceTextureHelper("DroidLinkScreenSTH")
-        surfaceTextureHelper = sth
-        sth.setTextureSize(captureWidth, captureHeight)
-        sth.startListening { frame ->
-            webRtcHost.pushScreenFrame(frame)
-            val now = System.currentTimeMillis()
-            if (now - lastJpegEmitMs >= 130L) {
-                lastJpegEmitMs = now
-                encodeI420FrameToJpeg(frame)?.let { jpeg ->
-                    ServiceStateBus.updateScreenFrame(jpeg)
+            val webRtcHost = (application as DroidLinkApp).webRtcHost
+            val sth = webRtcHost.createSurfaceTextureHelper("DroidLinkScreenSTH")
+            surfaceTextureHelper = sth
+            sth.setTextureSize(captureWidth, captureHeight)
+            sth.startListening { frame ->
+                webRtcHost.pushScreenFrame(frame)
+                val now = System.currentTimeMillis()
+                if (now - lastJpegEmitMs >= 130L) {
+                    lastJpegEmitMs = now
+                    encodeI420FrameToJpeg(frame)?.let { jpeg ->
+                        ServiceStateBus.updateScreenFrame(jpeg)
+                    }
                 }
             }
-        }
 
-        projectionSurface = Surface(sth.surfaceTexture)
+            val surface = Surface(sth.surfaceTexture)
+            projectionSurface = surface
             virtualDisplay = projection.createVirtualDisplay(
                 "DroidLinkScreenMirror",
                 captureWidth,
                 captureHeight,
                 captureDpi,
                 DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
-                projectionSurface,
+                surface,
                 null,
-                handler
+                threadHandler
             )
             ServiceStateBus.updateScreenMonitorState(true, fullW, fullH)
+            ServiceStateBus.setLastWebEvent("Screen Monitor active (${fullW}x${fullH})")
         } catch (e: Exception) {
             ServiceStateBus.setLastWebEvent("Screen projection failed: ${e.localizedMessage ?: e.javaClass.simpleName}")
             stopScreenCapture()
@@ -253,7 +258,7 @@ class ScreenMonitorService : Service() {
         }
     }
 
-    private fun stopScreenCapture() {
+    private fun releaseCaptureResources() {
         runCatching { surfaceTextureHelper?.stopListening() }
         runCatching { virtualDisplay?.release() }
         virtualDisplay = null
@@ -267,7 +272,10 @@ class ScreenMonitorService : Service() {
         runCatching { handlerThread?.quitSafely() }
         handlerThread = null
         handler = null
+    }
 
+    private fun stopScreenCapture() {
+        releaseCaptureResources()
         (application as? DroidLinkApp)?.webRtcHost?.closeChannel("screen")
         ServiceStateBus.updateScreenMonitorState(false)
         ServiceStateBus.clearScreenFrame()

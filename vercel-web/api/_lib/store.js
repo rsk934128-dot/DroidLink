@@ -9,12 +9,17 @@ function getSessionSecret() {
   if (process.env.SESSION_SECRET && process.env.SESSION_SECRET.trim()) {
     return process.env.SESSION_SECRET.trim();
   }
-  const seed =
+  const projectSeed =
     process.env.VERCEL_PROJECT_ID ||
-    process.env.VERCEL_URL ||
-    process.env.KV_REST_API_URL ||
-    'droidlink-cloud-session-secret-v1';
-  return crypto.createHash('sha256').update(`droidlink:${seed}`).digest('hex');
+    process.env.VERCEL_PROJECT_PRODUCTION_URL ||
+    process.env.KV_REST_API_URL;
+  if (projectSeed && String(projectSeed).trim()) {
+    return crypto.createHash('sha256').update(`droidlink:${String(projectSeed).trim()}`).digest('hex');
+  }
+  if (!globalThis.__droidlinkSessionSecret) {
+    globalThis.__droidlinkSessionSecret = crypto.randomBytes(32).toString('hex');
+  }
+  return globalThis.__droidlinkSessionSecret;
 }
 
 function isKvEnabled() {

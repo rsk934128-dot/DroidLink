@@ -1,0 +1,521 @@
+package com.example.service
+
+import android.Manifest
+import android.annotation.SuppressLint
+import android.content.Context
+import android.content.pm.PackageManager
+import android.location.Location
+import android.location.LocationListener
+import android.location.LocationManager
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
+import android.os.Build
+import android.os.Bundle
+import android.os.Looper
+import android.telephony.SubscriptionInfo
+import android.telephony.SubscriptionManager
+import android.telephony.TelephonyManager
+import androidx.core.content.ContextCompat
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import org.json.JSONArray
+import org.json.JSONObject
+import java.net.Inet4Address
+import java.net.NetworkInterface
+import java.util.concurrent.TimeUnit
+
+data class SimCardInfo(
+    val slotIndex: Int,
+    val subscriptionId: Int,
+    val carrierName: String,
+    val displayName: String,
+    val phoneNumber: String,
+    val countryIso: String,
+    val mcc: String,
+    val mnc: String,
+    val networkType: String,
+    val isRoaming: Boolean
+) {
+    fun toJson(): JSONObject = JSONObject().apply {
+        put("slotIndex", slotIndex)
+        put("subscriptionId", subscriptionId)
+        put("carrierName", carrierName)
+        put("displayName", displayName)
+        put("phoneNumber", phoneNumber)
+        put("countryIso", countryIso)
+        put("mcc", mcc)
+        put("mnc", mnc)
+        put("networkType", networkType)
+        put("isRoaming", isRoaming)
+    }
+}
+
+data class IpLookupResult(
+    val ip: String,
+    val success: Boolean,
+    val country: String = "",
+    val countryCode: String = "",
+    val region: String = "",
+    val city: String = "",
+    val postal: String = "",
+    val latitude: Double? = null,
+    val longitude: Double? = null,
+    val isp: String = "",
+    val org: String = "",
+    val asn: String = "",
+    val timezone: String = "",
+    val error: String = ""
+) {
+    fun toJson(): JSONObject = JSONObject().apply {
+        put("ip", ip)
+        put("success", success)
+        put("country", country)
+        put("countryCode", countryCode)
+        put("region", region)
+        put("city", city)
+        put("postal", postal)
+        if (latitude != null) put("latitude", latitude) else put("latitude", JSONObject.NULL)
+        if (longitude != null) put("longitude", longitude) else put("longitude", JSONObject.NULL)
+        put("isp", isp)
+        put("org", org)
+        put("asn", asn)
+        put("timezone", timezone)
+        if (error.isNotBlank()) put("error", error)
+    }
+}
+
+data class NumberPrefixInfo(
+    val input: String,
+    val normalized: String,
+    val country: String,
+    val carrier: String,
+    val networkNote: String
+)
+
+object DeviceTelemetryHelper {
+    private val httpClient = OkHttpClient.Builder()
+        .connectTimeout(8, TimeUnit.SECONDS)
+        .readTimeout(10, TimeUnit.SECONDS)
+        .build()
+
+    @Volatile
+    private var lastPublicGeoFetchMs: Long = 0L
+
+    @Volatile
+    private var activeLocationListener: LocationListener? = null
+
+    @Volatile
+    private var appContextForGps: Context? = null
+
+    fun hasLocationPermission(context: Context): Boolean {
+        return ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) ==
+            PackageManager.PERMISSION_GRANTED ||
+            ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_COARSE_LOCATION) ==
+            PackageManager.PERMISSION_GRANTED
+    }
+
+    fun hasPhoneStatePermission(context: Context): Boolean {
+        return ContextCompat.checkSelfPermission(context, Manifest.permission.READ_PHONE_STATE) ==
+            PackageManager.PERMISSION_GRANTED
+    }
+
+    fun hasPhoneNumberPermission(context: Context): Boolean {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            ContextCompat.checkSelfPermission(context, Manifest.permission.READ_PHONE_NUMBERS) ==
+                PackageManager.PERMISSION_GRANTED || hasPhoneStatePermission(context)
+        } else {
+            hasPhoneStatePermission(context)
+        }
+    }
+
+    fun getLocalIpAddress(): String {
+        return runCatching {
+            val interfaces = NetworkInterface.getNetworkInterfaces()
+            while (interfaces.hasMoreElements()) {
+                val intf = interfaces.nextElement()
+                if (!intf.isUp || intf.isLoopback) continue
+                val addrs = intf.inetAddresses
+                while (addrs.hasMoreElements()) {
+                    val addr = addrs.nextElement()
+                    if (!addr.isLoopbackAddress && addr is Inet4Address) {
+                        return@runCatching addr.hostAddress ?: continue
+                    }
+                }
+            }
+            "127.0.0.1"
+        }.getOrDefault("127.0.0.1")
+    }
+
+    @SuppressLint("MissingPermission")
+    fun readSimCards(context: Context): List<SimCardInfo> {
+        val tm = context.getSystemService(Context.TELEPHONY_SERVICE) as? TelephonyManager
+            ?: return emptyList()
+        val hasPhone = hasPhoneStatePermission(context)
+        val hasNumberPerm = hasPhoneNumberPermission(context)
+        val netLabel = resolveNetworkTransportLabel(context, tm)
+
+        if (hasPhone) {
+            val sm = context.getSystemService(Context.TELEPHONY_SUBSCRIPTION_SERVICE) as? SubscriptionManager
+            val subs: List<SubscriptionInfo> = runCatching {
+                sm?.activeSubscriptionInfoList.orEmpty()
+            }.getOrDefault(emptyList())
+
+            if (subs.isNotEmpty()) {
+                return subs.map { info ->
+                    val rawNumber = if (hasNumberPerm) {
+                        readSubscriptionNumber(sm, info, tm)
+                    } else {
+                        ""
+                    }
+                    val mccStr = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                        info.mccString.orEmpty()
+                    } else {
+                        @Suppress("DEPRECATION")
+                        info.mcc.takeIf { it > 0 }?.toString().orEmpty()
+                    }
+                    val mncStr = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                        info.mncString.orEmpty()
+                    } else {
+                        @Suppress("DEPRECATION")
+                        info.mnc.takeIf { it > 0 }?.toString().orEmpty()
+                    }
+                    val subTm = tm.createForSubscriptionId(info.subscriptionId)
+                    SimCardInfo(
+                        slotIndex = info.simSlotIndex + 1,
+                        subscriptionId = info.subscriptionId,
+                        carrierName = info.carrierName?.toString().orEmpty()
+                            .ifBlank { subTm.networkOperatorName.orEmpty() }
+                            .ifBlank { "Unknown Carrier" },
+                        displayName = info.displayName?.toString().orEmpty(),
+                        phoneNumber = rawNumber,
+                        countryIso = info.countryIso.orEmpty().uppercase(),
+                        mcc = mccStr,
+                        mnc = mncStr,
+                        networkType = netLabel,
+                        isRoaming = subTm.isNetworkRoaming
+                    )
+                }
+            }
+        }
+
+        // Fallback single-SIM summary available without SubscriptionInfo list
+        val carrier = tm.simOperatorName.orEmpty().ifBlank { tm.networkOperatorName.orEmpty() }
+        val opCode = tm.simOperator.orEmpty()
+        val mcc = if (opCode.length >= 3) opCode.substring(0, 3) else ""
+        val mnc = if (opCode.length > 3) opCode.substring(3) else ""
+        val number = if (hasNumberPerm) {
+            runCatching {
+                @Suppress("DEPRECATION")
+                tm.line1Number.orEmpty()
+            }.getOrDefault("")
+        } else ""
+
+        return if (carrier.isNotBlank() || opCode.isNotBlank() || number.isNotBlank()) {
+            listOf(
+                SimCardInfo(
+                    slotIndex = 1,
+                    subscriptionId = -1,
+                    carrierName = carrier.ifBlank { "SIM Slot 1" },
+                    displayName = carrier,
+                    phoneNumber = number,
+                    countryIso = tm.simCountryIso.orEmpty().uppercase(),
+                    mcc = mcc,
+                    mnc = mnc,
+                    networkType = netLabel,
+                    isRoaming = tm.isNetworkRoaming
+                )
+            )
+        } else {
+            emptyList()
+        }
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun readSubscriptionNumber(
+        sm: SubscriptionManager?,
+        info: SubscriptionInfo,
+        tm: TelephonyManager
+    ): String {
+        return runCatching {
+            val fromApi33 = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && sm != null) {
+                sm.getPhoneNumber(info.subscriptionId)
+            } else {
+                ""
+            }
+            if (fromApi33.isNotBlank()) return@runCatching fromApi33.trim()
+
+            @Suppress("DEPRECATION")
+            val fromInfo = info.number.orEmpty().trim()
+            if (fromInfo.isNotBlank()) return@runCatching fromInfo
+
+            @Suppress("DEPRECATION")
+            tm.createForSubscriptionId(info.subscriptionId).line1Number.orEmpty().trim()
+        }.getOrDefault("")
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun resolveNetworkTransportLabel(context: Context, tm: TelephonyManager): String {
+        val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+        val active = cm?.activeNetwork
+        val caps = cm?.getNetworkCapabilities(active)
+        val transport = when {
+            caps?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true -> "Wi-Fi"
+            caps?.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) == true -> "Cellular"
+            caps?.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) == true -> "Ethernet"
+            else -> "Offline"
+        }
+        val dataType = if (hasPhoneStatePermission(context)) {
+            runCatching {
+                when (tm.dataNetworkType) {
+                    TelephonyManager.NETWORK_TYPE_NR -> "5G"
+                    TelephonyManager.NETWORK_TYPE_LTE -> "4G LTE"
+                    TelephonyManager.NETWORK_TYPE_HSPAP,
+                    TelephonyManager.NETWORK_TYPE_HSPA,
+                    TelephonyManager.NETWORK_TYPE_UMTS -> "3G"
+                    TelephonyManager.NETWORK_TYPE_EDGE,
+                    TelephonyManager.NETWORK_TYPE_GPRS -> "2G"
+                    else -> ""
+                }
+            }.getOrDefault("")
+        } else ""
+        return listOf(transport, dataType).filter { it.isNotBlank() }.joinToString(" • ")
+    }
+
+    @SuppressLint("MissingPermission")
+    fun readBestLocation(context: Context): Location? {
+        if (!hasLocationPermission(context)) return null
+        val lm = context.getSystemService(Context.LOCATION_SERVICE) as? LocationManager ?: return null
+        val providers = listOf(
+            LocationManager.GPS_PROVIDER,
+            LocationManager.NETWORK_PROVIDER,
+            LocationManager.PASSIVE_PROVIDER
+        )
+        var best: Location? = null
+        for (p in providers) {
+            val loc = runCatching {
+                if (lm.isProviderEnabled(p)) lm.getLastKnownLocation(p) else null
+            }.getOrNull() ?: continue
+            if (best == null || loc.time > best.time || loc.accuracy < best.accuracy) {
+                best = loc
+            }
+        }
+        return best
+    }
+
+    @SuppressLint("MissingPermission")
+    fun startLiveLocationTracking(context: Context) {
+        if (!hasLocationPermission(context)) return
+        val appCtx = context.applicationContext
+        appContextForGps = appCtx
+        val lm = appCtx.getSystemService(Context.LOCATION_SERVICE) as? LocationManager ?: return
+
+        if (activeLocationListener == null) {
+            val listener = object : LocationListener {
+                override fun onLocationChanged(location: Location) {
+                    handleIncomingLocation(appCtx, location)
+                }
+
+                @Deprecated("Deprecated in Android SDK")
+                override fun onStatusChanged(provider: String?, status: Int, extras: Bundle?) {}
+                override fun onProviderEnabled(provider: String) {}
+                override fun onProviderDisabled(provider: String) {}
+            }
+            activeLocationListener = listener
+            android.os.Handler(Looper.getMainLooper()).post {
+                val active = activeLocationListener ?: return@post
+                listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER).forEach { prov ->
+                    runCatching {
+                        if (lm.isProviderEnabled(prov)) {
+                            lm.requestLocationUpdates(prov, 5000L, 5f, active, Looper.getMainLooper())
+                        }
+                    }
+                }
+            }
+        }
+        requestFreshSingleFix(appCtx)
+    }
+
+    fun stopLiveLocationTracking(context: Context) {
+        val listener = activeLocationListener ?: return
+        activeLocationListener = null
+        val lm = context.applicationContext.getSystemService(Context.LOCATION_SERVICE) as? LocationManager ?: return
+        runCatching { lm.removeUpdates(listener) }
+    }
+
+    @SuppressLint("MissingPermission")
+    fun requestFreshSingleFix(context: Context) {
+        if (!hasLocationPermission(context)) return
+        val appCtx = context.applicationContext
+        val lm = appCtx.getSystemService(Context.LOCATION_SERVICE) as? LocationManager ?: return
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val provider = when {
+                runCatching { lm.isProviderEnabled(LocationManager.GPS_PROVIDER) }.getOrDefault(false) -> LocationManager.GPS_PROVIDER
+                runCatching { lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER) }.getOrDefault(false) -> LocationManager.NETWORK_PROVIDER
+                else -> return
+            }
+            runCatching {
+                lm.getCurrentLocation(provider, null, ContextCompat.getMainExecutor(appCtx)) { loc ->
+                    if (loc != null) {
+                        handleIncomingLocation(appCtx, loc)
+                    }
+                }
+            }
+        }
+    }
+
+    private fun handleIncomingLocation(context: Context, loc: Location) {
+        ServiceStateBus.updateSimAndLocation(
+            localIp = getLocalIpAddress(),
+            simCards = ServiceStateBus.state.value.simCards,
+            gpsLat = loc.latitude,
+            gpsLon = loc.longitude,
+            gpsAccuracyMeters = loc.accuracy,
+            gpsProvider = loc.provider,
+            gpsUpdatedAt = loc.time.takeIf { it > 0L } ?: System.currentTimeMillis()
+        )
+        ServiceStateBus.appendGpsTrailPoint(
+            lat = loc.latitude,
+            lon = loc.longitude,
+            ts = loc.time.takeIf { it > 0L } ?: System.currentTimeMillis()
+        )
+        GeofenceMonitor.evaluateAsync(context, loc.latitude, loc.longitude)
+    }
+
+    fun refreshDeviceTelemetry(context: Context, forcePublicIpLookup: Boolean = false) {
+        val simCards = readSimCards(context)
+        val loc = readBestLocation(context)
+        val localIp = getLocalIpAddress()
+
+        ServiceStateBus.updateSimAndLocation(
+            localIp = localIp,
+            simCards = simCards,
+            gpsLat = loc?.latitude,
+            gpsLon = loc?.longitude,
+            gpsAccuracyMeters = loc?.accuracy,
+            gpsProvider = loc?.provider,
+            gpsUpdatedAt = loc?.time
+        )
+        if (loc != null) {
+            ServiceStateBus.appendGpsTrailPoint(
+                lat = loc.latitude,
+                lon = loc.longitude,
+                ts = loc.time.takeIf { it > 0L } ?: System.currentTimeMillis()
+            )
+            GeofenceMonitor.evaluateAsync(context, loc.latitude, loc.longitude)
+        }
+        if (forcePublicIpLookup && hasLocationPermission(context)) {
+            startLiveLocationTracking(context)
+        }
+
+        val now = System.currentTimeMillis()
+        if (forcePublicIpLookup || now - lastPublicGeoFetchMs > 180_000L || ServiceStateBus.state.value.publicIp.isBlank()) {
+            lastPublicGeoFetchMs = now
+            val res = lookupIpInfo("")
+            if (res.success) {
+                ServiceStateBus.updatePublicIpGeo(res)
+            }
+        }
+    }
+
+    fun lookupIpInfo(rawIp: String): IpLookupResult {
+        val cleanIp = rawIp.trim().replace(Regex("[^0-9a-fA-F.:]"), "")
+        val targetUrl = if (cleanIp.isBlank()) {
+            "https://ipwho.is/"
+        } else {
+            "https://ipwho.is/$cleanIp"
+        }
+        return runCatching {
+            val req = Request.Builder()
+                .url(targetUrl)
+                .header("Accept", "application/json")
+                .build()
+            httpClient.newCall(req).execute().use { resp ->
+                val raw = resp.body?.string().orEmpty()
+                val json = JSONObject(raw)
+                val ok = json.optBoolean("success", resp.isSuccessful)
+                if (!ok) {
+                    return@runCatching IpLookupResult(
+                        ip = cleanIp.ifBlank { json.optString("ip", "") },
+                        success = false,
+                        error = json.optString("message", "IP lookup failed")
+                    )
+                }
+                val conn = json.optJSONObject("connection")
+                val tz = json.optJSONObject("timezone")
+                IpLookupResult(
+                    ip = json.optString("ip", cleanIp),
+                    success = true,
+                    country = json.optString("country", ""),
+                    countryCode = json.optString("country_code", ""),
+                    region = json.optString("region", ""),
+                    city = json.optString("city", ""),
+                    postal = json.optString("postal", ""),
+                    latitude = if (json.has("latitude") && !json.isNull("latitude")) json.optDouble("latitude") else null,
+                    longitude = if (json.has("longitude") && !json.isNull("longitude")) json.optDouble("longitude") else null,
+                    isp = conn?.optString("isp").orEmpty(),
+                    org = conn?.optString("org").orEmpty(),
+                    asn = conn?.optLong("asn")?.takeIf { it > 0 }?.let { "AS$it" }.orEmpty(),
+                    timezone = tz?.optString("id").orEmpty()
+                )
+            }
+        }.getOrElse { err ->
+            IpLookupResult(
+                ip = cleanIp,
+                success = false,
+                error = err.localizedMessage ?: "Network error during IP lookup"
+            )
+        }
+    }
+
+    fun lookupNumberPrefix(rawInput: String): NumberPrefixInfo {
+        val trimmed = rawInput.trim()
+        val digits = trimmed.filter { it.isDigit() }
+        val normalized = when {
+            digits.startsWith("8801") && digits.length >= 13 -> "0" + digits.substring(3)
+            digits.startsWith("01") && digits.length == 11 -> digits
+            else -> digits
+        }
+
+        return when {
+            digits.startsWith("880") || (digits.startsWith("01") && digits.length in 3..11) -> {
+                val p3 = if (normalized.length >= 3) normalized.substring(0, 3) else ""
+                val carrier = when (p3) {
+                    "017", "013" -> "Grameenphone (GP)"
+                    "018" -> "Robi"
+                    "016" -> "Airtel (Robi Axiata)"
+                    "019", "014" -> "Banglalink"
+                    "015" -> "Teletalk"
+                    else -> "Bangladesh Mobile / Telecom"
+                }
+                NumberPrefixInfo(
+                    input = trimmed,
+                    normalized = if (digits.startsWith("880")) "+$digits" else if (normalized.startsWith("01")) "+88$normalized" else trimmed,
+                    country = "Bangladesh (+880)",
+                    carrier = carrier,
+                    networkNote = "BTRC MCC 470 • Paired device SIMs are matched by exact number/carrier."
+                )
+            }
+            digits.startsWith("91") -> NumberPrefixInfo(trimmed, "+$digits", "India (+91)", "Indian Mobile Network (MCC 404/405)", "Prefix match only")
+            digits.startsWith("92") -> NumberPrefixInfo(trimmed, "+$digits", "Pakistan (+92)", "Pakistan Telecom (MCC 410)", "Prefix match only")
+            digits.startsWith("966") -> NumberPrefixInfo(trimmed, "+$digits", "Saudi Arabia (+966)", "Saudi Telecom", "Prefix match only")
+            digits.startsWith("971") -> NumberPrefixInfo(trimmed, "+$digits", "UAE (+971)", "Etisalat / du", "Prefix match only")
+            digits.startsWith("60") -> NumberPrefixInfo(trimmed, "+$digits", "Malaysia (+60)", "Malaysia Mobile", "Prefix match only")
+            digits.startsWith("65") -> NumberPrefixInfo(trimmed, "+$digits", "Singapore (+65)", "Singapore Mobile", "Prefix match only")
+            digits.startsWith("44") -> NumberPrefixInfo(trimmed, "+$digits", "United Kingdom (+44)", "UK Mobile", "Prefix match only")
+            digits.startsWith("1") && digits.length >= 10 -> NumberPrefixInfo(trimmed, "+$digits", "USA / Canada (+1)", "NANP Carrier", "Prefix match only")
+            else -> NumberPrefixInfo(
+                input = trimmed,
+                normalized = trimmed,
+                country = "Unknown / Local",
+                carrier = "Enter +CountryCode or 01XXXXXXXXX",
+                networkNote = "Matches paired DroidLink device SIM slots, carriers & IP addresses."
+            )
+        }
+    }
+
+    fun simListToJsonArray(list: List<SimCardInfo>): JSONArray {
+        val arr = JSONArray()
+        list.forEach { arr.put(it.toJson()) }
+        return arr
+    }
+}

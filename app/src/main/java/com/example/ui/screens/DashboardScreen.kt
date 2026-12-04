@@ -33,6 +33,7 @@ import androidx.compose.material.icons.filled.Cast
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Language
+import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.PhoneInTalk
@@ -97,6 +98,7 @@ fun DashboardScreen(
     val allRuntimeReady = permissions.camera &&
         permissions.microphone &&
         permissions.phoneState &&
+        permissions.location &&
         permissions.notifications
 
     val allPermissionsReady = allRuntimeReady && permissions.accessibility
@@ -204,6 +206,15 @@ fun DashboardScreen(
                         onGrant = { onRequestSinglePermission(Manifest.permission.READ_PHONE_STATE) }
                     )
 
+                    PermissionActionRow(
+                        icon = Icons.Filled.LocationOn,
+                        label = strings.permLocationLabel,
+                        granted = permissions.location,
+                        strings = strings,
+                        testTag = "perm_location_button",
+                        onGrant = { onRequestSinglePermission(Manifest.permission.ACCESS_FINE_LOCATION) }
+                    )
+
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                         PermissionActionRow(
                             icon = Icons.Filled.Notifications,
@@ -277,6 +288,19 @@ fun DashboardScreen(
                         }
                     }
 
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.45f),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = strings.permPersistTip,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(10.dp)
+                        )
+                    }
+
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -291,6 +315,20 @@ fun DashboardScreen(
                             ) {
                                 Text(
                                     text = strings.grantAllPermissionsBtn,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        } else {
+                            OutlinedButton(
+                                onClick = { openAppInfoSettings(context) },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
+                                    .testTag("dashboard_open_app_info_perms_button")
+                            ) {
+                                Text(
+                                    text = strings.openAppPermissionsBtn,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
@@ -314,11 +352,14 @@ fun DashboardScreen(
                             Icon(
                                 imageVector = Icons.Filled.BatteryChargingFull,
                                 contentDescription = strings.permBatteryLabel,
+                                tint = if (permissions.batteryUnrestricted) MaterialTheme.colorScheme.primary
+                                else MaterialTheme.colorScheme.tertiary,
                                 modifier = Modifier.size(18.dp)
                             )
                             Spacer(modifier = Modifier.width(6.dp))
                             Text(
-                                text = strings.batterySettingsLabel,
+                                text = if (permissions.batteryUnrestricted) "${strings.batterySettingsLabel} ✓"
+                                else strings.batterySettingsLabel,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )

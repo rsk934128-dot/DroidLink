@@ -1,17 +1,78 @@
 {
+  "id": "/",
   "name": "DroidLink Cloud Console",
   "short_name": "DroidLink",
-  "description": "WebRTC Remote Screen, Camera, Microphone & Call Archive Console",
+  "description": "WebRTC Remote Screen, Camera, Microphone Exchange, Call Archive & Enterprise Admin Console",
   "start_url": "/",
+  "scope": "/",
   "display": "standalone",
+  "display_override": ["window-controls-overlay", "standalone"],
+  "orientation": "any",
   "background_color": "#070b14",
   "theme_color": "#070b14",
+  "dir": "ltr",
+  "lang": "bn",
+  "categories": ["utilities", "productivity", "business"],
   "icons": [
     {
-      "src": "/images/droidlink-logo.jpg",
+      "src": "/icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icons/icon-512.png",
       "sizes": "512x512",
-      "type": "image/jpeg",
-      "purpose": "any maskable"
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icons/icon-maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ],
+  "screenshots": [
+    {
+      "src": "/images/screenshot-wide.png",
+      "sizes": "1280x720",
+      "type": "image/png",
+      "form_factor": "wide",
+      "label": "DroidLink Desktop WebRTC & Admin Console"
+    },
+    {
+      "src": "/images/screenshot-narrow.png",
+      "sizes": "720x1280",
+      "type": "image/png",
+      "form_factor": "narrow",
+      "label": "DroidLink Mobile Control & Fleet Dashboard"
+    }
+  ],
+  "shortcuts": [
+    {
+      "name": "Admin Panel",
+      "short_name": "Admin",
+      "url": "/?tab=admin",
+      "icons": [{ "src": "/icons/icon-192.png", "sizes": "192x192", "type": "image/png" }]
+    },
+    {
+      "name": "Live Screen Control",
+      "short_name": "Screen",
+      "url": "/?tab=screen",
+      "icons": [{ "src": "/icons/icon-192.png", "sizes": "192x192", "type": "image/png" }]
+    },
+    {
+      "name": "Remote Camera",
+      "short_name": "Camera",
+      "url": "/?tab=camera",
+      "icons": [{ "src": "/icons/icon-192.png", "sizes": "192x192", "type": "image/png" }]
+    },
+    {
+      "name": "IP, SIM & Live Map",
+      "short_name": "Map & IP",
+      "url": "/?tab=map",
+      "icons": [{ "src": "/icons/icon-192.png", "sizes": "192x192", "type": "image/png" }]
     }
   ]
 }

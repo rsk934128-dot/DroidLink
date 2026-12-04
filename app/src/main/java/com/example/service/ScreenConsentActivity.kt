@@ -26,14 +26,27 @@ class ScreenConsentActivity : ComponentActivity() {
                 val ok = runCatching { a11y.startActivity(intent) }.isSuccess
                 if (ok) return true
             }
-            // On Android 14+, background startActivity without Accessibility BAL is ignored silently;
-            // show a heads-up notification so the user can tap once right from Chrome or lock/home screen.
+            val notifGranted = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
+                androidx.core.content.ContextCompat.checkSelfPermission(
+                    appContext,
+                    android.Manifest.permission.POST_NOTIFICATIONS
+                ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+            } else {
+                true
+            }
+            val eventMsg = if (notifGranted) {
+                "Tap DroidLink notification on phone to approve Screen Share"
+            } else {
+                "Tap Approve Screen Share button below or grant Notification / Accessibility in DroidLink app"
+            }
+            // On Android 14+, background startActivity without Accessibility BAL is blocked;
+            // post a heads-up notification (if permitted) and let the website show a direct deep-link button.
             RemoteBridgeActivity.onBackgroundBlocked(
                 context = appContext,
                 action = RemoteBridgeActivity.ACTION_SCREEN,
                 title = "DroidLink Screen Share Request",
                 text = "Tap here to approve Screen Share for Web Console",
-                event = "Tap DroidLink notification on phone to approve Screen Share"
+                event = eventMsg
             )
             return false
         }

@@ -2,10 +2,12 @@ package com.example
 
 import android.Manifest
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.BatteryManager
 import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -17,10 +19,14 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.Language
+import androidx.compose.material.icons.filled.Map
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.outlined.AdminPanelSettings
 import androidx.compose.material.icons.outlined.Language
+import androidx.compose.material.icons.outlined.Map
 import androidx.compose.material.icons.outlined.Security
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.CenterAlignedTopAppBar
@@ -51,6 +57,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import androidx.credentials.CredentialManager
 import androidx.lifecycle.Lifecycle
@@ -75,8 +82,10 @@ import com.example.data.remote.FirebaseCloudRepository
 import com.example.ui.AppStrings
 import com.example.ui.CloudSyncViewModel
 import com.example.ui.DroidLinkViewModel
+import com.example.ui.screens.AdminScreen
 import com.example.ui.screens.AuthScreen
 import com.example.ui.screens.DashboardScreen
+import com.example.ui.screens.NetworkMapScreen
 import com.example.ui.screens.PortalScreen
 import com.example.ui.screens.QrScannerScreen
 import com.example.ui.screens.SettingsScreen
@@ -90,6 +99,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 object Routes {
     const val ROUTE_DASHBOARD = "dashboard"
     const val ROUTE_PORTAL = "portal"
+    const val ROUTE_MAP = "network_map"
+    const val ROUTE_ADMIN = "admin"
     const val ROUTE_SETTINGS = "settings"
     const val ROUTE_QR_SCANNER = "qr_scanner"
 }
@@ -103,6 +114,18 @@ private data class NavDestinationItem(
 )
 
 class MainActivity : ComponentActivity() {
+    private var pendingPermissionAction: String? = null
+
+    private val deepLinkPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        val action = pendingPermissionAction
+        pendingPermissionAction = null
+        if (granted && action != null) {
+            executeActionTarget(action)
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
@@ -111,13 +134,129 @@ class MainActivity : ComponentActivity() {
                 DroidLinkRoot()
             }
         }
+        handleActionDeepLink(intent)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleActionDeepLink(intent)
+    }
+
+    private fun handleActionDeepLink(incoming: Intent?) {
+        val uri = incoming?.data ?: return
+        if (!uri.scheme.equals("droidlink", ignoreCase = true) ||
+            !uri.host.equals("action", ignoreCase = true)
+        ) {
+            return
+        }
+        val target = uri.path.orEmpty().trim('/').lowercase()
+        executeActionTarget(target)
+    }
+
+    private fun executeActionTarget(target: String) {
+        val decor = window?.decorView
+        when (target) {
+            "screen" -> {
+                if (!com.example.service.ServiceStateBus.state.value.isScreenMonitoring) {
+                    runCatching {
+                        startActivity(Intent(this, com.example.service.ScreenConsentActivity::class.java))
+                    }
+                } else {
+                    decor?.postDelayed({ runCatching { moveTaskToBack(true) } }, 200L)
+                }
+            }
+            "accessibility" -> {
+                runCatching {
+                    startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                }
+            }
+            "admin" -> {
+                runCatching {
+                    startActivity(com.example.service.DroidLinkDeviceAdminReceiver.buildActivateIntent(this))
+                }
+            }
+            "camera" -> {
+                if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) ==
+                    PackageManager.PERMISSION_GRANTED
+                ) {
+                    runCatching {
+                        com.example.service.RemoteCameraService.start(applicationContext, fromBridge = true)
+                    }
+                    awaitServiceAndReturnToBrowser(decor) {
+                        com.example.service.ServiceStateBus.state.value.isCameraStreaming
+                    }
+                } else {
+                    pendingPermissionAction = "camera"
+                    deepLinkPermissionLauncher.launch(Manifest.permission.CAMERA)
+                }
+            }
+            "mic" -> {
+                if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) ==
+                    PackageManager.PERMISSION_GRANTED
+                ) {
+                    runCatching {
+                        com.example.service.RemoteMicService.start(applicationContext, fromBridge = true)
+                    }
+                    awaitServiceAndReturnToBrowser(decor) {
+                        com.example.service.ServiceStateBus.state.value.isMicExchangeActive
+                    }
+                } else {
+                    pendingPermissionAction = "mic"
+                    deepLinkPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                }
+            }
+            "rec" -> {
+                if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) ==
+                    PackageManager.PERMISSION_GRANTED
+                ) {
+                    runCatching {
+                        com.example.service.CallRecorderService.start(
+                            applicationContext,
+                            com.example.data.model.CallMode.ONLINE_VOIP,
+                            fromBridge = true
+                        )
+                    }
+                    awaitServiceAndReturnToBrowser(decor) {
+                        com.example.service.ServiceStateBus.state.value.isCallRecording
+                    }
+                } else {
+                    pendingPermissionAction = "rec"
+                    deepLinkPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                }
+            }
+        }
+    }
+
+    private fun awaitServiceAndReturnToBrowser(
+        decor: android.view.View?,
+        attempt: Int = 0,
+        isReady: () -> Boolean
+    ) {
+        if (decor == null) return
+        if (isReady()) {
+            decor.postDelayed({
+                if (!isFinishing && !isDestroyed) {
+                    runCatching { moveTaskToBack(true) }
+                }
+            }, 220L)
+        } else if (attempt < 24) {
+            decor.postDelayed({ awaitServiceAndReturnToBrowser(decor, attempt + 1, isReady) }, 100L)
+        }
     }
 }
 
 @Composable
 fun DroidLinkRoot(viewModel: DroidLinkViewModel = viewModel()) {
+    val context = LocalContext.current
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     var currentUser by remember { mutableStateOf(Firebase.auth.currentUser) }
+
+    LaunchedEffect(settings.emiLocked) {
+        if (settings.emiLocked && !com.example.service.EmiKioskLockActivity.isShowing) {
+            com.example.service.EmiLockManager.launchKioskLockScreen(context, settings)
+        }
+    }
 
     DisposableEffect(Unit) {
         val listener = FirebaseAuth.AuthStateListener { auth ->
@@ -210,6 +349,7 @@ private fun DroidLinkAuthenticatedShell(
     val recordings by viewModel.recordings.collectAsStateWithLifecycle()
     val permissions by viewModel.permissions.collectAsStateWithLifecycle()
     val feedback by viewModel.feedback.collectAsStateWithLifecycle()
+    val networkSearch by viewModel.networkSearch.collectAsStateWithLifecycle()
     val cloudDevicesState by (cloudViewModel?.devicesState ?: emptyDevicesFlow).collectAsStateWithLifecycle()
     val cloudRecordingsState by (cloudViewModel?.recordingsState ?: emptyRecordingsFlow).collectAsStateWithLifecycle()
     val lastSyncError by (cloudViewModel?.lastSyncError ?: emptySyncErrorFlow).collectAsStateWithLifecycle()
@@ -289,19 +429,49 @@ private fun DroidLinkAuthenticatedShell(
         }
     }
 
+    val activity = context as? android.app.Activity
+    var lastSinglePermission by remember { mutableStateOf<String?>(null) }
+
     // Runtime permission launchers (Permissions only; remote tools run from Website)
     val allRuntimePermissionsLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestMultiplePermissions()
-    ) {
+    ) { results ->
         viewModel.refreshPermissions()
+        val deniedPerms = results.filterValues { !it }.keys
+        if (deniedPerms.isNotEmpty() && activity != null) {
+            val permanentlyDenied = deniedPerms.any {
+                !ActivityCompat.shouldShowRequestPermissionRationale(activity, it)
+            }
+            if (permanentlyDenied) {
+                viewModel.showMessage(
+                    if (settings.useBengaliUi) "ফোনের App Info -> Permissions থেকে অনুমতি চালু করে 'While using app' দিন"
+                    else "Enable Permissions in App Info -> Permissions (select While using app)"
+                )
+                com.example.ui.screens.openAppInfoSettings(context)
+            }
+        }
     }
 
     val singlePermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) { granted ->
         viewModel.refreshPermissions()
+        val requested = lastSinglePermission
         if (!granted) {
-            viewModel.showMessage("Permission needed for Website remote access")
+            val permanentlyDenied = requested != null && activity != null &&
+                !ActivityCompat.shouldShowRequestPermissionRationale(activity, requested)
+            if (permanentlyDenied) {
+                viewModel.showMessage(
+                    if (settings.useBengaliUi) "অ্যান্ড্রয়েড পপআপ বন্ধ করেছে — App Info -> Permissions থেকে চালু করুন"
+                    else "OS dialog suppressed — enable permission in App Info -> Permissions"
+                )
+                com.example.ui.screens.openAppInfoSettings(context)
+            } else {
+                viewModel.showMessage(
+                    if (settings.useBengaliUi) "ওয়েবসাইট রিমোটের জন্য এই পারমিশন প্রয়োজন"
+                    else "Permission needed for Website remote access"
+                )
+            }
         }
     }
 
@@ -319,20 +489,52 @@ private fun DroidLinkAuthenticatedShell(
             viewModel.setAutoRecordCalls(true)
         } else {
             viewModel.setAutoRecordCalls(false)
-            viewModel.showMessage("Phone State & Microphone permissions required")
+            val permanentlyDenied = activity != null && (
+                (!phoneOk && !ActivityCompat.shouldShowRequestPermissionRationale(activity, Manifest.permission.READ_PHONE_STATE)) ||
+                    (!micOk && !ActivityCompat.shouldShowRequestPermissionRationale(activity, Manifest.permission.RECORD_AUDIO))
+                )
+            if (permanentlyDenied) {
+                viewModel.showMessage(
+                    if (settings.useBengaliUi) "App Info -> Permissions থেকে Phone এবং Microphone অনুমতি দিন"
+                    else "Grant Phone & Microphone in App Info -> Permissions"
+                )
+                com.example.ui.screens.openAppInfoSettings(context)
+            } else {
+                viewModel.showMessage("Phone State & Microphone permissions required")
+            }
         }
     }
 
     val requestAllPermissions: () -> Unit = {
         val perms = buildList {
-            add(Manifest.permission.CAMERA)
-            add(Manifest.permission.RECORD_AUDIO)
-            add(Manifest.permission.READ_PHONE_STATE)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            if (ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
+                add(Manifest.permission.CAMERA)
+            }
+            if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+                add(Manifest.permission.RECORD_AUDIO)
+            }
+            if (ContextCompat.checkSelfPermission(context, Manifest.permission.READ_PHONE_STATE) != PackageManager.PERMISSION_GRANTED) {
+                add(Manifest.permission.READ_PHONE_STATE)
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+                ContextCompat.checkSelfPermission(context, Manifest.permission.READ_PHONE_NUMBERS) != PackageManager.PERMISSION_GRANTED
+            ) {
+                add(Manifest.permission.READ_PHONE_NUMBERS)
+            }
+            if (ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED) {
+                add(Manifest.permission.ACCESS_FINE_LOCATION)
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+            ) {
                 add(Manifest.permission.POST_NOTIFICATIONS)
             }
         }.toTypedArray()
-        allRuntimePermissionsLauncher.launch(perms)
+        if (perms.isNotEmpty()) {
+            allRuntimePermissionsLauncher.launch(perms)
+        } else {
+            viewModel.refreshPermissions()
+        }
     }
 
     val navItems = listOf(
@@ -349,6 +551,20 @@ private fun DroidLinkAuthenticatedShell(
             selectedIcon = Icons.Filled.Language,
             unselectedIcon = Icons.Outlined.Language,
             testTag = "nav_portal"
+        ),
+        NavDestinationItem(
+            route = Routes.ROUTE_MAP,
+            label = strings.navMap,
+            selectedIcon = Icons.Filled.Map,
+            unselectedIcon = Icons.Outlined.Map,
+            testTag = "nav_map"
+        ),
+        NavDestinationItem(
+            route = Routes.ROUTE_ADMIN,
+            label = strings.navAdmin,
+            selectedIcon = Icons.Filled.AdminPanelSettings,
+            unselectedIcon = Icons.Outlined.AdminPanelSettings,
+            testTag = "nav_admin"
         ),
         NavDestinationItem(
             route = Routes.ROUTE_SETTINGS,
@@ -418,7 +634,13 @@ private fun DroidLinkAuthenticatedShell(
                                         contentDescription = item.label
                                     )
                                 },
-                                label = { Text(item.label, maxLines = 1) },
+                                label = {
+                                    Text(
+                                        text = item.label,
+                                        maxLines = 1,
+                                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+                                    )
+                                },
                                 modifier = Modifier.testTag(item.testTag)
                             )
                         }
@@ -470,6 +692,7 @@ private fun DroidLinkAuthenticatedShell(
                             },
                             onToggleAlwaysOn = { viewModel.setKeepAlwaysOn(it) },
                             onRequestSinglePermission = { permission ->
+                                lastSinglePermission = permission
                                 singlePermissionLauncher.launch(permission)
                             },
                             onRequestAllPermissions = requestAllPermissions,
@@ -520,6 +743,61 @@ private fun DroidLinkAuthenticatedShell(
                                 navController.navigate(Routes.ROUTE_QR_SCANNER)
                             },
                             onCopiedMessage = { viewModel.showMessage(it) }
+                        )
+                    }
+
+                    composable(Routes.ROUTE_MAP) {
+                        NetworkMapScreen(
+                            strings = strings,
+                            liveState = liveState,
+                            settings = settings,
+                            permissions = permissions,
+                            searchState = networkSearch,
+                            onRequestLocationPermission = {
+                                lastSinglePermission = Manifest.permission.ACCESS_FINE_LOCATION
+                                singlePermissionLauncher.launch(Manifest.permission.ACCESS_FINE_LOCATION)
+                            },
+                            onRefreshTelemetry = { viewModel.refreshNetworkTelemetry() },
+                            onSearchIp = { viewModel.searchIpAddress(it) },
+                            onSearchSim = { viewModel.searchSimNumber(it) },
+                            onSaveGeofence = { enabled, name, lat, lon, radius ->
+                                viewModel.saveGeofence(enabled, name, lat, lon, radius)
+                            },
+                            onClearGeofenceAlerts = { viewModel.clearGeofenceAlerts() },
+                            onShowMessage = { viewModel.showMessage(it) }
+                        )
+                    }
+
+                    composable(Routes.ROUTE_ADMIN) {
+                        AdminScreen(
+                            strings = strings,
+                            liveState = liveState,
+                            settings = settings,
+                            onLockDeviceNow = { viewModel.lockDeviceViaAdmin() },
+                            onToggleUninstallBlock = { viewModel.toggleEnterpriseUninstallBlock(it) },
+                            onToggleFactoryResetBlock = { viewModel.toggleEnterpriseFactoryResetBlock(it) },
+                            onToggleAntiBypassLock = { viewModel.toggleAntiBypassLock(it) },
+                            onUpdateLockScreenNotice = { viewModel.updateLockScreenNotice(it) },
+                            onRestartHost = { viewModel.restartWebPortalHost() },
+                            onStopAllSessions = { viewModel.stopAllSessions() },
+                            onSyncRecordings = { viewModel.syncAllPending() },
+                            onSaveAdminPin = { viewModel.saveAdminLockPin(it) },
+                            onClearAudits = { viewModel.clearAdminAuditLogs() },
+                            onCopiedMessage = { viewModel.showMessage(it) },
+                            onSaveEmiConfig = { enabled, customer, imei, dueDate, dueAmount, paymentDetails, supportPhone ->
+                                viewModel.saveEmiConfiguration(
+                                    enabled = enabled,
+                                    customerName = customer,
+                                    imei = imei,
+                                    dueDate = dueDate,
+                                    dueAmount = dueAmount,
+                                    paymentDetails = paymentDetails,
+                                    supportPhone = supportPhone
+                                )
+                            },
+                            onLockEmiKioskNow = { viewModel.lockEmiKioskNow() },
+                            onMarkEmiPaidAndUnlock = { viewModel.markEmiPaidAndUnlock() },
+                            onDetectImei = { viewModel.detectDeviceImei() }
                         )
                     }
 

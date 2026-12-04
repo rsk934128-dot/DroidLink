@@ -7,8 +7,10 @@ import android.provider.Settings
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.doublePreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
@@ -32,7 +34,24 @@ data class AppSettings(
     val deviceId: String = "",
     val deviceName: String = "",
     val loggedInAccountEmail: String = "",
-    val loggedInAccountName: String = ""
+    val loggedInAccountName: String = "",
+    val adminLockPin: String = "",
+    val emiEnabled: Boolean = false,
+    val emiCustomerName: String = "",
+    val emiImei: String = "",
+    val emiDueDate: String = "",
+    val emiDueAmount: String = "",
+    val emiPaymentDetails: String = "",
+    val emiSupportPhone: String = "",
+    val emiStatus: String = "ACTIVE",
+    val emiLocked: Boolean = false,
+    val emiLastPaymentAt: Long = 0L,
+    val geofenceEnabled: Boolean = false,
+    val geofenceConfigured: Boolean = false,
+    val geofenceName: String = "Safe Zone",
+    val geofenceLat: Double = 0.0,
+    val geofenceLon: Double = 0.0,
+    val geofenceRadiusMeters: Int = 500
 )
 
 class SettingsPreferences(private val context: Context) {
@@ -51,6 +70,23 @@ class SettingsPreferences(private val context: Context) {
         val DEVICE_NAME = stringPreferencesKey("device_name")
         val LOGGED_IN_ACCOUNT_EMAIL = stringPreferencesKey("logged_in_account_email")
         val LOGGED_IN_ACCOUNT_NAME = stringPreferencesKey("logged_in_account_name")
+        val ADMIN_LOCK_PIN = stringPreferencesKey("admin_lock_pin")
+        val EMI_ENABLED = booleanPreferencesKey("emi_enabled")
+        val EMI_CUSTOMER_NAME = stringPreferencesKey("emi_customer_name")
+        val EMI_IMEI = stringPreferencesKey("emi_imei")
+        val EMI_DUE_DATE = stringPreferencesKey("emi_due_date")
+        val EMI_DUE_AMOUNT = stringPreferencesKey("emi_due_amount")
+        val EMI_PAYMENT_DETAILS = stringPreferencesKey("emi_payment_details")
+        val EMI_SUPPORT_PHONE = stringPreferencesKey("emi_support_phone")
+        val EMI_STATUS = stringPreferencesKey("emi_status")
+        val EMI_LOCKED = booleanPreferencesKey("emi_locked")
+        val EMI_LAST_PAYMENT_AT = longPreferencesKey("emi_last_payment_at")
+        val GEOFENCE_ENABLED = booleanPreferencesKey("geofence_enabled")
+        val GEOFENCE_CONFIGURED = booleanPreferencesKey("geofence_configured")
+        val GEOFENCE_NAME = stringPreferencesKey("geofence_name")
+        val GEOFENCE_LAT = doublePreferencesKey("geofence_lat")
+        val GEOFENCE_LON = doublePreferencesKey("geofence_lon")
+        val GEOFENCE_RADIUS_METERS = intPreferencesKey("geofence_radius_meters")
     }
 
     private fun defaultDeviceName(): String =
@@ -83,7 +119,24 @@ class SettingsPreferences(private val context: Context) {
             deviceId = prefs[Keys.DEVICE_ID] ?: "",
             deviceName = (prefs[Keys.DEVICE_NAME] ?: "").ifBlank { defaultDeviceName() },
             loggedInAccountEmail = prefs[Keys.LOGGED_IN_ACCOUNT_EMAIL] ?: "",
-            loggedInAccountName = prefs[Keys.LOGGED_IN_ACCOUNT_NAME] ?: ""
+            loggedInAccountName = prefs[Keys.LOGGED_IN_ACCOUNT_NAME] ?: "",
+            adminLockPin = prefs[Keys.ADMIN_LOCK_PIN] ?: "",
+            emiEnabled = prefs[Keys.EMI_ENABLED] ?: false,
+            emiCustomerName = prefs[Keys.EMI_CUSTOMER_NAME] ?: "",
+            emiImei = prefs[Keys.EMI_IMEI] ?: "",
+            emiDueDate = prefs[Keys.EMI_DUE_DATE] ?: "",
+            emiDueAmount = prefs[Keys.EMI_DUE_AMOUNT] ?: "",
+            emiPaymentDetails = prefs[Keys.EMI_PAYMENT_DETAILS] ?: "",
+            emiSupportPhone = prefs[Keys.EMI_SUPPORT_PHONE] ?: "",
+            emiStatus = prefs[Keys.EMI_STATUS] ?: "ACTIVE",
+            emiLocked = prefs[Keys.EMI_LOCKED] ?: false,
+            emiLastPaymentAt = prefs[Keys.EMI_LAST_PAYMENT_AT] ?: 0L,
+            geofenceEnabled = prefs[Keys.GEOFENCE_ENABLED] ?: false,
+            geofenceConfigured = prefs[Keys.GEOFENCE_CONFIGURED] ?: false,
+            geofenceName = (prefs[Keys.GEOFENCE_NAME] ?: "").ifBlank { "Safe Zone" },
+            geofenceLat = prefs[Keys.GEOFENCE_LAT] ?: 0.0,
+            geofenceLon = prefs[Keys.GEOFENCE_LON] ?: 0.0,
+            geofenceRadiusMeters = (prefs[Keys.GEOFENCE_RADIUS_METERS] ?: 500).coerceIn(50, 100000)
         )
     }
 
@@ -163,6 +216,82 @@ class SettingsPreferences(private val context: Context) {
         context.dataStore.edit {
             it[Keys.LOGGED_IN_ACCOUNT_EMAIL] = ""
             it[Keys.LOGGED_IN_ACCOUNT_NAME] = ""
+        }
+    }
+
+    suspend fun setAdminLockPin(pin: String) {
+        val cleaned = pin.filter { it.isDigit() }.take(6)
+        context.dataStore.edit { it[Keys.ADMIN_LOCK_PIN] = cleaned }
+    }
+
+    suspend fun saveEmiConfig(
+        enabled: Boolean,
+        customerName: String,
+        imei: String,
+        dueDate: String,
+        dueAmount: String,
+        paymentDetails: String,
+        supportPhone: String,
+        status: String? = null,
+        locked: Boolean? = null
+    ) {
+        context.dataStore.edit { prefs ->
+            prefs[Keys.EMI_ENABLED] = enabled
+            prefs[Keys.EMI_CUSTOMER_NAME] = customerName.trim().take(80)
+            prefs[Keys.EMI_IMEI] = imei.trim().take(32)
+            prefs[Keys.EMI_DUE_DATE] = dueDate.trim().take(20)
+            prefs[Keys.EMI_DUE_AMOUNT] = dueAmount.trim().take(48)
+            prefs[Keys.EMI_PAYMENT_DETAILS] = paymentDetails.trim().take(240)
+            prefs[Keys.EMI_SUPPORT_PHONE] = supportPhone.trim().take(32)
+            if (status != null) {
+                prefs[Keys.EMI_STATUS] = status
+            } else {
+                prefs[Keys.EMI_STATUS] = if (enabled) "ACTIVE" else "INACTIVE"
+            }
+            if (locked != null) {
+                prefs[Keys.EMI_LOCKED] = locked
+            } else if (!enabled) {
+                prefs[Keys.EMI_LOCKED] = false
+            }
+        }
+    }
+
+    suspend fun setEmiLockState(locked: Boolean, status: String) {
+        context.dataStore.edit { prefs ->
+            prefs[Keys.EMI_LOCKED] = locked
+            prefs[Keys.EMI_STATUS] = status
+        }
+    }
+
+    suspend fun markEmiPaidAndUnlock(nextDueDate: String? = null, paymentAt: Long = System.currentTimeMillis()) {
+        context.dataStore.edit { prefs ->
+            prefs[Keys.EMI_LOCKED] = false
+            prefs[Keys.EMI_LAST_PAYMENT_AT] = paymentAt
+            val next = nextDueDate?.trim().orEmpty()
+            if (next.isNotBlank()) {
+                prefs[Keys.EMI_DUE_DATE] = next.take(20)
+                prefs[Keys.EMI_STATUS] = "ACTIVE"
+            } else {
+                prefs[Keys.EMI_STATUS] = "PAID"
+            }
+        }
+    }
+
+    suspend fun saveGeofenceConfig(
+        enabled: Boolean,
+        name: String,
+        lat: Double,
+        lon: Double,
+        radiusMeters: Int
+    ) {
+        context.dataStore.edit { prefs ->
+            val hasCenter = lat.isFinite() && lon.isFinite() && (lat != 0.0 || lon != 0.0)
+            prefs[Keys.GEOFENCE_ENABLED] = enabled && hasCenter
+            prefs[Keys.GEOFENCE_CONFIGURED] = hasCenter
+            prefs[Keys.GEOFENCE_NAME] = name.trim().take(48).ifBlank { "Safe Zone" }
+            prefs[Keys.GEOFENCE_LAT] = if (hasCenter) lat else 0.0
+            prefs[Keys.GEOFENCE_LON] = if (hasCenter) lon else 0.0
+            prefs[Keys.GEOFENCE_RADIUS_METERS] = radiusMeters.coerceIn(50, 100000)
         }
     }
 }

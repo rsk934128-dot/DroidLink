@@ -13,6 +13,14 @@ import androidx.core.content.ContextCompat
 import com.example.DroidLinkApp
 import com.example.data.remote.VercelRelayClient
 import com.example.web.LocalWebPortalServer
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 
 class WebPortalService : Service() {
@@ -34,6 +42,8 @@ class WebPortalService : Service() {
 
     private var webServer: LocalWebPortalServer? = null
     private var vercelRelay: VercelRelayClient? = null
+    private var watchdogScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private var emiWatchdogJob: Job? = null
     private var explicitlyStopped = false
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -42,6 +52,10 @@ class WebPortalService : Service() {
         when (intent?.action) {
             ACTION_STOP -> {
                 explicitlyStopped = true
+                emiWatchdogJob?.cancel()
+                emiWatchdogJob = null
+                GeofenceMonitor.onBreachUrgentSync = null
+                DeviceTelemetryHelper.stopLiveLocationTracking(this)
                 vercelRelay?.stop()
                 vercelRelay = null
                 webServer?.stop()
@@ -71,11 +85,24 @@ class WebPortalService : Service() {
                 val relay = vercelRelay ?: VercelRelayClient(this, app.repository, app.webRtcHost).also {
                     vercelRelay = it
                 }
+                GeofenceMonitor.onBreachUrgentSync = { relay.wakeNow() }
                 relay.start()
+                DeviceTelemetryHelper.startLiveLocationTracking(this)
+                startEmiWatchdog()
                 startForegroundInternal(url)
             }
         }
         return START_STICKY
+    }
+
+    private fun startEmiWatchdog() {
+        if (emiWatchdogJob?.isActive == true) return
+        emiWatchdogJob = watchdogScope.launch {
+            while (isActive) {
+                runCatching { EmiLockManager.evaluateAndEnforce(this@WebPortalService) }
+                delay(15_000L)
+            }
+        }
     }
 
     override fun onTaskRemoved(rootIntent: Intent?) {
@@ -123,6 +150,11 @@ class WebPortalService : Service() {
     }
 
     override fun onDestroy() {
+        emiWatchdogJob?.cancel()
+        emiWatchdogJob = null
+        watchdogScope.cancel()
+        GeofenceMonitor.onBreachUrgentSync = null
+        DeviceTelemetryHelper.stopLiveLocationTracking(this)
         vercelRelay?.stop()
         vercelRelay = null
         webServer?.stop()

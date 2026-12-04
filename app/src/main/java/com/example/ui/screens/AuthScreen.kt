@@ -103,6 +103,7 @@ fun AuthScreen(
     var isSubmittingCreds by remember { mutableStateOf(false) }
     var isGoogleLoading by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
+    var quickCreateSuggested by remember { mutableStateOf(false) }
 
     LaunchedEffect(savedEmail) {
         if (emailInput.isBlank() && savedEmail.isNotBlank()) {
@@ -129,6 +130,7 @@ fun AuthScreen(
     val submitGmailPassword: () -> Unit = {
         focusManager.clearFocus()
         errorMessage = null
+        quickCreateSuggested = false
         isSubmittingCreds = true
         onGmailPasswordSubmit(
             emailInput,
@@ -141,6 +143,8 @@ fun AuthScreen(
             result.onSuccess {
                 onAuthSuccess()
             }.onFailure { err ->
+                val code = (err as? com.example.ui.AuthFlowException)?.errorCode.orEmpty()
+                quickCreateSuggested = !isRegisterMode && code == "ACCOUNT_NOT_FOUND"
                 errorMessage = err.localizedMessage ?: if (useBengali) {
                     "লগইন ব্যর্থ হয়েছে"
                 } else {
@@ -270,6 +274,7 @@ fun AuthScreen(
                             onClick = {
                                 isRegisterMode = false
                                 errorMessage = null
+                                quickCreateSuggested = false
                             },
                             label = {
                                 Text(if (useBengali) "লগইন" else "Login")
@@ -291,6 +296,7 @@ fun AuthScreen(
                             onClick = {
                                 isRegisterMode = true
                                 errorMessage = null
+                                quickCreateSuggested = false
                             },
                             label = {
                                 Text(if (useBengali) "নতুন অ্যাকাউন্ট" else "Create Account")
@@ -416,13 +422,60 @@ fun AuthScreen(
                             color = MaterialTheme.colorScheme.errorContainer,
                             modifier = Modifier.fillMaxWidth()
                         ) {
-                            Text(
-                                text = errorMessage.orEmpty(),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onErrorContainer,
-                                textAlign = TextAlign.Start,
-                                modifier = Modifier.padding(12.dp)
-                            )
+                            Column(
+                                modifier = Modifier.padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(
+                                    text = errorMessage.orEmpty(),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onErrorContainer,
+                                    textAlign = TextAlign.Start
+                                )
+                                if (quickCreateSuggested) {
+                                    FilledTonalButton(
+                                        onClick = {
+                                            isRegisterMode = true
+                                            quickCreateSuggested = false
+                                            errorMessage = null
+                                            isSubmittingCreds = true
+                                            onGmailPasswordSubmit(
+                                                emailInput,
+                                                passwordInput,
+                                                true,
+                                                vercelUrlInput,
+                                                ""
+                                            ) { res ->
+                                                isSubmittingCreds = false
+                                                res.onSuccess {
+                                                    onAuthSuccess()
+                                                }.onFailure { err ->
+                                                    errorMessage = err.localizedMessage
+                                                }
+                                            }
+                                        },
+                                        enabled = !isSubmittingCreds && !isGoogleLoading,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(48.dp)
+                                            .testTag("auth_quick_create_button")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Filled.PersonAdd,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text(
+                                            if (useBengali) {
+                                                "নতুন অ্যাকাউন্ট তৈরি করে প্রবেশ করুন"
+                                            } else {
+                                                "Create Account & Enter"
+                                            }
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
 

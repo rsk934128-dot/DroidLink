@@ -9,7 +9,8 @@ const {
   readJsonBody,
   setSessionCookie,
   clearSessionCookie,
-  normalizeEmail
+  normalizeEmail,
+  isKvEnabled
 } = require('../_lib/store');
 
 module.exports = async function handler(req, res) {
@@ -75,19 +76,25 @@ module.exports = async function handler(req, res) {
     });
   }
 
+  const storageMode = isKvEnabled() ? 'vercel-kv' : 'memory';
+
   const email = normalizeEmail(body.email);
   const password = String(body.password || '');
 
   if (action === 'register') {
     if (!email || !email.includes('@') || !email.includes('.')) {
-      return res.status(400).json({ error: 'Valid Gmail address required' });
+      return res.status(400).json({ error: 'Valid Gmail address required', errorCode: 'INVALID_EMAIL', storageMode });
     }
     if (password.length < 6) {
-      return res.status(400).json({ error: 'Password must be at least 6 characters' });
+      return res.status(400).json({ error: 'Password must be at least 6 characters', errorCode: 'WEAK_PASSWORD', storageMode });
     }
     const existing = await getJson(`user:${email}`);
     if (existing) {
-      return res.status(400).json({ error: 'Account already exists for this Gmail' });
+      return res.status(409).json({
+        error: 'Account already exists for this Gmail — please log in.',
+        errorCode: 'ACCOUNT_EXISTS',
+        storageMode
+      });
     }
     const displayName = String(body.name || '').trim() || email.split('@')[0];
     const requestedPin = String(body.pairCode || '').replace(/\D/g, '').slice(0, 8);
@@ -108,13 +115,32 @@ module.exports = async function handler(req, res) {
       exp: Date.now() + 1000 * 60 * 60 * 24 * 7
     });
     setSessionCookie(res, token, req);
-    return res.status(200).json({ token, email, displayName, pairCode });
+    return res.status(200).json({ token, email, displayName, pairCode, storageMode });
   }
 
   if (action === 'login') {
+    if (!email || !email.includes('@') || !email.includes('.')) {
+      return res.status(400).json({ error: 'Valid Gmail address required', errorCode: 'INVALID_EMAIL', storageMode });
+    }
+    if (!password) {
+      return res.status(400).json({ error: 'Password is required', errorCode: 'MISSING_PASSWORD', storageMode });
+    }
     const user = await getJson(`user:${email}`);
-    if (!user || !verifyPassword(password, user.passwordHash)) {
-      return res.status(401).json({ error: 'Invalid Gmail or password' });
+    if (!user) {
+      return res.status(401).json({
+        error: isKvEnabled()
+          ? 'No account found for this Gmail — please create an account first.'
+          : 'No account found on this server instance (memory resets after redeploy) — please create your account.',
+        errorCode: 'ACCOUNT_NOT_FOUND',
+        storageMode
+      });
+    }
+    if (!verifyPassword(password, user.passwordHash)) {
+      return res.status(401).json({
+        error: 'Incorrect password for this Gmail.',
+        errorCode: 'WRONG_PASSWORD',
+        storageMode
+      });
     }
     const token = signSession({
       email: user.email,
@@ -127,7 +153,8 @@ module.exports = async function handler(req, res) {
       token,
       email: user.email,
       displayName: user.displayName,
-      pairCode: user.pairCode
+      pairCode: user.pairCode,
+      storageMode
     });
   }
 

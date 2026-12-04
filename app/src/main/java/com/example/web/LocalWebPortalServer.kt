@@ -16,6 +16,11 @@ import com.example.data.auth.AuthSession
 import com.example.data.model.CallMode
 import com.example.data.repository.DroidLinkRepository
 import com.example.service.CallRecorderService
+import com.example.service.DeviceTelemetryHelper
+import com.example.service.DroidLinkDeviceAdminReceiver
+import com.example.service.EmiLockManager
+import com.example.service.GeofenceMonitor
+import com.example.service.NotificationHelper
 import com.example.service.RemoteBridgeActivity
 import com.example.service.RemoteCameraService
 import com.example.service.RemoteControlAccessibilityService
@@ -23,6 +28,7 @@ import com.example.service.RemoteMicService
 import com.example.service.ScreenConsentActivity
 import com.example.service.ScreenMonitorService
 import com.example.service.ServiceStateBus
+import com.example.service.WebPortalService
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -217,7 +223,14 @@ class LocalWebPortalServer(
                                 sendAuthSuccess(output, res.session)
                             }
                             is AuthResult.Error -> {
-                                sendJson(output, 400, JSONObject().put("error", res.message))
+                                val code = if (res.errorCode == "ACCOUNT_EXISTS") 409 else 400
+                                sendJson(
+                                    output,
+                                    code,
+                                    JSONObject()
+                                        .put("error", res.message)
+                                        .put("errorCode", res.errorCode)
+                                )
                             }
                         }
                         return
@@ -233,10 +246,16 @@ class LocalWebPortalServer(
                             is AuthResult.Success -> {
                                 runBlocking { repository.updatePairedAccountEmail(res.session.email) }
                                 ServiceStateBus.setLastWebEvent("Website login: ${res.session.email}")
-                                sendAuthSuccess(output, res.session)
+                                sendAuthSuccess(output, session = res.session)
                             }
                             is AuthResult.Error -> {
-                                sendJson(output, 401, JSONObject().put("error", res.message))
+                                sendJson(
+                                    output,
+                                    401,
+                                    JSONObject()
+                                        .put("error", res.message)
+                                        .put("errorCode", res.errorCode)
+                                )
                             }
                         }
                         return
@@ -329,7 +348,9 @@ class LocalWebPortalServer(
                             put("screenMonitoring", s.isScreenMonitoring)
                             put("screenWidth", s.screenWidth)
                             put("screenHeight", s.screenHeight)
-                            put("accessibilityReady", s.isAccessibilityEnabled)
+                            val a11yReady = RemoteControlAccessibilityService.isEnabledInSystem(context)
+                            ServiceStateBus.setAccessibilityEnabled(a11yReady)
+                            put("accessibilityReady", a11yReady)
                             put("callRecording", s.isCallRecording)
                             put("recordingElapsedMs", s.recordingElapsedMs)
                             put("recordingsCount", count)
@@ -346,8 +367,131 @@ class LocalWebPortalServer(
                             put("micMuted", s.isMicMuted)
                             put("speakerphoneOn", s.isSpeakerphoneOn)
                             put("webrtcRttMs", s.webrtcRttMs ?: -1)
+                            DroidLinkDeviceAdminReceiver.refreshBusStatus(context)
+                            val adminState = ServiceStateBus.state.value
+                            put("deviceAdminActive", adminState.isDeviceAdminActive)
+                            put("deviceOwner", adminState.isDeviceOwner)
+                            put("uninstallBlocked", adminState.isUninstallBlocked)
+                            put("factoryResetBlocked", adminState.isFactoryResetBlocked)
+                            put("antiBypassLocked", adminState.isAntiBypassLocked)
+                            put("lockScreenMessage", adminState.lockScreenMessage)
+                            put("adminAuditLogs", JSONArray(adminState.adminAuditLogs))
+                            put("enterpriseProvisionCmd", DroidLinkDeviceAdminReceiver.enterpriseProvisionCommand(context))
+                            DeviceTelemetryHelper.refreshDeviceTelemetry(context, forcePublicIpLookup = false)
+                            val netSt = ServiceStateBus.state.value
+                            put("publicIp", netSt.publicIp)
+                            put("ipCountry", netSt.publicIpCountry)
+                            put("ipCity", netSt.publicIpCity)
+                            put("ipIsp", netSt.publicIpIsp)
+                            if (netSt.publicIpLat != null) put("ipLat", netSt.publicIpLat)
+                            if (netSt.publicIpLon != null) put("ipLon", netSt.publicIpLon)
+                            if (netSt.gpsLat != null) put("gpsLat", netSt.gpsLat)
+                            if (netSt.gpsLon != null) put("gpsLon", netSt.gpsLon)
+                            if (netSt.gpsAccuracyMeters != null) put("gpsAccuracy", netSt.gpsAccuracyMeters.toDouble())
+                            put("gpsProvider", netSt.gpsProvider ?: "")
+                            put("gpsUpdatedAt", netSt.gpsUpdatedAt ?: 0L)
+                            put("locationPermission", DeviceTelemetryHelper.hasLocationPermission(context))
+                            put("simCards", DeviceTelemetryHelper.simListToJsonArray(netSt.simCards))
+                            EmiLockManager.syncBusFromSettings(settings)
+                            val emiBus = ServiceStateBus.state.value
+                            put("emiEnabled", settings.emiEnabled)
+                            put("emiLocked", settings.emiLocked)
+                            put("emiStatus", emiBus.emiStatus)
+                            put("emiCustomerName", settings.emiCustomerName)
+                            put("emiImei", settings.emiImei)
+                            put("emiDueDate", settings.emiDueDate)
+                            put("emiDueAmount", settings.emiDueAmount)
+                            put("emiPaymentDetails", settings.emiPaymentDetails)
+                            put("emiSupportPhone", settings.emiSupportPhone)
+                            put("emiLastPaymentAt", settings.emiLastPaymentAt)
+                            GeofenceMonitor.syncBusFromSettings(settings)
+                            val geoBus = ServiceStateBus.state.value
+                            put("geofenceEnabled", settings.geofenceEnabled)
+                            put("geofenceConfigured", settings.geofenceConfigured)
+                            put("geofenceName", settings.geofenceName)
+                            put("geofenceLat", settings.geofenceLat)
+                            put("geofenceLon", settings.geofenceLon)
+                            put("geofenceRadiusMeters", settings.geofenceRadiusMeters)
+                            put("geofenceInside", geoBus.geofenceInside)
+                            if (geoBus.geofenceDistanceMeters != null) {
+                                put("geofenceDistanceMeters", geoBus.geofenceDistanceMeters)
+                            } else {
+                                put("geofenceDistanceMeters", JSONObject.NULL)
+                            }
+                            put("geofenceBreached", geoBus.geofenceBreached)
+                            put("geofenceLastAlertAt", geoBus.geofenceLastAlertAt)
+                            put("geofenceLastAlertMessage", geoBus.geofenceLastAlertMessage)
+                            put("geofenceAlerts", JSONArray(geoBus.geofenceAlerts))
+                            val trailArr = JSONArray()
+                            geoBus.gpsTrail.forEach { pt ->
+                                trailArr.put(
+                                    JSONObject()
+                                        .put("lat", pt.lat)
+                                        .put("lon", pt.lon)
+                                        .put("ts", pt.ts)
+                                )
+                            }
+                            put("gpsTrail", trailArr)
                         }
                         sendJson(output, 200, json)
+                    }
+
+                    method == "GET" && path == "/api/network/lookup" -> {
+                        val params = parseQueryParams(query)
+                        val ipParam = params["ip"].orEmpty().trim()
+                        val numParam = params["number"].orEmpty().trim()
+                        val result = JSONObject()
+
+                        if (ipParam.isNotBlank()) {
+                            val targetIp = if (ipParam.equals("self", ignoreCase = true)) "" else ipParam
+                            val geo = DeviceTelemetryHelper.lookupIpInfo(targetIp)
+                            if (geo.success && targetIp.isBlank()) {
+                                ServiceStateBus.updatePublicIpGeo(geo)
+                            }
+                            result.put("ipResult", geo.toJson())
+                        }
+
+                        if (numParam.isNotBlank()) {
+                            DeviceTelemetryHelper.refreshDeviceTelemetry(context, forcePublicIpLookup = false)
+                            val prefix = DeviceTelemetryHelper.lookupNumberPrefix(numParam)
+                            val digits = numParam.filter { it.isDigit() }
+                            val matches = JSONArray()
+                            ServiceStateBus.state.value.simCards.forEach { sim ->
+                                val simDigits = sim.phoneNumber.filter { it.isDigit() }
+                                val hay = "${sim.carrierName} ${sim.displayName} ${sim.mcc}${sim.mnc} ${sim.countryIso}".lowercase()
+                                val matched = (digits.isNotBlank() && simDigits.contains(digits.takeLast(8))) ||
+                                    hay.contains(numParam.lowercase())
+                                if (matched) {
+                                    matches.put(sim.toJson())
+                                }
+                            }
+                            result.put(
+                                "simResult",
+                                JSONObject()
+                                    .put("input", prefix.input)
+                                    .put("normalized", prefix.normalized)
+                                    .put("country", prefix.country)
+                                    .put("carrier", prefix.carrier)
+                                    .put("networkNote", prefix.networkNote)
+                                    .put("deviceMatches", matches)
+                            )
+                        }
+                        sendJson(output, 200, result)
+                    }
+
+                    method == "POST" && path == "/api/device/refresh-location" -> {
+                        DeviceTelemetryHelper.refreshDeviceTelemetry(context, forcePublicIpLookup = true)
+                        val netSt = ServiceStateBus.state.value
+                        sendJson(
+                            output,
+                            200,
+                            JSONObject()
+                                .put("message", "GPS, SIM & Public IP telemetry refreshed")
+                                .put("publicIp", netSt.publicIp)
+                                .put("gpsLat", netSt.gpsLat ?: JSONObject.NULL)
+                                .put("gpsLon", netSt.gpsLon ?: JSONObject.NULL)
+                                .put("simCount", netSt.simCards.size)
+                        )
                     }
 
                     method == "POST" && path == "/api/webrtc/offer" -> {
@@ -442,17 +586,31 @@ class LocalWebPortalServer(
                                 context = context,
                                 action = RemoteBridgeActivity.ACTION_CAMERA
                             )
-                            val ready = awaitServiceCondition(1500L) {
-                                ServiceStateBus.state.value.isCameraStreaming
+                            val ready = awaitServiceCondition(2600L) {
+                                val st = ServiceStateBus.state.value
+                                val ev = st.lastWebEvent.orEmpty()
+                                st.isCameraStreaming ||
+                                    ev.contains("blocked", ignoreCase = true) ||
+                                    ev.contains("error", ignoreCase = true) ||
+                                    ev.contains("unavailable", ignoreCase = true)
                             }
-                            if (ready) {
+                            if (ServiceStateBus.state.value.isCameraStreaming) {
                                 ServiceStateBus.setLastWebEvent("Camera started by ${session.email}")
                                 sendJson(output, 200, JSONObject().put("message", "Remote Camera started"))
+                            } else if (ready && ServiceStateBus.state.value.lastWebEvent.orEmpty().contains("opening lens", ignoreCase = true)) {
+                                sendJson(output, 200, JSONObject().put("message", "Remote Camera starting..."))
                             } else {
                                 val reason = ServiceStateBus.state.value.lastWebEvent
                                     ?.takeIf { !it.startsWith("Starting") }
                                     ?: "Tap the DroidLink notification on your phone (or enable Accessibility Service) to start Camera"
-                                sendJson(output, 409, JSONObject().put("error", reason))
+                                sendJson(
+                                    output,
+                                    409,
+                                    JSONObject()
+                                        .put("error", reason)
+                                        .put("needsApproval", true)
+                                        .put("approvalAction", "camera")
+                                )
                             }
                         }
                     }
@@ -461,6 +619,21 @@ class LocalWebPortalServer(
                         RemoteCameraService.stop(context)
                         ServiceStateBus.setLastWebEvent("Camera stopped from Web")
                         sendJson(output, 200, JSONObject().put("message", "Remote Camera stopped"))
+                    }
+
+                    method == "POST" && path == "/api/device/open-accessibility" -> {
+                        RemoteBridgeActivity.launchViaBridgeOrDirect(
+                            context = context,
+                            action = RemoteBridgeActivity.ACTION_ACCESSIBILITY
+                        )
+                        sendJson(
+                            output,
+                            200,
+                            JSONObject().put(
+                                "message",
+                                "Opening Accessibility Settings on phone (check notification bar if backgrounded)"
+                            )
+                        )
                     }
 
                     method == "POST" && path == "/api/screen/start" -> {
@@ -479,10 +652,13 @@ class LocalWebPortalServer(
                                 sendJson(
                                     output,
                                     409,
-                                    JSONObject().put(
-                                        "error",
-                                        "Tap the DroidLink notification at the top of your phone to approve Screen Share (or enable Accessibility Service)"
-                                    )
+                                    JSONObject()
+                                        .put(
+                                            "error",
+                                            "Tap the DroidLink notification on your phone (or use Approve Screen Share button) to allow Screen Share"
+                                        )
+                                        .put("needsApproval", true)
+                                        .put("approvalAction", "screen")
                                 )
                             }
                         }
@@ -520,7 +696,14 @@ class LocalWebPortalServer(
                                 val reason = ServiceStateBus.state.value.lastWebEvent
                                     ?.takeIf { !it.startsWith("Starting") }
                                     ?: "Tap the DroidLink notification on your phone (or enable Accessibility Service) to start Recording"
-                                sendJson(output, 409, JSONObject().put("error", reason))
+                                sendJson(
+                                    output,
+                                    409,
+                                    JSONObject()
+                                        .put("error", reason)
+                                        .put("needsApproval", true)
+                                        .put("approvalAction", "rec")
+                                )
                             }
                         }
                     }
@@ -541,17 +724,28 @@ class LocalWebPortalServer(
                                 context = context,
                                 action = RemoteBridgeActivity.ACTION_MIC
                             )
-                            val ready = awaitServiceCondition(1300L) {
-                                ServiceStateBus.state.value.isMicExchangeActive
+                            awaitServiceCondition(1500L) {
+                                val st = ServiceStateBus.state.value
+                                val ev = st.lastWebEvent.orEmpty()
+                                st.isMicExchangeActive ||
+                                    ev.contains("blocked", ignoreCase = true) ||
+                                    ev.contains("error", ignoreCase = true)
                             }
-                            if (ready) {
+                            if (ServiceStateBus.state.value.isMicExchangeActive) {
                                 ServiceStateBus.setLastWebEvent("Remote Mic Exchange started by ${session.email}")
                                 sendJson(output, 200, JSONObject().put("message", "Remote Mic Exchange started"))
                             } else {
                                 val reason = ServiceStateBus.state.value.lastWebEvent
                                     ?.takeIf { !it.startsWith("Starting") }
                                     ?: "Tap the DroidLink notification on your phone (or enable Accessibility Service) to start Mic"
-                                sendJson(output, 409, JSONObject().put("error", reason))
+                                sendJson(
+                                    output,
+                                    409,
+                                    JSONObject()
+                                        .put("error", reason)
+                                        .put("needsApproval", true)
+                                        .put("approvalAction", "mic")
+                                )
                             }
                         }
                     }
@@ -759,6 +953,267 @@ class LocalWebPortalServer(
                         )
                     }
 
+                    method == "POST" && path == "/api/admin/lock" -> {
+                        if (DroidLinkDeviceAdminReceiver.lockDeviceNow(context)) {
+                            ServiceStateBus.setLastWebEvent("Screen locked from Web Admin")
+                            sendJson(output, 200, JSONObject().put("message", "Phone screen locked"))
+                        } else {
+                            sendJson(
+                                output,
+                                409,
+                                JSONObject()
+                                    .put("error", "Activate Device Admin on phone first")
+                                    .put("needsApproval", true)
+                                    .put("approvalAction", "admin")
+                            )
+                        }
+                    }
+
+                    method == "POST" && path == "/api/admin/activate-prompt" -> {
+                        RemoteBridgeActivity.launchViaBridgeOrDirect(
+                            context = context,
+                            action = RemoteBridgeActivity.ACTION_ADMIN
+                        )
+                        sendJson(
+                            output,
+                            200,
+                            JSONObject().put("message", "Device Admin prompt opened on phone")
+                        )
+                    }
+
+                    method == "POST" && path == "/api/admin/uninstall-block" -> {
+                        val json = runCatching {
+                            JSONObject(String(bodyBytes, StandardCharsets.UTF_8))
+                        }.getOrNull() ?: JSONObject()
+                        val blocked = json.optBoolean("blocked", true)
+                        val res = DroidLinkDeviceAdminReceiver.setUninstallBlocked(context, blocked)
+                        res.fold(
+                            onSuccess = {
+                                sendJson(
+                                    output,
+                                    200,
+                                    JSONObject().put(
+                                        "message",
+                                        if (blocked) "Enterprise Uninstall Lock enabled" else "Enterprise Uninstall Lock disabled"
+                                    )
+                                )
+                            },
+                            onFailure = { err ->
+                                sendJson(
+                                    output,
+                                    409,
+                                    JSONObject().put("error", err.message ?: "Enterprise Device Owner required")
+                                )
+                            }
+                        )
+                    }
+
+                    method == "POST" && path == "/api/admin/reset-block" -> {
+                        val json = runCatching {
+                            JSONObject(String(bodyBytes, StandardCharsets.UTF_8))
+                        }.getOrNull() ?: JSONObject()
+                        val blocked = json.optBoolean("blocked", true)
+                        val res = DroidLinkDeviceAdminReceiver.setFactoryResetBlocked(context, blocked)
+                        res.fold(
+                            onSuccess = {
+                                sendJson(
+                                    output,
+                                    200,
+                                    JSONObject().put(
+                                        "message",
+                                        if (blocked) "Factory Reset Lock enabled" else "Factory Reset Lock cleared"
+                                    )
+                                )
+                            },
+                            onFailure = { err ->
+                                sendJson(
+                                    output,
+                                    409,
+                                    JSONObject().put("error", err.message ?: "Enterprise Device Owner required")
+                                )
+                            }
+                        )
+                    }
+
+                    method == "POST" && path == "/api/admin/anti-bypass" -> {
+                        val json = runCatching {
+                            JSONObject(String(bodyBytes, StandardCharsets.UTF_8))
+                        }.getOrNull() ?: JSONObject()
+                        val enabled = json.optBoolean("enabled", true)
+                        val res = DroidLinkDeviceAdminReceiver.setAntiBypassLock(context, enabled)
+                        res.fold(
+                            onSuccess = {
+                                sendJson(
+                                    output,
+                                    200,
+                                    JSONObject().put(
+                                        "message",
+                                        if (enabled) "Anti-Bypass EMI Lock enabled" else "Anti-Bypass EMI Lock cleared"
+                                    )
+                                )
+                            },
+                            onFailure = { err ->
+                                sendJson(
+                                    output,
+                                    409,
+                                    JSONObject().put("error", err.message ?: "Enterprise Device Owner required")
+                                )
+                            }
+                        )
+                    }
+
+                    method == "POST" && path == "/api/admin/lock-notice" -> {
+                        val json = runCatching {
+                            JSONObject(String(bodyBytes, StandardCharsets.UTF_8))
+                        }.getOrNull() ?: JSONObject()
+                        val notice = json.optString("notice", "")
+                        val res = DroidLinkDeviceAdminReceiver.setLockScreenNotice(context, notice)
+                        res.fold(
+                            onSuccess = {
+                                sendJson(
+                                    output,
+                                    200,
+                                    JSONObject().put(
+                                        "message",
+                                        if (notice.isBlank()) "Lock screen notice cleared" else "Lock screen notice updated"
+                                    )
+                                )
+                            },
+                            onFailure = { err ->
+                                sendJson(
+                                    output,
+                                    409,
+                                    JSONObject().put("error", err.message ?: "Enterprise Device Owner required")
+                                )
+                            }
+                        )
+                    }
+
+                    method == "POST" && path == "/api/admin/stop-all" -> {
+                        val st = ServiceStateBus.state.value
+                        if (st.isCallRecording) CallRecorderService.stop(context)
+                        if (st.isCameraStreaming) RemoteCameraService.stop(context)
+                        if (st.isScreenMonitoring) ScreenMonitorService.stop(context)
+                        if (st.isMicExchangeActive) RemoteMicService.stop(context)
+                        ServiceStateBus.addAdminAudit("Stopped all remote sessions from Web Admin")
+                        ServiceStateBus.setLastWebEvent("All sessions stopped by Web Admin")
+                        sendJson(output, 200, JSONObject().put("message", "All remote sessions stopped"))
+                    }
+
+                    method == "POST" && path == "/api/admin/sync-now" -> {
+                        val count = runBlocking { repository.syncAllPending() }
+                        ServiceStateBus.addAdminAudit("Admin synced $count recording(s)")
+                        sendJson(
+                            output,
+                            200,
+                            JSONObject().put("synced", count).put("message", "Synced $count recording(s)")
+                        )
+                    }
+
+                    method == "POST" && path == "/api/admin/restart-host" -> {
+                        WebPortalService.start(context)
+                        ServiceStateBus.addAdminAudit("Host service refreshed by Web Admin")
+                        sendJson(output, 200, JSONObject().put("message", "Host service refreshed"))
+                    }
+
+                    method == "POST" && path == "/api/admin/emi/save" -> {
+                        val json = runCatching {
+                            JSONObject(String(bodyBytes, StandardCharsets.UTF_8))
+                        }.getOrNull() ?: JSONObject()
+                        val enabled = json.optBoolean("enabled", true)
+                        val customerName = json.optString("customerName", "").trim()
+                        val imei = json.optString("imei", "").trim()
+                        val dueDate = json.optString("dueDate", "").trim()
+                        val dueAmount = json.optString("dueAmount", "").trim()
+                        val paymentDetails = json.optString("paymentDetails", "").trim()
+                        val supportPhone = json.optString("supportPhone", "").trim()
+
+                        if (enabled && dueDate.isNotBlank() && !EmiLockManager.isValidDueDate(dueDate)) {
+                            sendJson(
+                                output,
+                                400,
+                                JSONObject().put("error", "Invalid Due Date format. Use YYYY-MM-DD")
+                            )
+                        } else {
+                            runBlocking {
+                                repository.saveEmiConfig(
+                                    enabled = enabled,
+                                    customerName = customerName,
+                                    imei = imei,
+                                    dueDate = dueDate,
+                                    dueAmount = dueAmount,
+                                    paymentDetails = paymentDetails,
+                                    supportPhone = supportPhone,
+                                    status = if (enabled) "ACTIVE" else "INACTIVE",
+                                    locked = enabled && EmiLockManager.isDueDatePassed(dueDate)
+                                )
+                                EmiLockManager.evaluateAndEnforce(context)
+                            }
+                            ServiceStateBus.addAdminAudit("EMI contract saved from Web Admin ($customerName, Due: $dueDate)")
+                            sendJson(output, 200, JSONObject().put("message", "EMI contract saved"))
+                        }
+                    }
+
+                    method == "POST" && path == "/api/admin/emi/lock" -> {
+                        runBlocking {
+                            EmiLockManager.triggerManualKioskLock(context)
+                        }
+                        sendJson(output, 200, JSONObject().put("message", "EMI Kiosk Payment Screen locked"))
+                    }
+
+                    method == "POST" && path == "/api/admin/emi/paid" -> {
+                        val json = runCatching {
+                            JSONObject(String(bodyBytes, StandardCharsets.UTF_8))
+                        }.getOrNull() ?: JSONObject()
+                        val nextDueDate = json.optString("nextDueDate", "").trim().ifBlank { null }
+                        runBlocking {
+                            EmiLockManager.markPaidAndUnlock(context, nextDueDate)
+                        }
+                        sendJson(output, 200, JSONObject().put("message", "EMI marked PAID & phone unlocked"))
+                    }
+
+                    method == "POST" && path == "/api/geofence/save" -> {
+                        val json = runCatching {
+                            JSONObject(String(bodyBytes, StandardCharsets.UTF_8))
+                        }.getOrNull() ?: JSONObject()
+                        val enabled = json.optBoolean("enabled", true)
+                        val name = json.optString("name", "Safe Zone").trim().ifBlank { "Safe Zone" }
+                        val lat = json.optDouble("lat", Double.NaN)
+                        val lon = json.optDouble("lon", Double.NaN)
+                        val radiusMeters = json.optInt("radiusMeters", 500).coerceIn(50, 100_000)
+
+                        if (lat.isNaN() || lon.isNaN() || lat < -90.0 || lat > 90.0 || lon < -180.0 || lon > 180.0) {
+                            sendJson(output, 400, JSONObject().put("error", "Valid Latitude and Longitude required"))
+                        } else {
+                            runBlocking {
+                                repository.saveGeofenceConfig(
+                                    enabled = enabled,
+                                    name = name,
+                                    lat = lat,
+                                    lon = lon,
+                                    radiusMeters = radiusMeters
+                                )
+                                GeofenceMonitor.resetTrackingState()
+                                val updated = repository.getSettings()
+                                GeofenceMonitor.syncBusFromSettings(updated)
+                                val gpsLat = ServiceStateBus.state.value.gpsLat
+                                val gpsLon = ServiceStateBus.state.value.gpsLon
+                                if (gpsLat != null && gpsLon != null) {
+                                    GeofenceMonitor.evaluate(context, gpsLat, gpsLon)
+                                }
+                            }
+                            ServiceStateBus.addAdminAudit("Geofence '$name' (${radiusMeters}m) saved from Web")
+                            sendJson(output, 200, JSONObject().put("message", "Geofence '$name' (${radiusMeters}m) saved"))
+                        }
+                    }
+
+                    method == "POST" && path == "/api/geofence/clear-alerts" -> {
+                        ServiceStateBus.clearGeofenceAlerts()
+                        NotificationHelper.cancelGeofenceAlertNotification(context)
+                        GeofenceMonitor.resetTrackingState()
+                        sendJson(output, 200, JSONObject().put("message", "Geofence alerts cleared"))
+                    }
+
                     else -> sendJson(output, 404, JSONObject().put("error", "Not found"))
                 }
             } catch (_: Exception) {
@@ -799,6 +1254,20 @@ class LocalWebPortalServer(
             }
         }
         return null
+    }
+
+    private fun parseQueryParams(query: String): Map<String, String> {
+        if (query.isBlank()) return emptyMap()
+        val map = mutableMapOf<String, String>()
+        for (kv in query.split('&')) {
+            val idx = kv.indexOf('=')
+            if (idx > 0) {
+                val k = runCatching { java.net.URLDecoder.decode(kv.substring(0, idx), "UTF-8") }.getOrNull() ?: continue
+                val v = runCatching { java.net.URLDecoder.decode(kv.substring(idx + 1), "UTF-8") }.getOrNull().orEmpty()
+                map[k] = v
+            }
+        }
+        return map
     }
 
     private fun authenticateRequest(method: String, headers: Map<String, String>, query: String): AuthSession? {

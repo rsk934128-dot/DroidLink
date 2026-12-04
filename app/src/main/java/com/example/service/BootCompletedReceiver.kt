@@ -31,6 +31,9 @@ class BootCompletedReceiver : BroadcastReceiver() {
                 if (settings.autoRecordPhoneCalls) {
                     app.phoneCallMonitor.startMonitoring()
                 }
+                runCatching {
+                    EmiLockManager.evaluateAndEnforce(context.applicationContext)
+                }
                 if (settings.keepAlwaysOn) {
                     try {
                         WebPortalService.start(context.applicationContext)
