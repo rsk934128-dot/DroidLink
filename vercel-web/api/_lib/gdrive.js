@@ -1,6 +1,14 @@
-const { getJson, setJson } = require('./store');
+const {
+  getJson,
+  setJson,
+  isKvEnabled,
+  setSignedCookie,
+  readSignedCookie,
+  clearNamedCookie
+} = require('./store');
 
 const DRIVE_FOLDER_NAME = 'DroidLink Call Recordings';
+const DRIVE_COOKIE_NAME = 'droidlink_gdrive';
 const SAFE_DRIVE_ID_RE = /^[a-zA-Z0-9_-]{10,120}$/;
 const SAFE_CLIENT_ID_RE = /^[0-9]{6,20}-[a-zA-Z0-9_-]{8,80}\.apps\.googleusercontent\.com$/;
 
@@ -14,11 +22,72 @@ function getServerOAuthEnv() {
   };
 }
 
-function getRedirectUri(req) {
-  const protoHeader = String(req.headers['x-forwarded-proto'] || 'https').split(',')[0].trim();
-  const host = String(req.headers['x-forwarded-host'] || req.headers.host || '').split(',')[0].trim();
+function getOriginUrl(req) {
+  const protoHeader = String(req?.headers?.['x-forwarded-proto'] || 'https').split(',')[0].trim();
+  const host = String(req?.headers?.['x-forwarded-host'] || req?.headers?.host || '').split(',')[0].trim();
+  if (!host) return 'https://localhost';
   const proto = host.startsWith('localhost') || host.startsWith('127.0.0.1') ? 'http' : (protoHeader || 'https');
-  return `${proto}://${host}/api/gdrive?action=callback`;
+  return `${proto}://${host}`;
+}
+
+function getRedirectUri(req) {
+  return `${getOriginUrl(req)}/api/gdrive?action=callback`;
+}
+
+async function getDriveRecord(email, req = null) {
+  const stored = await getJson(`gdrive:${email}`);
+  if (stored) return stored;
+  if (req && !isKvEnabled()) {
+    const fromCookie = readSignedCookie(req, DRIVE_COOKIE_NAME);
+    if (fromCookie && fromCookie.ownerEmail === email) {
+      await setJson(`gdrive:${email}`, fromCookie);
+      return fromCookie;
+    }
+  }
+  return null;
+}
+
+async function saveDriveRecord(email, record, req = null, res = null) {
+  const fullRecord = { ...record, ownerEmail: email };
+  await setJson(`gdrive:${email}`, fullRecord);
+  if (res && !isKvEnabled()) {
+    const compact = {
+      ownerEmail: email,
+      connected: Boolean(fullRecord.connected),
+      driveEmail: fullRecord.driveEmail || '',
+      driveName: fullRecord.driveName || '',
+      drivePicture: fullRecord.drivePicture || '',
+      accessToken: fullRecord.accessToken || '',
+      refreshToken: fullRecord.refreshToken || '',
+      expiresAt: Number(fullRecord.expiresAt || 0),
+      folderId: fullRecord.folderId || '',
+      folderName: fullRecord.folderName || DRIVE_FOLDER_NAME,
+      publicClientId: fullRecord.publicClientId || '',
+      autoSync: fullRecord.autoSync !== undefined ? Boolean(fullRecord.autoSync) : true,
+      updatedAt: Number(fullRecord.updatedAt || Date.now())
+    };
+    setSignedCookie(res, DRIVE_COOKIE_NAME, compact, req, 60 * 60 * 24 * 7);
+  }
+  return fullRecord;
+}
+
+async function clearDriveRecord(email, existing = {}, req = null, res = null) {
+  const next = {
+    ownerEmail: email,
+    connected: false,
+    publicClientId: existing?.publicClientId || '',
+    autoSync: existing?.autoSync !== undefined ? Boolean(existing.autoSync) : true,
+    updatedAt: Date.now()
+  };
+  await setJson(`gdrive:${email}`, next);
+  if (res) {
+    if (next.publicClientId && !isKvEnabled()) {
+      setSignedCookie(res, DRIVE_COOKIE_NAME, next, req, 60 * 60 * 24 * 7);
+    } else {
+      clearNamedCookie(res, DRIVE_COOKIE_NAME);
+    }
+  }
+  return next;
 }
 
 function isValidDriveId(id) {
@@ -51,7 +120,7 @@ async function fetchGoogleUserInfo(accessToken) {
   };
 }
 
-async function refreshServerAccessToken(email, record) {
+async function refreshServerAccessToken(email, record, req = null, res = null) {
   const { clientId, clientSecret, configured } = getServerOAuthEnv();
   if (!configured || !record?.refreshToken) {
     return null;
@@ -62,15 +131,15 @@ async function refreshServerAccessToken(email, record) {
     refresh_token: record.refreshToken,
     grant_type: 'refresh_token'
   });
-  const res = await fetch('https://oauth2.googleapis.com/token', {
+  const tokenRes = await fetch('https://oauth2.googleapis.com/token', {
     method: 'POST',
     headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
     body: body.toString()
   });
-  if (!res.ok) {
+  if (!tokenRes.ok) {
     return null;
   }
-  const tokens = await res.json();
+  const tokens = await tokenRes.json();
   if (!tokens.access_token) return null;
 
   const expiresIn = Math.max(60, Number(tokens.expires_in || 3600));
@@ -80,19 +149,19 @@ async function refreshServerAccessToken(email, record) {
     expiresAt: Date.now() + expiresIn * 1000,
     updatedAt: Date.now()
   };
-  await setJson(`gdrive:${email}`, updated);
+  await saveDriveRecord(email, updated, req, res);
   return updated;
 }
 
-async function getValidDriveAuth(email) {
-  const record = await getJson(`gdrive:${email}`);
+async function getValidDriveAuth(email, req = null, res = null) {
+  const record = await getDriveRecord(email, req);
   if (!record || !record.connected) return null;
 
   if (record.accessToken && Number(record.expiresAt || 0) > Date.now() + 60_000) {
     return record;
   }
   if (record.refreshToken) {
-    const refreshed = await refreshServerAccessToken(email, record);
+    const refreshed = await refreshServerAccessToken(email, record, req, res);
     if (refreshed) return refreshed;
   }
   return null;
@@ -144,17 +213,17 @@ async function ensureDriveFolder(accessToken, knownFolderId = '') {
   return { id: created.id, name: created.name || DRIVE_FOLDER_NAME };
 }
 
-async function uploadRecordingBufferToDrive(email, entry, audioBuffer) {
+async function uploadRecordingBufferToDrive(email, entry, audioBuffer, req = null, res = null) {
   if (!audioBuffer || audioBuffer.length === 0) {
     throw new Error('Recording audio buffer is empty');
   }
-  const auth = await getValidDriveAuth(email);
+  const auth = await getValidDriveAuth(email, req, res);
   if (!auth) {
     throw new Error('Google Drive session not connected or expired');
   }
   const folder = await ensureDriveFolder(auth.accessToken, auth.folderId);
   if (folder.id !== auth.folderId) {
-    await setJson(`gdrive:${email}`, { ...auth, folderId: folder.id, folderName: folder.name });
+    await saveDriveRecord(email, { ...auth, folderId: folder.id, folderName: folder.name }, req, res);
   }
 
   const createdTs = Number(entry.createdAt || Date.now());
@@ -219,8 +288,8 @@ async function uploadRecordingBufferToDrive(email, entry, audioBuffer) {
   };
 }
 
-async function listDriveRecordings(email) {
-  const auth = await getValidDriveAuth(email);
+async function listDriveRecordings(email, req = null, res = null) {
+  const auth = await getValidDriveAuth(email, req, res);
   if (!auth) {
     throw new Error('Google Drive not connected or expired');
   }
@@ -231,14 +300,14 @@ async function listDriveRecordings(email) {
   }
   const q = `'${safeFolderId}' in parents and trashed=false`;
   const url = `https://www.googleapis.com/drive/v3/files?q=${encodeURIComponent(q)}&orderBy=createdTime desc&pageSize=60&fields=files(id,name,size,mimeType,createdTime,webViewLink,description)`;
-  const res = await fetch(url, {
+  const listRes = await fetch(url, {
     headers: { Authorization: `Bearer ${auth.accessToken}` }
   });
-  if (!res.ok) {
-    const txt = await res.text().catch(() => '');
-    throw new Error(`Failed to list Google Drive files (${res.status}): ${txt.slice(0, 120)}`);
+  if (!listRes.ok) {
+    const txt = await listRes.text().catch(() => '');
+    throw new Error(`Failed to list Google Drive files (${listRes.status}): ${txt.slice(0, 120)}`);
   }
-  const data = await res.json();
+  const data = await listRes.json();
   return {
     folderId: folder.id,
     folderName: folder.name || DRIVE_FOLDER_NAME,
@@ -249,7 +318,11 @@ async function listDriveRecordings(email) {
 module.exports = {
   DRIVE_FOLDER_NAME,
   getServerOAuthEnv,
+  getOriginUrl,
   getRedirectUri,
+  getDriveRecord,
+  saveDriveRecord,
+  clearDriveRecord,
   isValidDriveId,
   isValidGoogleClientId,
   fetchGoogleUserInfo,

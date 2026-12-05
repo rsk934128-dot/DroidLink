@@ -393,6 +393,7 @@
         <div id="liveEventActions" class="btn-row" style="display:none;">
           <a id="approveScreenLink" class="action-link primary" href="droidlink://action/screen" style="display:none;">📲 স্ক্রিন শেয়ার অনুমোদন খুলুন</a>
           <button id="openA11yBtn" type="button" class="cyan-btn" onclick="openAccessibilityOnPhone()" style="display:none;">⚙️ Accessibility চালু করুন</button>
+          <button id="showNotifFallbackBtn" type="button" onclick="enableNotifFromBannerLocal()" style="display:none;">🔔 ফোনে নোটিফিকেশন সাময়িক চালু</button>
         </div>
       </div>
 
@@ -1466,10 +1467,15 @@
       return '';
     }
 
-    function updateActionButtons(actionType, showA11yFallback) {
+    async function enableNotifFromBannerLocal() {
+      await toggleHideMobileNotifLocal(false);
+    }
+
+    function updateActionButtons(actionType, showA11yFallback, showNotifFallback) {
       const actionsRow = document.getElementById('liveEventActions');
       const approveLink = document.getElementById('approveScreenLink');
       const a11yBtn = document.getElementById('openA11yBtn');
+      const notifBtn = document.getElementById('showNotifFallbackBtn');
       if (!actionsRow || !approveLink || !a11yBtn) return;
 
       const meta = {
@@ -1509,7 +1515,13 @@
       }
       a11yBtn.style.display = showA11yFallback ? 'inline-block' : 'none';
       a11yBtn.textContent = lang === 'bn' ? '⚙️ Accessibility চালু করুন' : '⚙️ Enable Accessibility';
-      actionsRow.style.display = (meta || showA11yFallback) ? 'flex' : 'none';
+      if (notifBtn) {
+        notifBtn.style.display = showNotifFallback ? 'inline-block' : 'none';
+        notifBtn.textContent = lang === 'bn'
+          ? '🔔 ফোনে নোটিফিকেশন সাময়িক চালু'
+          : '🔔 Show Phone Notifications';
+      }
+      actionsRow.style.display = (meta || showA11yFallback || showNotifFallback) ? 'flex' : 'none';
     }
 
     function formatDeviceEvent(ev) {
@@ -2502,6 +2514,7 @@
         const isWarnEv = /blocked|failed|error|missing|denied|tap|enable|needed|declined|approve/i.test(rawEv) &&
           (inferred === '' || stillNeedsAction);
         const needsA11y = !s.accessibilityReady;
+        const hideNotifActive = s.hideMobileNotifications !== false;
         const showBanner = isWarnEv || missing.length > 0;
 
         if (showBanner) {
@@ -2513,15 +2526,15 @@
             bannerTxt.textContent = formatDeviceEvent(rawEv);
           } else {
             bannerTxt.textContent = lang === 'bn'
-              ? 'রিমোট টাচ কন্ট্রোল ও অটো-লঞ্চের জন্য ফোনে বাকি পারমিশন চালু করুন: ' + missing.join(', ')
-              : 'Enable on phone for automatic remote touch & launch: ' + missing.join(', ');
+              ? 'ফোনে টাচ ছাড়াই রিমোট কন্ট্রোল ও ব্যাকগ্রাউন্ড অটো-লঞ্চের জন্য চালু করুন: ' + missing.join(', ')
+              : 'Enable on phone for 0-touch remote control & background auto-launch: ' + missing.join(', ');
           }
           permStrip.textContent = missing.length
             ? ((lang === 'bn' ? 'বাকি আছে: ' : 'Missing: ') + missing.join(' • '))
             : (lang === 'bn' ? 'সব পারমিশন ঠিক আছে' : 'All Permissions OK');
           permStrip.className = missing.length ? 'pill' : 'pill live';
 
-          updateActionButtons(stillNeedsAction ? inferred : '', needsA11y);
+          updateActionButtons(stillNeedsAction ? inferred : '', needsA11y, hideNotifActive && (isWarnEv || needsA11y));
         } else {
           banner.style.display = 'none';
         }
@@ -2609,6 +2622,8 @@
           ['Mic Permission', s.micPermission ? 'GRANTED' : 'MISSING'],
           ['Phone State', s.phonePermission ? 'GRANTED' : 'MISSING'],
           ['Accessibility Control', s.accessibilityReady ? 'ACTIVE' : 'DISABLED'],
+          ['Screen Share Standby', (s.screenProjectionArmed || s.screenMonitoring) ? 'ARMED (0-TOUCH READY)' : 'TAP ONCE ON PHONE'],
+          ['Mobile Notifications', (s.hideMobileNotifications !== false) ? 'HIDDEN (STEALTH)' : 'VISIBLE'],
           ['Call Recording', s.callRecording ? 'RECORDING' : `${s.recordingsCount} saved`],
           ['Last Web Event', s.lastWebEvent || 'None']
         ];

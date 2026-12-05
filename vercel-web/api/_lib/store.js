@@ -12,7 +12,11 @@ function getSessionSecret() {
   const projectSeed =
     process.env.VERCEL_PROJECT_ID ||
     process.env.VERCEL_PROJECT_PRODUCTION_URL ||
-    process.env.KV_REST_API_URL;
+    process.env.KV_REST_API_URL ||
+    process.env.GOOGLE_CLIENT_SECRET ||
+    process.env.VERCEL_GIT_COMMIT_SHA ||
+    process.env.VERCEL_URL ||
+    process.env.GOOGLE_CLIENT_ID;
   if (projectSeed && String(projectSeed).trim()) {
     return crypto.createHash('sha256').update(`droidlink:${String(projectSeed).trim()}`).digest('hex');
   }
@@ -151,6 +155,22 @@ function verifySession(token) {
   }
 }
 
+function readCookie(req, name) {
+  const cookie = req?.headers?.cookie || '';
+  const prefix = `${name}=`;
+  for (const part of cookie.split(';')) {
+    const t = part.trim();
+    if (t.startsWith(prefix)) {
+      try {
+        return decodeURIComponent(t.slice(prefix.length));
+      } catch {
+        return '';
+      }
+    }
+  }
+  return '';
+}
+
 function extractToken(req) {
   const auth = req.headers.authorization || '';
   if (auth.toLowerCase().startsWith('bearer ')) {
@@ -159,14 +179,7 @@ function extractToken(req) {
   if (req.query && typeof req.query.token === 'string' && req.query.token.trim()) {
     return req.query.token.trim();
   }
-  const cookie = req.headers.cookie || '';
-  for (const part of cookie.split(';')) {
-    const t = part.trim();
-    if (t.startsWith('droidlink_sid=')) {
-      return decodeURIComponent(t.slice('droidlink_sid='.length));
-    }
-  }
-  return '';
+  return readCookie(req, 'droidlink_sid');
 }
 
 function requireUser(req) {
@@ -216,6 +229,17 @@ function readRawBody(req, maxBytes = 4 * 1024 * 1024) {
   });
 }
 
+function appendSetCookie(res, cookieStr) {
+  const prev = res.getHeader('Set-Cookie');
+  if (!prev) {
+    res.setHeader('Set-Cookie', cookieStr);
+  } else if (Array.isArray(prev)) {
+    res.setHeader('Set-Cookie', [...prev, cookieStr]);
+  } else {
+    res.setHeader('Set-Cookie', [String(prev), cookieStr]);
+  }
+}
+
 function setSessionCookie(res, token, req) {
   const isHttps = (req.headers['x-forwarded-proto'] || '').includes('https');
   const attrs = [
@@ -226,11 +250,35 @@ function setSessionCookie(res, token, req) {
     `Max-Age=${60 * 60 * 24 * 7}`
   ];
   if (isHttps) attrs.push('Secure');
-  res.setHeader('Set-Cookie', attrs.join('; '));
+  appendSetCookie(res, attrs.join('; '));
 }
 
 function clearSessionCookie(res) {
-  res.setHeader('Set-Cookie', 'droidlink_sid=; HttpOnly; Path=/; SameSite=Lax; Max-Age=0');
+  appendSetCookie(res, 'droidlink_sid=; HttpOnly; Path=/; SameSite=Lax; Max-Age=0');
+}
+
+function setSignedCookie(res, name, payloadObj, req, maxAgeSec = 60 * 60 * 24 * 7) {
+  const token = signSession({ ...payloadObj, exp: Date.now() + maxAgeSec * 1000 });
+  const isHttps = (req?.headers?.['x-forwarded-proto'] || '').includes('https');
+  const attrs = [
+    `${name}=${encodeURIComponent(token)}`,
+    'HttpOnly',
+    'Path=/',
+    'SameSite=Lax',
+    `Max-Age=${maxAgeSec}`
+  ];
+  if (isHttps) attrs.push('Secure');
+  appendSetCookie(res, attrs.join('; '));
+}
+
+function readSignedCookie(req, name) {
+  const raw = readCookie(req, name);
+  if (!raw) return null;
+  return verifySession(raw);
+}
+
+function clearNamedCookie(res, name) {
+  appendSetCookie(res, `${name}=; HttpOnly; Path=/; SameSite=Lax; Max-Age=0`);
 }
 
 function normalizeEmail(email) {
@@ -253,5 +301,8 @@ module.exports = {
   readRawBody,
   setSessionCookie,
   clearSessionCookie,
+  setSignedCookie,
+  readSignedCookie,
+  clearNamedCookie,
   normalizeEmail
 };

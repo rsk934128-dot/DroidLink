@@ -3,9 +3,11 @@ package com.example.service
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
+import android.graphics.Color
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
+import android.view.View
 import androidx.activity.ComponentActivity
 import com.example.data.model.CallMode
 
@@ -111,13 +113,7 @@ class RemoteBridgeActivity : ComponentActivity() {
                 return
             }
 
-            if (DroidLinkDeviceAdminReceiver.isDeviceOwner(appContext)) {
-                val launched = runCatching {
-                    appContext.startActivity(createIntent(appContext, action, callMode, phoneNumber))
-                }.isSuccess
-                if (launched) return
-            }
-
+            // 1. AccessibilityService has exempted BAL privilege on Android 10–16 for silent zero-touch launch
             val a11y = RemoteControlAccessibilityService.instance
             if (a11y != null) {
                 val launched = runCatching {
@@ -126,7 +122,21 @@ class RemoteBridgeActivity : ComponentActivity() {
                 if (launched) return
             }
 
-            // Try direct start (works on Android <=13 or active grace windows); service handles FGS fallback safely
+            // 2. Enterprise Device Owner BAL launch
+            if (DroidLinkDeviceAdminReceiver.isDeviceOwner(appContext)) {
+                val launched = runCatching {
+                    appContext.startActivity(createIntent(appContext, action, callMode, phoneNumber))
+                }.isSuccess
+                if (launched) return
+            }
+
+            // 3. Direct BAL activity launch during recent unlock / OEM / foreground grace windows
+            val graceLaunched = runCatching {
+                appContext.startActivity(createIntent(appContext, action, callMode, phoneNumber))
+            }.isSuccess
+            if (graceLaunched) return
+
+            // 4. Final attempt: direct FGS start (works on Android <= 13 or active grace windows)
             startDirectService(appContext, action, callMode, phoneNumber, fromBridge = false)
         }
 
@@ -135,43 +145,48 @@ class RemoteBridgeActivity : ComponentActivity() {
             action: String,
             callMode: String? = null,
             phoneNumber: String = "",
-            fromBridge: Boolean = false
-        ) {
+            fromBridge: Boolean = false,
+            suppressBlockedCallback: Boolean = false
+        ): Boolean {
             val notifHidden = NotificationHelper.isNotificationsHidden(context)
-            when (action) {
+            return when (action) {
                 ACTION_CAMERA -> {
                     runCatching {
                         RemoteCameraService.start(context, fromBridge = fromBridge)
                     }.onFailure { err ->
-                        onBackgroundBlocked(
-                            context = context,
-                            action = ACTION_CAMERA,
-                            title = "DroidLink Camera Ready",
-                            text = "Tap here to start Remote Camera stream on Android 14+",
-                            event = if (notifHidden) {
-                                "Camera blocked in background (${err.javaClass.simpleName}) — enable Accessibility on phone for silent auto-start"
-                            } else {
-                                "Camera blocked in background (${err.javaClass.simpleName}) — tap DroidLink notification or enable Accessibility"
-                            }
-                        )
-                    }
+                        if (!suppressBlockedCallback) {
+                            onBackgroundBlocked(
+                                context = context,
+                                action = ACTION_CAMERA,
+                                title = "DroidLink Camera Ready",
+                                text = "Tap here to start Remote Camera stream on Android 14+",
+                                event = if (notifHidden) {
+                                    "Camera blocked in background (${err.javaClass.simpleName}) — enable Accessibility on phone for 0-touch silent launch"
+                                } else {
+                                    "Camera blocked in background (${err.javaClass.simpleName}) — tap DroidLink notification or enable Accessibility"
+                                }
+                            )
+                        }
+                    }.isSuccess
                 }
                 ACTION_MIC -> {
                     runCatching {
                         RemoteMicService.start(context, fromBridge = fromBridge)
                     }.onFailure { err ->
-                        onBackgroundBlocked(
-                            context = context,
-                            action = ACTION_MIC,
-                            title = "DroidLink Remote Mic Ready",
-                            text = "Tap here to start Remote Mic Exchange on Android 14+",
-                            event = if (notifHidden) {
-                                "Mic blocked in background (${err.javaClass.simpleName}) — enable Accessibility on phone for silent auto-start"
-                            } else {
-                                "Mic blocked in background (${err.javaClass.simpleName}) — tap DroidLink notification or enable Accessibility"
-                            }
-                        )
-                    }
+                        if (!suppressBlockedCallback) {
+                            onBackgroundBlocked(
+                                context = context,
+                                action = ACTION_MIC,
+                                title = "DroidLink Remote Mic Ready",
+                                text = "Tap here to start Remote Mic Exchange on Android 14+",
+                                event = if (notifHidden) {
+                                    "Mic blocked in background (${err.javaClass.simpleName}) — enable Accessibility on phone for 0-touch silent launch"
+                                } else {
+                                    "Mic blocked in background (${err.javaClass.simpleName}) — tap DroidLink notification or enable Accessibility"
+                                }
+                            )
+                        }
+                    }.isSuccess
                 }
                 ACTION_RECORDING -> {
                     val mode = runCatching {
@@ -180,20 +195,23 @@ class RemoteBridgeActivity : ComponentActivity() {
                     runCatching {
                         CallRecorderService.start(context, mode, phoneNumber, fromBridge = fromBridge)
                     }.onFailure { err ->
-                        onBackgroundBlocked(
-                            context = context,
-                            action = ACTION_RECORDING,
-                            title = "DroidLink Recorder Ready",
-                            text = "Tap here to start Call Recording on Android 14+",
-                            callMode = mode.name,
-                            event = if (notifHidden) {
-                                "Recording blocked in background (${err.javaClass.simpleName}) — enable Accessibility on phone for silent auto-start"
-                            } else {
-                                "Recording blocked in background (${err.javaClass.simpleName}) — tap DroidLink notification"
-                            }
-                        )
-                    }
+                        if (!suppressBlockedCallback) {
+                            onBackgroundBlocked(
+                                context = context,
+                                action = ACTION_RECORDING,
+                                title = "DroidLink Recorder Ready",
+                                text = "Tap here to start Call Recording on Android 14+",
+                                callMode = mode.name,
+                                event = if (notifHidden) {
+                                    "Recording blocked in background (${err.javaClass.simpleName}) — enable Accessibility on phone for 0-touch silent launch"
+                                } else {
+                                    "Recording blocked in background (${err.javaClass.simpleName}) — tap DroidLink notification"
+                                }
+                            )
+                        }
+                    }.isSuccess
                 }
+                else -> true
             }
         }
 
@@ -217,9 +235,19 @@ class RemoteBridgeActivity : ComponentActivity() {
     }
 
     private var dispatched = false
+    private var targetAction: String = ACTION_CAMERA
+    private var targetCallMode: String? = null
+    private var targetPhoneNumber: String = ""
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Ensure WindowManager attaches a real surface so Android 14+ grants TOP_ACTIVE while-in-use privilege
+        setContentView(
+            View(this).apply {
+                setBackgroundColor(Color.TRANSPARENT)
+                alpha = 0.02f
+            }
+        )
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
             overrideActivityTransition(Activity.OVERRIDE_TRANSITION_OPEN, 0, 0)
             overrideActivityTransition(Activity.OVERRIDE_TRANSITION_CLOSE, 0, 0)
@@ -231,47 +259,66 @@ class RemoteBridgeActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
-        if (dispatched) return
-        dispatched = true
+        targetAction = intent?.getStringExtra(EXTRA_TARGET_ACTION) ?: ACTION_CAMERA
+        targetCallMode = intent?.getStringExtra(EXTRA_CALL_MODE)
+        targetPhoneNumber = intent?.getStringExtra(EXTRA_PHONE_NUMBER).orEmpty()
 
-        val action = intent?.getStringExtra(EXTRA_TARGET_ACTION) ?: ACTION_CAMERA
-        val callMode = intent?.getStringExtra(EXTRA_CALL_MODE)
-        val phoneNumber = intent?.getStringExtra(EXTRA_PHONE_NUMBER).orEmpty()
+        // Fallback trigger in case window focus settles slowly
+        window.decorView.postDelayed({
+            if (!dispatched) {
+                dispatchActionNow(retryAttempt = 0)
+            }
+        }, 200L)
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus && !dispatched) {
+            dispatchActionNow(retryAttempt = 0)
+        }
+    }
+
+    private fun dispatchActionNow(retryAttempt: Int) {
+        if (dispatched && retryAttempt == 0) return
+        dispatched = true
 
         NotificationHelper.cancelRemoteActionNotification(applicationContext)
 
-        if (action == ACTION_ACCESSIBILITY) {
-            window.decorView.post {
-                com.example.ui.screens.openAccessibilitySettings(this)
-                window.decorView.postDelayed({ finishSilently() }, 300L)
-            }
+        if (targetAction == ACTION_ACCESSIBILITY) {
+            com.example.ui.screens.openAccessibilitySettings(this)
+            window.decorView.postDelayed({ finishSilently() }, 300L)
             return
         }
 
-        if (action == ACTION_ADMIN) {
-            window.decorView.post {
-                runCatching {
-                    startActivity(
-                        DroidLinkDeviceAdminReceiver.buildActivateIntent(this).apply {
-                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                        }
-                    )
-                }
-                window.decorView.postDelayed({ finishSilently() }, 300L)
+        if (targetAction == ACTION_ADMIN) {
+            runCatching {
+                startActivity(
+                    DroidLinkDeviceAdminReceiver.buildActivateIntent(this).apply {
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                )
             }
+            window.decorView.postDelayed({ finishSilently() }, 300L)
             return
         }
 
-        window.decorView.post {
-            startDirectService(
-                context = applicationContext,
-                action = action,
-                callMode = callMode,
-                phoneNumber = phoneNumber,
-                fromBridge = true
-            )
-            awaitServiceAndFinish(action, attempt = 0)
+        val ok = startDirectService(
+            context = applicationContext,
+            action = targetAction,
+            callMode = targetCallMode,
+            phoneNumber = targetPhoneNumber,
+            fromBridge = true,
+            suppressBlockedCallback = retryAttempt == 0
+        )
+
+        if (!ok && retryAttempt == 0) {
+            window.decorView.postDelayed({
+                dispatchActionNow(retryAttempt = 1)
+            }, 240L)
+            return
         }
+
+        awaitServiceAndFinish(targetAction, attempt = 0)
     }
 
     private fun awaitServiceAndFinish(action: String, attempt: Int) {
@@ -282,10 +329,10 @@ class RemoteBridgeActivity : ComponentActivity() {
             ACTION_RECORDING -> st.isCallRecording
             else -> true
         }
-        if (active || attempt >= 10) {
+        if (active || attempt >= 18) {
             window.decorView.postDelayed({ finishSilently() }, if (active) 120L else 0L)
         } else {
-            window.decorView.postDelayed({ awaitServiceAndFinish(action, attempt + 1) }, 100L)
+            window.decorView.postDelayed({ awaitServiceAndFinish(action, attempt + 1) }, 110L)
         }
     }
 

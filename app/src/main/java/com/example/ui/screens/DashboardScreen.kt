@@ -95,7 +95,7 @@ fun DashboardScreen(
         liveState.isScreenMonitoring ||
         liveState.isMicExchangeActive
 
-    val notificationsReady = settings.hideMobileNotifications || permissions.notifications
+    val notificationsReady = permissions.notifications
     val allRuntimeReady = permissions.camera &&
         permissions.microphone &&
         permissions.phoneState &&
@@ -217,7 +217,7 @@ fun DashboardScreen(
                     )
 
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                        if (settings.hideMobileNotifications) {
+                        if (settings.hideMobileNotifications && permissions.notifications) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 verticalAlignment = Alignment.CenterVertically,
@@ -243,7 +243,7 @@ fun DashboardScreen(
                                 }
                                 Spacer(modifier = Modifier.width(8.dp))
                                 StatusPill(
-                                    text = strings.hiddenBadge,
+                                    text = strings.permNotifHiddenGranted,
                                     active = true,
                                     accentColor = MaterialTheme.colorScheme.secondary
                                 )
@@ -259,6 +259,25 @@ fun DashboardScreen(
                             )
                         }
                     }
+
+                    // 1-Time Screen Share Standby for 0-touch Website Screen Streaming
+                    val screenStandbyReady = liveState.isScreenProjectionArmed || liveState.isScreenMonitoring
+                    PermissionActionRow(
+                        icon = Icons.AutoMirrored.Filled.ScreenShare,
+                        label = strings.permScreenStandbyLabel,
+                        granted = screenStandbyReady,
+                        strings = strings,
+                        grantedText = strings.armedReadyBadge,
+                        actionText = strings.allowOnceBtn,
+                        testTag = "perm_screen_standby_button",
+                        onGrant = {
+                            runCatching {
+                                context.startActivity(
+                                    com.example.service.ScreenConsentActivity.createArmIntent(context)
+                                )
+                            }
+                        }
+                    )
 
                     // Accessibility Permission + Android 13+ Restricted Setting Unlock
                     Surface(
@@ -707,7 +726,9 @@ fun DashboardScreen(
                     RemoteProgramStatusRow(
                         icon = Icons.AutoMirrored.Filled.ScreenShare,
                         title = strings.screenMonitorTitle,
-                        ready = liveState.isPortalRunning,
+                        ready = liveState.isScreenProjectionArmed ||
+                            liveState.isScreenMonitoring ||
+                            (permissions.accessibility && liveState.isPortalRunning),
                         activeOnWeb = liveState.isScreenMonitoring,
                         strings = strings
                     )
@@ -745,6 +766,8 @@ private fun PermissionActionRow(
     granted: Boolean,
     strings: LocalizedText,
     testTag: String,
+    grantedText: String = strings.granted,
+    actionText: String = strings.grantPermission,
     onGrant: () -> Unit
 ) {
     Row(
@@ -773,7 +796,7 @@ private fun PermissionActionRow(
         Spacer(modifier = Modifier.width(8.dp))
         if (granted) {
             StatusPill(
-                text = strings.granted,
+                text = grantedText,
                 active = true,
                 accentColor = MaterialTheme.colorScheme.primary
             )
@@ -784,7 +807,7 @@ private fun PermissionActionRow(
                     .height(48.dp)
                     .testTag(testTag)
             ) {
-                Text(strings.grantPermission)
+                Text(actionText)
             }
         }
     }

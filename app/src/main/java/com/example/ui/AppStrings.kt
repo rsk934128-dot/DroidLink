@@ -223,7 +223,11 @@ data class LocalizedText(
     val accessibilityRebindHint: String,
     val samsungAutoBlockerNote: String,
     val openSecuritySettingsBtn: String,
-    val testAccessibilityBtn: String
+    val testAccessibilityBtn: String,
+    val permScreenStandbyLabel: String,
+    val allowOnceBtn: String,
+    val armedReadyBadge: String,
+    val permNotifHiddenGranted: String
 )
 
 object AppStrings {
@@ -450,7 +454,11 @@ object AppStrings {
         accessibilityRebindHint = "Settings-এ অন আছে কিন্তু সার্ভিস কানেক্ট হয়নি — Accessibility একবার OFF করে আবার ON করুন।",
         samsungAutoBlockerNote = "Samsung ফোনে 'Allow restricted settings' না দেখালে Security & Privacy → Auto Blocker বন্ধ করে দেখুন। Xiaomi/Redmi/POCO ফোনে ⋮ মেনুর বদলে App Info-এর একদম নিচে অপশনটি থাকে।",
         openSecuritySettingsBtn = "Samsung Auto Blocker / Security খুলুন",
-        testAccessibilityBtn = "Accessibility টেস্ট"
+        testAccessibilityBtn = "Accessibility টেস্ট",
+        permScreenStandbyLabel = "স্ক্রিন শেয়ার স্ট্যান্ডবাই (টাচ ছাড়া ওয়েব এক্সেস)",
+        allowOnceBtn = "১-বার চালু",
+        armedReadyBadge = "স্ট্যান্ডবাই রেডি",
+        permNotifHiddenGranted = "হাইড + চালু ✓"
     )
 
     val english = LocalizedText(
@@ -676,7 +684,11 @@ object AppStrings {
         accessibilityRebindHint = "Enabled in Settings but service is unbound — toggle DroidLink Accessibility OFF then ON.",
         samsungAutoBlockerNote = "On Samsung phones, if 'Allow restricted settings' is missing, turn OFF Security & privacy → Auto Blocker first. On Xiaomi/Redmi/POCO, scroll to the bottom of App Info instead of the top-right ⋮ menu.",
         openSecuritySettingsBtn = "Open Security / Auto Blocker",
-        testAccessibilityBtn = "Test Accessibility"
+        testAccessibilityBtn = "Test Accessibility",
+        permScreenStandbyLabel = "Screen Share Standby (0-Touch Web Access)",
+        allowOnceBtn = "Allow Once",
+        armedReadyBadge = "STANDBY READY",
+        permNotifHiddenGranted = "HIDDEN ✓"
     )
 
     fun forLang(useBengali: Boolean): LocalizedText = if (useBengali) bengali else english

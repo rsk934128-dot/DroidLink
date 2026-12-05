@@ -505,7 +505,7 @@ fun SettingsScreen(
                     PermissionRow("Camera (Remote Camera)", permissions.camera, strings)
                     PermissionRow("Microphone (Call Recording)", permissions.microphone, strings)
                     PermissionRow("Phone State (Auto Call Detect)", permissions.phoneState, strings)
-                    if (settings.hideMobileNotifications) {
+                    if (settings.hideMobileNotifications && permissions.notifications) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,
@@ -518,13 +518,13 @@ fun SettingsScreen(
                             )
                             Spacer(modifier = Modifier.width(8.dp))
                             StatusPill(
-                                text = strings.hiddenBadge,
+                                text = strings.permNotifHiddenGranted,
                                 active = true,
                                 accentColor = MaterialTheme.colorScheme.secondary
                             )
                         }
                     } else {
-                        PermissionRow("Notifications (Session Status)", permissions.notifications, strings)
+                        PermissionRow("Notifications (Always-On Host)", permissions.notifications, strings)
                     }
                     PermissionRow("Accessibility (Screen Control)", permissions.accessibility, strings)
 

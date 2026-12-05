@@ -360,6 +360,7 @@
         <div id="liveEventActions" class="btn-row" style="display:none;">
           <a id="approveScreenLink" class="action-link primary" href="droidlink://action/screen" style="display:none;">📲 স্ক্রিন শেয়ার অনুমোদন খুলুন</a>
           <button id="openA11yBtn" type="button" class="cyan-btn" onclick="openAccessibilityOnPhone()" style="display:none;">⚙️ Accessibility চালু করুন</button>
+          <button id="showNotifFallbackBtn" type="button" onclick="enableNotifFromBannerCloud()" style="display:none;">🔔 ফোনে নোটিফিকেশন সাময়িক চালু</button>
         </div>
       </div>
 
@@ -605,8 +606,9 @@
 
           <div id="gdriveSetupBox" style="display:none; background:var(--bg-elevated); border:1px solid var(--border); border-radius:12px; padding:14px; flex-direction:column; gap:10px;">
             <div class="card-sub" style="color:#bae6fd; line-height:1.5;" data-i18n="gdriveSetupHint">
-              Google Drive লগইন চালু করতে Google Cloud Console থেকে OAuth 2.0 Web Client ID তৈরি করুন: (১) সরাসরি ব্রাউজার থেকে লগইন করতে নিচে Client ID বসিয়ে সেভ করুন, অথবা (২) সার্বক্ষণিক ব্যাকগ্রাউন্ড অটো-আপলোডের জন্য Vercel-এ GOOGLE_CLIENT_ID ও GOOGLE_CLIENT_SECRET যোগ করুন।
+              Google Drive লগইন চালু করতে Google Cloud Console থেকে OAuth 2.0 Web Client ID তৈরি করুন: (১) সরাসরি ব্রাউজার থেকে লগইন করতে নিচে Client ID বসিয়ে সেভ করুন, অথবা (২) সার্বক্ষণিক ব্যাকগ্রাউন্ড অটো-আপলোডের জন্য Vercel-এ GOOGLE_CLIENT_ID ও GOOGLE_CLIENT_SECRET যোগ করুন। মনে রাখুন: App "Testing" মোডে থাকলে Google Auth → Audience → Test users-এ আপনার Gmail যোগ করতে হবে।
             </div>
+            <div id="gdriveServerEnvStatus" class="card-sub" style="color:#fde68a; font-weight:600;"></div>
             <div style="display:flex; gap:8px; flex-wrap:wrap;">
               <input id="gdriveClientIdInput" type="text" placeholder="1234567890-xxxx.apps.googleusercontent.com" style="flex:1; min-width:220px;" />
               <button type="button" class="cyan-btn" onclick="saveGdriveClientId()" data-i18n="gdriveBtnSaveClient">Client ID সেভ</button>
@@ -614,7 +616,12 @@
             <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center; font-size:0.78rem;">
               <span style="color:var(--muted);">Authorized Redirect URI:</span>
               <code id="gdriveRedirectUriText" style="color:var(--emerald); word-break:break-all; flex:1;"></code>
-              <button type="button" onclick="copyGdriveRedirectUri()" data-i18n="admBtnCopyCmd">কমান্ড কপি</button>
+              <button type="button" onclick="copyGdriveRedirectUri()" data-i18n="gdriveBtnCopyUri">URI কপি</button>
+            </div>
+            <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center; font-size:0.78rem;">
+              <span style="color:var(--muted);">Authorized JavaScript Origin:</span>
+              <code id="gdriveOriginText" style="color:var(--cyan); word-break:break-all; flex:1;"></code>
+              <button type="button" onclick="copyGdriveOrigin()" data-i18n="btnCopyOrigin">URL কপি</button>
             </div>
           </div>
         </div>
@@ -1118,8 +1125,9 @@
         gdriveBtnOpenFolder: '📁 Drive ফোল্ডার খুলুন',
         gdriveBtnDisconnect: 'বিচ্ছিন্ন করুন',
         gdriveBtnSetup: '⚙️ OAuth সেটআপ',
-        gdriveSetupHint: 'Google Drive লগইন চালু করতে Google Cloud Console থেকে OAuth 2.0 Web Client ID তৈরি করুন: (১) সরাসরি ব্রাউজার থেকে লগইন করতে নিচে Client ID বসিয়ে সেভ করুন, অথবা (২) সার্বক্ষণিক ব্যাকগ্রাউন্ড অটো-আপলোডের জন্য Vercel-এ GOOGLE_CLIENT_ID ও GOOGLE_CLIENT_SECRET যোগ করুন।',
+        gdriveSetupHint: 'Google Drive লগইন চালু করতে Google Cloud Console থেকে OAuth 2.0 Web Client ID তৈরি করুন: (১) সরাসরি ব্রাউজার থেকে লগইন করতে নিচে Client ID বসিয়ে সেভ করুন, অথবা (২) সার্বক্ষণিক ব্যাকগ্রাউন্ড অটো-আপলোডের জন্য Vercel-এ GOOGLE_CLIENT_ID ও GOOGLE_CLIENT_SECRET যোগ করুন। মনে রাখুন: App "Testing" মোডে থাকলে Google Auth → Audience → Test users-এ আপনার Gmail যোগ করতে হবে।',
         gdriveBtnSaveClient: 'Client ID সেভ',
+        gdriveBtnCopyUri: 'URI কপি',
         gdriveArchiveTitle: '📁 Google Drive থেকে সরাসরি কল রেকর্ডিং শুনুন',
         gdriveArchiveSub: 'আপনার Google Drive-এর "DroidLink Call Recordings" ফোল্ডারে সেভ থাকা সব অডিও ফাইল'
       },
@@ -1265,8 +1273,9 @@
         gdriveBtnOpenFolder: '📁 Open Drive Folder',
         gdriveBtnDisconnect: 'Disconnect',
         gdriveBtnSetup: '⚙️ OAuth Setup',
-        gdriveSetupHint: 'To enable Google Drive sign-in, create an OAuth 2.0 Web Client ID in Google Cloud Console: (1) Paste Client ID below for browser login, or (2) Set GOOGLE_CLIENT_ID & GOOGLE_CLIENT_SECRET in Vercel for 24/7 background auto-sync.',
+        gdriveSetupHint: 'To enable Google Drive sign-in, create an OAuth 2.0 Web Client ID in Google Cloud Console: (1) Paste Client ID below for browser login, or (2) Set GOOGLE_CLIENT_ID & GOOGLE_CLIENT_SECRET in Vercel for 24/7 background auto-sync. Note: If OAuth app is in Testing mode, add your Gmail under Audience → Test users.',
         gdriveBtnSaveClient: 'Save Client ID',
+        gdriveBtnCopyUri: 'Copy URI',
         gdriveArchiveTitle: '📁 Listen Directly from Google Drive Archive',
         gdriveArchiveSub: 'All call recording audio files saved in your "DroidLink Call Recordings" Drive folder'
       }
@@ -1524,10 +1533,15 @@
       return '';
     }
 
-    function updateActionButtons(actionType, showA11yFallback) {
+    function enableNotifFromBannerCloud() {
+      toggleHideMobileNotifCloud(false);
+    }
+
+    function updateActionButtons(actionType, showA11yFallback, showNotifFallback) {
       const actionsRow = document.getElementById('liveEventActions');
       const approveLink = document.getElementById('approveScreenLink');
       const a11yBtn = document.getElementById('openA11yBtn');
+      const notifBtn = document.getElementById('showNotifFallbackBtn');
       if (!actionsRow || !approveLink || !a11yBtn) return;
 
       const meta = {
@@ -1567,7 +1581,13 @@
       }
       a11yBtn.style.display = showA11yFallback ? 'inline-block' : 'none';
       a11yBtn.textContent = lang === 'bn' ? '⚙️ Accessibility চালু করুন' : '⚙️ Enable Accessibility';
-      actionsRow.style.display = (meta || showA11yFallback) ? 'flex' : 'none';
+      if (notifBtn) {
+        notifBtn.style.display = showNotifFallback ? 'inline-block' : 'none';
+        notifBtn.textContent = lang === 'bn'
+          ? '🔔 ফোনে নোটিফিকেশন সাময়িক চালু'
+          : '🔔 Show Phone Notifications';
+      }
+      actionsRow.style.display = (meta || showA11yFallback || showNotifFallback) ? 'flex' : 'none';
     }
 
     function formatDeviceEvent(ev) {
@@ -2476,6 +2496,7 @@
           const isWarnEv = /blocked|failed|error|missing|denied|tap|enable|needed|declined|approve/i.test(rawEv) &&
             (inferred === '' || stillNeedsAction);
           const needsA11y = d.accessibilityReady === false;
+          const hideNotifActive = d.hideMobileNotifications !== false;
           const showBanner = isWarnEv || missing.length > 0;
 
           if (showBanner) {
@@ -2487,15 +2508,15 @@
               bannerTxt.textContent = formatDeviceEvent(rawEv);
             } else {
               bannerTxt.textContent = lang === 'bn'
-                ? 'রিমোট টাচ কন্ট্রোল ও অটো-লঞ্চের জন্য ফোনে বাকি পারমিশন চালু করুন: ' + missing.join(', ')
-                : 'Enable on phone for automatic remote touch & launch: ' + missing.join(', ');
+                ? 'ফোনে টাচ ছাড়াই রিমোট কন্ট্রোল ও ব্যাকগ্রাউন্ড অটো-লঞ্চের জন্য চালু করুন: ' + missing.join(', ')
+                : 'Enable on phone for 0-touch remote control & background auto-launch: ' + missing.join(', ');
             }
             permStrip.textContent = missing.length
               ? ((lang === 'bn' ? 'বাকি আছে: ' : 'Missing: ') + missing.join(' • '))
               : (lang === 'bn' ? 'সব পারমিশন ঠিক আছে' : 'All Permissions OK');
             permStrip.className = missing.length ? 'pill' : 'pill live';
 
-            updateActionButtons(stillNeedsAction ? inferred : '', needsA11y);
+            updateActionButtons(stillNeedsAction ? inferred : '', needsA11y, hideNotifActive && (isWarnEv || needsA11y));
           } else {
             banner.style.display = 'none';
           }
@@ -2564,6 +2585,8 @@
             ['Android OS', d.androidVersion],
             ['Battery', `${d.batteryPercent}%`],
             ['Accessibility', d.accessibilityReady ? 'ACTIVE' : 'DISABLED'],
+            ['Screen Standby', (d.screenProjectionArmed || d.screenMonitoring) ? 'ARMED (0-TOUCH READY)' : 'TAP ONCE ON PHONE'],
+            ['Mobile Notifications', (d.hideMobileNotifications !== false) ? 'HIDDEN (STEALTH)' : 'VISIBLE'],
             ['Device Admin', d.deviceAdminActive ? 'PROTECTED' : 'INACTIVE'],
             ['Mic Exchange', d.micActive ? (d.micMuted ? 'MUTED' : 'LIVE') : 'IDLE'],
             ['Speakerphone', d.speakerphoneOn ? 'ON' : 'OFF'],
@@ -2617,7 +2640,9 @@
       serverOAuthConfigured: false,
       serverClientId: '',
       publicClientId: '',
-      redirectUri: ''
+      origin: '',
+      redirectUri: '',
+      kvEnabled: false
     };
     let driveFiles = [];
 
@@ -2644,12 +2669,22 @@
     }
 
     function copyGdriveRedirectUri() {
-      const uri = document.getElementById('gdriveRedirectUriText')?.textContent || gdriveState.redirectUri || '';
+      const uri = document.getElementById('gdriveRedirectUriText')?.textContent || gdriveState.redirectUri || `${window.location.origin}/api/gdrive?action=callback`;
       if (!uri) return;
       if (navigator.clipboard && navigator.clipboard.writeText) {
         navigator.clipboard.writeText(uri).then(() => showToast('Copied: ' + uri)).catch(() => showToast(uri));
       } else {
         showToast(uri);
+      }
+    }
+
+    function copyGdriveOrigin() {
+      const origin = document.getElementById('gdriveOriginText')?.textContent || gdriveState.origin || window.location.origin;
+      if (!origin) return;
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(origin).then(() => showToast('Copied: ' + origin)).catch(() => showToast(origin));
+      } else {
+        showToast(origin);
       }
     }
 
@@ -2717,11 +2752,29 @@
           openLink.style.display = 'none';
         }
       }
-      if (clientInp && document.activeElement !== clientInp && gdriveState.publicClientId) {
-        clientInp.value = gdriveState.publicClientId;
+      if (clientInp && document.activeElement !== clientInp && (gdriveState.publicClientId || gdriveState.serverClientId)) {
+        clientInp.value = gdriveState.publicClientId || gdriveState.serverClientId || '';
       }
       if (redirEl) {
         redirEl.textContent = gdriveState.redirectUri || `${window.location.origin}/api/gdrive?action=callback`;
+      }
+      const origEl = document.getElementById('gdriveOriginText');
+      if (origEl) {
+        origEl.textContent = gdriveState.origin || window.location.origin;
+      }
+      const envStEl = document.getElementById('gdriveServerEnvStatus');
+      if (envStEl) {
+        if (gdriveState.serverOAuthConfigured) {
+          envStEl.style.color = '#00e5a3';
+          envStEl.textContent = lang === 'bn'
+            ? '✓ Vercel Server OAuth (GOOGLE_CLIENT_ID + SECRET) সক্রিয় আছে — সরাসরি Callback লগইন কাজ করবে'
+            : '✓ Vercel Server OAuth (GOOGLE_CLIENT_ID + SECRET) is active — Redirect callback ready';
+        } else {
+          envStEl.style.color = '#fde68a';
+          envStEl.textContent = lang === 'bn'
+            ? '⚠️ Vercel-এ GOOGLE_CLIENT_ID / SECRET সেট করা নেই — নিচে Web Client ID দিন অথবা Vercel Env Vars-এ যোগ করুন'
+            : '⚠️ GOOGLE_CLIENT_ID / SECRET not set on Vercel — paste Web Client ID below or configure Vercel Env Vars';
+        }
       }
       if (archiveCard) {
         archiveCard.style.display = gdriveState.connected ? 'flex' : 'none';
@@ -3099,15 +3152,25 @@
       if (btn) btn.style.display = 'none';
     }
 
-    // Apply ?tab= from PWA Shortcuts
+    // Apply ?tab= from PWA Shortcuts or OAuth callback fallback
     (function applyShortcutTab() {
-      const tabParam = new URLSearchParams(window.location.search).get('tab');
-      if (!tabParam) return;
-      const pane = document.getElementById('tab-' + tabParam);
-      if (!pane) return;
-      const navBtns = Array.from(document.querySelectorAll('.nav-btn'));
-      const matchedBtn = navBtns.find(b => (b.getAttribute('onclick') || '').includes("'" + tabParam + "'"));
-      switchTab(tabParam, matchedBtn || null);
+      const qs = new URLSearchParams(window.location.search);
+      const tabParam = qs.get('tab');
+      const gdriveParam = qs.get('gdrive');
+      if (tabParam) {
+        const pane = document.getElementById('tab-' + tabParam);
+        if (pane) {
+          const navBtns = Array.from(document.querySelectorAll('.nav-btn'));
+          const matchedBtn = navBtns.find(b => (b.getAttribute('onclick') || '').includes("'" + tabParam + "'"));
+          switchTab(tabParam, matchedBtn || null);
+        }
+      }
+      if (gdriveParam === 'ok') {
+        showToast(lang === 'bn' ? 'Google Drive সংযুক্ত হয়েছে!' : 'Google Drive connected!');
+        if (window.history && window.history.replaceState) {
+          window.history.replaceState({}, document.title, window.location.pathname);
+        }
+      }
     })();
 
     // Boot session check via HttpOnly cookie

@@ -22,6 +22,7 @@ data class LiveSessionState(
     val cameraLensFacing: Int = CameraSelector.LENS_FACING_BACK,
     val isTorchEnabled: Boolean = false,
     val isScreenMonitoring: Boolean = false,
+    val isScreenProjectionArmed: Boolean = false,
     val screenWidth: Int = 0,
     val screenHeight: Int = 0,
     val isCallRecording: Boolean = false,
@@ -160,6 +161,10 @@ object ServiceStateBus {
                 screenHeight = if (active) height else 0
             )
         }
+    }
+
+    fun setScreenProjectionArmed(armed: Boolean) {
+        _state.update { it.copy(isScreenProjectionArmed = armed) }
     }
 
     fun updateCallRecordingState(

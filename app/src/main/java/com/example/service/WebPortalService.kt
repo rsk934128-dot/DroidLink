@@ -150,11 +150,25 @@ class WebPortalService : Service() {
             requestCode = NotificationHelper.NOTIF_ID_WEB_PORTAL
         )
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-            startForeground(
-                NotificationHelper.NOTIF_ID_WEB_PORTAL,
-                notification,
+            val hasLoc = DeviceTelemetryHelper.hasLocationPermission(this)
+            val fgsTypes = if (hasLoc) {
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE or ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION
+            } else {
                 ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
-            )
+            }
+            runCatching {
+                startForeground(
+                    NotificationHelper.NOTIF_ID_WEB_PORTAL,
+                    notification,
+                    fgsTypes
+                )
+            }.onFailure {
+                startForeground(
+                    NotificationHelper.NOTIF_ID_WEB_PORTAL,
+                    notification,
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
+                )
+            }
         } else {
             startForeground(NotificationHelper.NOTIF_ID_WEB_PORTAL, notification)
         }
