@@ -11,6 +11,7 @@ import android.os.Build
 import androidx.core.content.ContextCompat
 import com.example.data.model.CallMode
 import com.example.data.repository.DroidLinkRepository
+import com.example.service.AntiTheftSirenManager
 import com.example.service.CallRecorderService
 import com.example.service.DeviceTelemetryHelper
 import com.example.service.DroidLinkDeviceAdminReceiver
@@ -24,6 +25,7 @@ import com.example.service.RemoteMicService
 import com.example.service.ScreenConsentActivity
 import com.example.service.ScreenMonitorService
 import com.example.service.ServiceStateBus
+import com.example.service.SimChangeMonitor
 import com.example.service.WebPortalService
 import com.example.webrtc.WebRtcHostManager
 import kotlinx.coroutines.CoroutineScope
@@ -120,9 +122,11 @@ class VercelRelayClient(
                         put("cameraStreaming", state.isCameraStreaming)
                         put("cameraLens", if (state.cameraLensFacing == 0) "FRONT" else "BACK")
                         put("screenMonitoring", state.isScreenMonitoring)
-                        val a11yReady = RemoteControlAccessibilityService.isEnabledInSystem(context)
-                        ServiceStateBus.setAccessibilityEnabled(a11yReady)
-                        put("accessibilityReady", a11yReady)
+                        val a11yBound = RemoteControlAccessibilityService.isServiceBound()
+                        val a11yInSettings = RemoteControlAccessibilityService.isEnabledInSystem(context)
+                        ServiceStateBus.setAccessibilityEnabled(a11yBound)
+                        put("accessibilityReady", a11yBound)
+                        put("accessibilityNeedsRebind", !a11yBound && a11yInSettings)
                         put("callRecording", state.isCallRecording)
                         put("micActive", state.isMicExchangeActive)
                         put("micMuted", state.isMicMuted)
@@ -178,6 +182,18 @@ class VercelRelayClient(
                             )
                         }
                         put("gpsTrail", trailArr)
+                        SimChangeMonitor.syncBusFromSettings(context, settings, state.simCards)
+                        val simBus = ServiceStateBus.state.value
+                        put("simWatchEnabled", settings.simWatchEnabled)
+                        put("trustedSimSummary", simBus.trustedSimSummary)
+                        put("currentSimSummary", simBus.currentSimSummary)
+                        put("simChangeAlertActive", simBus.simChangeAlertActive)
+                        put("simChangeLastAlertAt", simBus.simChangeLastAlertAt)
+                        put("simChangeLastAlertMessage", simBus.simChangeLastAlertMessage)
+                        put("simChangeAlerts", JSONArray(simBus.simChangeAlerts))
+                        put("sirenActive", simBus.sirenActive)
+                        put("sirenStartedAt", simBus.sirenStartedAt)
+                        put("hideMobileNotifications", settings.hideMobileNotifications)
                     }
 
                     val req = Request.Builder()
@@ -372,26 +388,39 @@ class VercelRelayClient(
             }
 
             "tap" -> {
-                RemoteControlAccessibilityService.instance?.performTap(
-                    cmd.optDouble("x", 0.5).toFloat(),
-                    cmd.optDouble("y", 0.5).toFloat()
-                )
+                val svc = RemoteControlAccessibilityService.instance
+                if (svc == null) {
+                    ServiceStateBus.setLastWebEvent("Enable DroidLink Accessibility Service on device")
+                } else {
+                    svc.performTap(
+                        cmd.optDouble("x", 0.5).toFloat(),
+                        cmd.optDouble("y", 0.5).toFloat()
+                    )
+                }
             }
 
             "swipe" -> {
-                RemoteControlAccessibilityService.instance?.performSwipe(
-                    normX1 = cmd.optDouble("x1", 0.5).toFloat(),
-                    normY1 = cmd.optDouble("y1", 0.7).toFloat(),
-                    normX2 = cmd.optDouble("x2", 0.5).toFloat(),
-                    normY2 = cmd.optDouble("y2", 0.3).toFloat(),
-                    durationMs = cmd.optLong("duration", 260L)
-                )
+                val svc = RemoteControlAccessibilityService.instance
+                if (svc == null) {
+                    ServiceStateBus.setLastWebEvent("Enable DroidLink Accessibility Service on device")
+                } else {
+                    svc.performSwipe(
+                        normX1 = cmd.optDouble("x1", 0.5).toFloat(),
+                        normY1 = cmd.optDouble("y1", 0.7).toFloat(),
+                        normX2 = cmd.optDouble("x2", 0.5).toFloat(),
+                        normY2 = cmd.optDouble("y2", 0.3).toFloat(),
+                        durationMs = cmd.optLong("duration", 260L)
+                    )
+                }
             }
 
             "action" -> {
-                RemoteControlAccessibilityService.instance?.performGlobalNav(
-                    cmd.optString("action", "HOME")
-                )
+                val svc = RemoteControlAccessibilityService.instance
+                if (svc == null) {
+                    ServiceStateBus.setLastWebEvent("Enable DroidLink Accessibility Service on device")
+                } else {
+                    svc.performGlobalNav(cmd.optString("action", "HOME"))
+                }
             }
 
             "rename_device" -> {
@@ -571,6 +600,68 @@ class VercelRelayClient(
                 GeofenceMonitor.resetTrackingState()
                 ServiceStateBus.setLastWebEvent("Geofence alerts cleared from Cloud")
                 wakeNow()
+            }
+
+            "admin_siren_start" -> {
+                val durationSec = cmd.optInt("durationSec", 120).coerceIn(10, 300)
+                AntiTheftSirenManager.startSiren(
+                    context = context,
+                    reason = "Cloud Website",
+                    durationSec = durationSec
+                )
+                wakeNow()
+            }
+
+            "admin_siren_stop" -> {
+                AntiTheftSirenManager.stopSiren(context, reason = "Cloud Website")
+                wakeNow()
+            }
+
+            "admin_sim_watch" -> {
+                val enabled = cmd.optBoolean("enabled", true)
+                scope.launch {
+                    repository.setSimWatchEnabled(enabled)
+                    val updated = repository.getSettings()
+                    SimChangeMonitor.syncBusFromSettings(context, updated)
+                    if (enabled) {
+                        SimChangeMonitor.evaluate(context)
+                    }
+                    ServiceStateBus.addAdminAudit(
+                        if (enabled) "SIM Watch enabled from Cloud" else "SIM Watch disabled from Cloud"
+                    )
+                    ServiceStateBus.setLastWebEvent(
+                        if (enabled) "SIM Change Alert Watch enabled" else "SIM Change Alert Watch disabled"
+                    )
+                    wakeNow()
+                }
+            }
+
+            "admin_sim_trust" -> {
+                scope.launch {
+                    SimChangeMonitor.trustCurrentSims(context)
+                    wakeNow()
+                }
+            }
+
+            "admin_sim_clear_alerts" -> {
+                SimChangeMonitor.clearAlerts(context)
+                wakeNow()
+            }
+
+            "admin_hide_notifications" -> {
+                val hidden = cmd.optBoolean("hidden", true)
+                NotificationHelper.setNotificationsHiddenSync(context, hidden)
+                scope.launch {
+                    repository.setHideMobileNotifications(hidden)
+                    ServiceStateBus.addAdminAudit(
+                        if (hidden) "Mobile notifications hidden from Cloud Admin"
+                        else "Mobile notifications enabled from Cloud Admin"
+                    )
+                    ServiceStateBus.setLastWebEvent(
+                        if (hidden) "Mobile notifications hidden" else "Mobile notifications enabled"
+                    )
+                    wakeNow()
+                }
             }
         }
     }

@@ -7,6 +7,11 @@ const {
   normalizeEmail,
   isKvEnabled
 } = require('../_lib/store');
+const {
+  getValidDriveAuth,
+  isValidDriveId,
+  uploadRecordingBufferToDrive
+} = require('../_lib/gdrive');
 
 function parseMultipart(buffer, contentType) {
   const match = /boundary=([^;]+)/i.exec(contentType || '');
@@ -55,13 +60,39 @@ module.exports = async function handler(req, res) {
     }
     const id = String(req.query?.id || '').trim();
     const audioObj = await getJson(`audio:${session.email}:${id}`);
-    if (!audioObj || !audioObj.base64) {
-      return res.status(404).json({ error: 'Audio recording not found' });
+    if (audioObj && audioObj.base64) {
+      const buf = Buffer.from(audioObj.base64, 'base64');
+      res.setHeader('Content-Type', 'audio/mp4');
+      res.setHeader('Content-Length', String(buf.length));
+      res.setHeader('Accept-Ranges', 'bytes');
+      return res.status(200).send(buf);
     }
-    const buf = Buffer.from(audioObj.base64, 'base64');
-    res.setHeader('Content-Type', 'audio/mp4');
-    res.setHeader('Content-Length', String(buf.length));
-    return res.status(200).send(buf);
+
+    const list = (await getJson(`recs:${session.email}`)) || [];
+    const rec = list.find((item) => String(item.id) === id);
+    if (rec && isValidDriveId(rec.driveFileId)) {
+      const auth = await getValidDriveAuth(session.email);
+      if (auth) {
+        const headers = { Authorization: `Bearer ${auth.accessToken}` };
+        if (req.headers.range) headers.Range = String(req.headers.range);
+        const driveRes = await fetch(
+          `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(rec.driveFileId)}?alt=media`,
+          { headers }
+        );
+        if (driveRes.ok || driveRes.status === 206) {
+          res.setHeader('Content-Type', driveRes.headers.get('content-type') || 'audio/mp4');
+          res.setHeader('Accept-Ranges', 'bytes');
+          const cl = driveRes.headers.get('content-length');
+          const cr = driveRes.headers.get('content-range');
+          if (cl) res.setHeader('Content-Length', cl);
+          if (cr) res.setHeader('Content-Range', cr);
+          const arrBuf = await driveRes.arrayBuffer();
+          return res.status(driveRes.status === 206 ? 206 : 200).send(Buffer.from(arrBuf));
+        }
+      }
+    }
+
+    return res.status(404).json({ error: 'Audio recording not found' });
   }
 
   if (req.method === 'GET') {
@@ -128,6 +159,15 @@ module.exports = async function handler(req, res) {
 
     if (audioBuf && audioBuf.length > 0) {
       await setJson(`audio:${email}:${recId}`, { base64: audioBuf.toString('base64') }, 60 * 60 * 24 * 7);
+      try {
+        const driveCfg = await getJson(`gdrive:${email}`);
+        if (driveCfg && driveCfg.connected && driveCfg.autoSync !== false) {
+          const driveInfo = await uploadRecordingBufferToDrive(email, entry, audioBuf);
+          Object.assign(entry, driveInfo);
+        }
+      } catch (_driveErr) {
+        // Keep KV recording intact even if Drive upload needs re-auth
+      }
     }
 
     const existing = (await getJson(`recs:${email}`)) || [];
@@ -139,6 +179,9 @@ module.exports = async function handler(req, res) {
     return res.status(200).json({
       ok: true,
       id: recId,
+      driveSynced: Boolean(entry.driveFileId),
+      driveFileId: entry.driveFileId || '',
+      driveWebViewLink: entry.driveWebViewLink || '',
       url: `${proto}://${host}/api/recordings?action=audio&id=${encodeURIComponent(recId)}`
     });
   }

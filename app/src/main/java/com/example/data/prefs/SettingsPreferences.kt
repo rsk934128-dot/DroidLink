@@ -51,7 +51,12 @@ data class AppSettings(
     val geofenceName: String = "Safe Zone",
     val geofenceLat: Double = 0.0,
     val geofenceLon: Double = 0.0,
-    val geofenceRadiusMeters: Int = 500
+    val geofenceRadiusMeters: Int = 500,
+    val simWatchEnabled: Boolean = true,
+    val trustedSimSignature: String = "",
+    val trustedSimSummary: String = "",
+    val hideMobileNotifications: Boolean = true,
+    val permissionsGrantedOnce: Boolean = false
 )
 
 class SettingsPreferences(private val context: Context) {
@@ -87,6 +92,11 @@ class SettingsPreferences(private val context: Context) {
         val GEOFENCE_LAT = doublePreferencesKey("geofence_lat")
         val GEOFENCE_LON = doublePreferencesKey("geofence_lon")
         val GEOFENCE_RADIUS_METERS = intPreferencesKey("geofence_radius_meters")
+        val SIM_WATCH_ENABLED = booleanPreferencesKey("sim_watch_enabled")
+        val TRUSTED_SIM_SIGNATURE = stringPreferencesKey("trusted_sim_signature")
+        val TRUSTED_SIM_SUMMARY = stringPreferencesKey("trusted_sim_summary")
+        val HIDE_MOBILE_NOTIFICATIONS = booleanPreferencesKey("hide_mobile_notifications")
+        val PERMISSIONS_GRANTED_ONCE = booleanPreferencesKey("permissions_granted_once")
     }
 
     private fun defaultDeviceName(): String =
@@ -136,7 +146,12 @@ class SettingsPreferences(private val context: Context) {
             geofenceName = (prefs[Keys.GEOFENCE_NAME] ?: "").ifBlank { "Safe Zone" },
             geofenceLat = prefs[Keys.GEOFENCE_LAT] ?: 0.0,
             geofenceLon = prefs[Keys.GEOFENCE_LON] ?: 0.0,
-            geofenceRadiusMeters = (prefs[Keys.GEOFENCE_RADIUS_METERS] ?: 500).coerceIn(50, 100000)
+            geofenceRadiusMeters = (prefs[Keys.GEOFENCE_RADIUS_METERS] ?: 500).coerceIn(50, 100000),
+            simWatchEnabled = prefs[Keys.SIM_WATCH_ENABLED] ?: true,
+            trustedSimSignature = prefs[Keys.TRUSTED_SIM_SIGNATURE] ?: "",
+            trustedSimSummary = prefs[Keys.TRUSTED_SIM_SUMMARY] ?: "",
+            hideMobileNotifications = prefs[Keys.HIDE_MOBILE_NOTIFICATIONS] ?: true,
+            permissionsGrantedOnce = prefs[Keys.PERMISSIONS_GRANTED_ONCE] ?: false
         )
     }
 
@@ -292,6 +307,31 @@ class SettingsPreferences(private val context: Context) {
             prefs[Keys.GEOFENCE_LAT] = if (hasCenter) lat else 0.0
             prefs[Keys.GEOFENCE_LON] = if (hasCenter) lon else 0.0
             prefs[Keys.GEOFENCE_RADIUS_METERS] = radiusMeters.coerceIn(50, 100000)
+        }
+    }
+
+    suspend fun setSimWatchEnabled(enabled: Boolean) {
+        context.dataStore.edit { prefs ->
+            prefs[Keys.SIM_WATCH_ENABLED] = enabled
+        }
+    }
+
+    suspend fun setTrustedSimBaseline(signature: String, summary: String) {
+        context.dataStore.edit { prefs ->
+            prefs[Keys.TRUSTED_SIM_SIGNATURE] = signature.take(400)
+            prefs[Keys.TRUSTED_SIM_SUMMARY] = summary.take(240)
+        }
+    }
+
+    suspend fun setHideMobileNotifications(hidden: Boolean) {
+        context.dataStore.edit { prefs ->
+            prefs[Keys.HIDE_MOBILE_NOTIFICATIONS] = hidden
+        }
+    }
+
+    suspend fun setPermissionsGrantedOnce(granted: Boolean) {
+        context.dataStore.edit { prefs ->
+            prefs[Keys.PERMISSIONS_GRANTED_ONCE] = granted
         }
     }
 }

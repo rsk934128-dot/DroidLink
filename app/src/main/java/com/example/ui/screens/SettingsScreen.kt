@@ -72,6 +72,7 @@ fun SettingsScreen(
     onTestConnection: (url: String, pin: String) -> Unit,
     onToggleRequirePin: (Boolean) -> Unit,
     onToggleAlwaysOn: (Boolean) -> Unit,
+    onToggleHideNotifications: (Boolean) -> Unit = {},
     onToggleLanguage: () -> Unit,
     onRequestPermissions: () -> Unit,
     modifier: Modifier = Modifier
@@ -385,6 +386,29 @@ fun SettingsScreen(
                         )
                     }
 
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = strings.hideNotificationsLabel,
+                                style = MaterialTheme.typography.bodyLarge
+                            )
+                            Text(
+                                text = strings.hideNotificationsDesc,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Switch(
+                            checked = settings.hideMobileNotifications,
+                            onCheckedChange = onToggleHideNotifications,
+                            modifier = Modifier.testTag("settings_hide_notifications_switch")
+                        )
+                    }
+
                     if (!feedback.testConnectionResult.isNullOrBlank()) {
                         Text(
                             text = feedback.testConnectionResult,
@@ -481,7 +505,27 @@ fun SettingsScreen(
                     PermissionRow("Camera (Remote Camera)", permissions.camera, strings)
                     PermissionRow("Microphone (Call Recording)", permissions.microphone, strings)
                     PermissionRow("Phone State (Auto Call Detect)", permissions.phoneState, strings)
-                    PermissionRow("Notifications (Session Status)", permissions.notifications, strings)
+                    if (settings.hideMobileNotifications) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = "Notifications (${strings.hiddenBadge})",
+                                style = MaterialTheme.typography.bodyMedium,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            StatusPill(
+                                text = strings.hiddenBadge,
+                                active = true,
+                                accentColor = MaterialTheme.colorScheme.secondary
+                            )
+                        }
+                    } else {
+                        PermissionRow("Notifications (Session Status)", permissions.notifications, strings)
+                    }
                     PermissionRow("Accessibility (Screen Control)", permissions.accessibility, strings)
 
                     Row(

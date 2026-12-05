@@ -17,6 +17,7 @@
   <script src="https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.min.js" defer></script>
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" defer></script>
+  <script src="https://accounts.google.com/gsi/client" async defer></script>
   <style>
     :root {
       --bg: #070b14;
@@ -323,7 +324,7 @@
       <button class="nav-btn" onclick="switchTab('recordings', this)" data-i18n="tabRec">কল রেকর্ডিং</button>
       <button class="nav-btn" onclick="switchTab('device', this)" data-i18n="tabDevice">ডিভাইস ও Vercel স্ট্যাটাস</button>
       <button id="navTabMapBtn" class="nav-btn" onclick="switchTab('map', this)" data-i18n="tabMap">🗺️ IP, সিম ও ম্যাপ</button>
-      <button class="nav-btn" onclick="switchTab('admin', this)" data-i18n="tabAdmin">🛡️ এডমিন প্যানেল</button>
+      <button id="navTabAdminBtn" class="nav-btn" onclick="switchTab('admin', this)" data-i18n="tabAdmin">🛡️ এডমিন প্যানেল</button>
     </aside>
 
     <main>
@@ -335,6 +336,19 @@
         <div class="btn-row">
           <button type="button" class="primary" onclick="switchTab('map', document.getElementById('navTabMapBtn'))">🗺️ ম্যাপে দেখুন</button>
           <button type="button" class="danger" onclick="clearGeofenceAlerts()" data-i18n="btnGeoClear">অ্যালার্ট মুছুন</button>
+        </div>
+      </div>
+
+      <div id="simAlertBanner" class="card" style="display:none; padding:12px 14px; border-color:rgba(248,113,113,0.85); background:rgba(220,38,38,0.20); margin-bottom:12px; gap:10px;">
+        <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;">
+          <span id="simBannerText" style="font-size:0.88rem; font-weight:700; color:#fecaca; line-height:1.4;"></span>
+          <span id="simBannerPill" class="pill offline" style="font-size:0.75rem;">SIM ALERT</span>
+        </div>
+        <div class="btn-row">
+          <button type="button" class="danger" onclick="startSirenCloud()" data-i18n="admBtnStartSiren">🚨 জোরে সাইরেন বাজান (Silent হলেও)</button>
+          <button type="button" class="cyan-btn" onclick="stopSirenCloud()" data-i18n="admBtnStopSiren">🔕 সাইরেন বন্ধ করুন</button>
+          <button type="button" class="primary" onclick="trustSimCloud()" data-i18n="admBtnTrustSim">✅ বর্তমান সিম ট্রাস্ট</button>
+          <button type="button" onclick="switchTab('admin', document.getElementById('navTabAdminBtn'))" data-i18n="tabAdmin">🛡️ এডমিন প্যানেল</button>
         </div>
       </div>
 
@@ -558,6 +572,56 @@
         <div class="card">
           <div class="card-head">
             <div>
+              <div class="card-title" data-i18n="gdriveTitle">☁️ Google Drive কল রেকর্ডিং ব্যাকআপ ও প্লেয়ার</div>
+              <div class="card-sub" data-i18n="gdriveSub">Google Drive অ্যাকাউন্টে লগইন করে রাখলে মোবাইল থেকে আসা কল রেকর্ডিং সরাসরি আপনার ড্রাইভে সেভ হবে এবং এখান থেকেই শুনতে পারবেন</div>
+            </div>
+            <span id="gdriveStatusPill" class="pill">Checking...</span>
+          </div>
+
+          <div id="gdriveConnectedInfo" class="diag-grid" style="display:none;">
+            <div class="diag-item">
+              <span class="diag-label" data-i18n="gdriveAccountLbl">সংযুক্ত Google অ্যাকাউন্ট</span>
+              <span id="gdriveAccountEmail" class="diag-val">--</span>
+            </div>
+            <div class="diag-item">
+              <span class="diag-label" data-i18n="gdriveFolderLbl">ড্রাইভ ফোল্ডার</span>
+              <span id="gdriveFolderText" class="diag-val">DroidLink Call Recordings</span>
+            </div>
+          </div>
+
+          <label style="display:flex; align-items:center; gap:10px; font-size:0.9rem; font-weight:600; cursor:pointer;">
+            <input id="gdriveAutoSyncCheckbox" type="checkbox" checked onchange="toggleGdriveAutoSync(this.checked)" style="width:18px; height:18px; accent-color:var(--emerald);" />
+            <span data-i18n="gdriveAutoSyncLbl">মোবাইল থেকে কল রেকর্ডিং আসার সাথে সাথে অটো Google Drive-এ পাঠান</span>
+          </label>
+
+          <div class="btn-row">
+            <button type="button" id="gdriveConnectBtn" class="primary" onclick="connectGoogleDrive()" data-i18n="gdriveBtnConnect">🔑 Google Drive দিয়ে লগইন করুন</button>
+            <button type="button" id="gdriveSyncAllBtn" class="cyan-btn" onclick="syncAllRecordingsToDrive()" style="display:none;" data-i18n="gdriveBtnSyncAll">☁️ সব রেকর্ডিং Drive-এ পাঠান</button>
+            <button type="button" id="gdriveRefreshFilesBtn" class="cyan-btn" onclick="loadDriveFiles()" style="display:none;" data-i18n="gdriveBtnRefresh">↻ Drive তালিকা রিফ্রেশ</button>
+            <a id="gdriveOpenFolderLink" class="action-link" href="https://drive.google.com" target="_blank" rel="noopener" style="display:none;" data-i18n="gdriveBtnOpenFolder">📁 Drive ফোল্ডার খুলুন</a>
+            <button type="button" id="gdriveDisconnectBtn" class="danger" onclick="disconnectGoogleDrive()" style="display:none;" data-i18n="gdriveBtnDisconnect">বিচ্ছিন্ন করুন</button>
+            <button type="button" onclick="toggleGdriveSetupBox()" data-i18n="gdriveBtnSetup">⚙️ OAuth সেটআপ</button>
+          </div>
+
+          <div id="gdriveSetupBox" style="display:none; background:var(--bg-elevated); border:1px solid var(--border); border-radius:12px; padding:14px; flex-direction:column; gap:10px;">
+            <div class="card-sub" style="color:#bae6fd; line-height:1.5;" data-i18n="gdriveSetupHint">
+              Google Drive লগইন চালু করতে Google Cloud Console থেকে OAuth 2.0 Web Client ID তৈরি করুন: (১) সরাসরি ব্রাউজার থেকে লগইন করতে নিচে Client ID বসিয়ে সেভ করুন, অথবা (২) সার্বক্ষণিক ব্যাকগ্রাউন্ড অটো-আপলোডের জন্য Vercel-এ GOOGLE_CLIENT_ID ও GOOGLE_CLIENT_SECRET যোগ করুন।
+            </div>
+            <div style="display:flex; gap:8px; flex-wrap:wrap;">
+              <input id="gdriveClientIdInput" type="text" placeholder="1234567890-xxxx.apps.googleusercontent.com" style="flex:1; min-width:220px;" />
+              <button type="button" class="cyan-btn" onclick="saveGdriveClientId()" data-i18n="gdriveBtnSaveClient">Client ID সেভ</button>
+            </div>
+            <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center; font-size:0.78rem;">
+              <span style="color:var(--muted);">Authorized Redirect URI:</span>
+              <code id="gdriveRedirectUriText" style="color:var(--emerald); word-break:break-all; flex:1;"></code>
+              <button type="button" onclick="copyGdriveRedirectUri()" data-i18n="admBtnCopyCmd">কমান্ড কপি</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <div>
               <div class="card-title" data-i18n="recTitle">ক্লাউড কল রেকর্ডিং আর্কাইভ</div>
               <div class="card-sub" data-i18n="recSub">কল শেষ হলেই মোবাইল থেকে এই Vercel সাইটে সিঙ্ক হয় • এখান থেকে শুনুন ও ডাউনলোড করুন</div>
             </div>
@@ -568,8 +632,19 @@
             </div>
           </div>
 
-          <input type="search" id="recSearch" placeholder="Search title / mode..." oninput="renderRecordings()" />
+          <input type="search" id="recSearch" placeholder="Search title / mode / Google Drive..." oninput="renderRecordings(); renderDriveFiles();" />
           <div id="recList" class="rec-list"></div>
+        </div>
+
+        <div id="gdriveArchiveCard" class="card" style="display:none;">
+          <div class="card-head">
+            <div>
+              <div class="card-title" data-i18n="gdriveArchiveTitle">📁 Google Drive থেকে সরাসরি কল রেকর্ডিং শুনুন</div>
+              <div class="card-sub" data-i18n="gdriveArchiveSub">আপনার Google Drive-এর "DroidLink Call Recordings" ফোল্ডারে সেভ থাকা সব অডিও ফাইল</div>
+            </div>
+            <button type="button" class="cyan-btn" onclick="loadDriveFiles()" data-i18n="gdriveBtnRefresh">↻ Drive তালিকা রিফ্রেশ</button>
+          </div>
+          <div id="driveRecList" class="rec-list"></div>
         </div>
       </section>
 
@@ -735,6 +810,17 @@
             </div>
           </div>
 
+          <div class="diag-grid" style="margin-top:8px;">
+            <div class="diag-item">
+              <span class="diag-label" data-i18n="admStatMobileNotif">মোবাইল নোটিফিকেশন</span>
+              <span id="admPillHideNotif" class="pill">--</span>
+            </div>
+            <label style="display:flex; align-items:center; gap:10px; font-size:0.88rem; font-weight:600; cursor:pointer; padding:8px 12px;">
+              <input id="hideMobileNotifCheckbox" type="checkbox" onchange="toggleHideMobileNotifCloud(this.checked)" style="width:18px; height:18px; accent-color:var(--emerald);" />
+              <span data-i18n="admHideNotifLbl">মোবাইল ডিভাইসে নোটিফিকেশন হাইড রাখুন</span>
+            </label>
+          </div>
+
           <div class="btn-row">
             <button class="primary" onclick="sendCloudCommand({type:'admin_activate_prompt'})" data-i18n="admBtnActivate">🛡️ ফোনে Device Admin চালু করুন</button>
             <button class="cyan-btn" onclick="sendCloudCommand({type:'admin_lock'})" data-i18n="admBtnLock">📱 ফোন স্ক্রিন লক করুন</button>
@@ -772,6 +858,41 @@
             <button type="button" class="danger" onclick="lockEmiKioskCloud()" data-i18n="admEmiLockBtn">🔒 এখনই Kiosk লক</button>
             <button type="button" class="primary" onclick="markEmiPaidCloud()" data-i18n="admEmiPaidBtn">✅ টাকা পরিশোধ ও অটো-আনলক</button>
           </div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <div>
+              <div class="card-title" data-i18n="admSimSirenTitle">সিম পরিবর্তন অ্যালার্ট ও রিমোট সাইরেন (Anti-Theft Siren)</div>
+              <div class="card-sub" data-i18n="admSimSirenSub">সিম কার্ড পাল্টালে সাথে সাথে এডমিন প্যানেলে নতুন সিমের তথ্য/অ্যালার্ট পাঠাবে এবং ফোন সাইলেন্ট থাকলেও জোরে অ্যালার্ম বাজাবে</div>
+            </div>
+            <span id="admSirenStatusPill" class="pill">WATCH ON</span>
+          </div>
+
+          <label style="display:flex; align-items:center; gap:10px; font-size:0.9rem; font-weight:600; cursor:pointer;">
+            <input id="simWatchCheckbox" type="checkbox" onchange="toggleSimWatchCloud(this.checked)" style="width:18px; height:18px; accent-color:var(--emerald);" />
+            <span data-i18n="admSimWatchLbl">সিম পরিবর্তন অ্যালার্ট চালু রাখুন</span>
+          </label>
+
+          <div class="diag-grid" style="grid-template-columns:repeat(auto-fit, minmax(220px, 1fr));">
+            <div class="diag-item">
+              <span class="diag-label" data-i18n="admTrustedSimLbl">বিশ্বস্ত (Trusted) সিম</span>
+              <span id="admTrustedSimVal" class="diag-val">--</span>
+            </div>
+            <div class="diag-item">
+              <span class="diag-label" data-i18n="admCurrentSimLbl">বর্তমান সিম</span>
+              <span id="admCurrentSimVal" class="diag-val">--</span>
+            </div>
+          </div>
+
+          <div class="btn-row">
+            <button type="button" class="danger" onclick="startSirenCloud()" data-i18n="admBtnStartSiren">🚨 জোরে সাইরেন বাজান (Silent হলেও)</button>
+            <button type="button" class="cyan-btn" onclick="stopSirenCloud()" data-i18n="admBtnStopSiren">🔕 সাইরেন বন্ধ করুন</button>
+            <button type="button" class="primary" onclick="trustSimCloud()" data-i18n="admBtnTrustSim">✅ বর্তমান সিম ট্রাস্ট</button>
+            <button type="button" onclick="clearSimAlertsCloud()" data-i18n="admBtnClearSim">অ্যালার্ট মুছুন</button>
+          </div>
+
+          <div id="admSimAlertList" class="rec-list"></div>
         </div>
 
         <div class="card">
@@ -973,7 +1094,34 @@
         btnGeoPhoneGps: '📍 ফোনের GPS বসান',
         btnGeoSave: '🛡️ জিওফেন্স সেভ',
         btnGeoClear: 'অ্যালার্ট মুছুন',
-        geoAlertsTitle: '🚨 জিওফেন্স ব্রেচ অ্যালার্ট হিস্ট্রি'
+        geoAlertsTitle: '🚨 জিওফেন্স ব্রেচ অ্যালার্ট হিস্ট্রি',
+        admSimSirenTitle: 'সিম পরিবর্তন অ্যালার্ট ও রিমোট সাইরেন (Anti-Theft Siren)',
+        admSimSirenSub: 'সিম কার্ড পাল্টালে সাথে সাথে এডমিন প্যানেলে নতুন সিমের তথ্য/অ্যালার্ট পাঠাবে এবং ফোন সাইলেন্ট থাকলেও জোরে অ্যালার্ম বাজাবে',
+        admSimWatchLbl: 'সিম পরিবর্তন অ্যালার্ট চালু রাখুন',
+        admTrustedSimLbl: 'বিশ্বস্ত (Trusted) সিম',
+        admCurrentSimLbl: 'বর্তমান সিম',
+        admBtnStartSiren: '🚨 জোরে সাইরেন বাজান (Silent হলেও)',
+        admBtnStopSiren: '🔕 সাইরেন বন্ধ করুন',
+        admBtnTrustSim: '✅ বর্তমান সিম ট্রাস্ট',
+        admBtnClearSim: 'অ্যালার্ট মুছুন',
+        admStatMobileNotif: 'মোবাইল নোটিফিকেশন',
+        admHideNotifLbl: 'মোবাইল ডিভাইসে নোটিফিকেশন হাইড রাখুন',
+        gdriveTitle: '☁️ Google Drive কল রেকর্ডিং ব্যাকআপ ও প্লেয়ার',
+        gdriveSub: 'Google Drive অ্যাকাউন্টে লগইন করে রাখলে মোবাইল থেকে আসা কল রেকর্ডিং সরাসরি আপনার ড্রাইভে সেভ হবে এবং এখান থেকেই শুনতে পারবেন',
+        gdriveAccountLbl: 'সংযুক্ত Google অ্যাকাউন্ট',
+        gdriveFolderLbl: 'ড্রাইভ ফোল্ডার',
+        gdriveAutoSyncLbl: 'মোবাইল থেকে কল রেকর্ডিং আসার সাথে সাথে অটো Google Drive-এ পাঠান',
+        gdriveBtnConnect: '🔑 Google Drive দিয়ে লগইন করুন',
+        gdriveBtnReconnect: '🔄 Google Drive পুনরায় লগইন',
+        gdriveBtnSyncAll: '☁️ সব রেকর্ডিং Drive-এ পাঠান',
+        gdriveBtnRefresh: '↻ Drive তালিকা রিফ্রেশ',
+        gdriveBtnOpenFolder: '📁 Drive ফোল্ডার খুলুন',
+        gdriveBtnDisconnect: 'বিচ্ছিন্ন করুন',
+        gdriveBtnSetup: '⚙️ OAuth সেটআপ',
+        gdriveSetupHint: 'Google Drive লগইন চালু করতে Google Cloud Console থেকে OAuth 2.0 Web Client ID তৈরি করুন: (১) সরাসরি ব্রাউজার থেকে লগইন করতে নিচে Client ID বসিয়ে সেভ করুন, অথবা (২) সার্বক্ষণিক ব্যাকগ্রাউন্ড অটো-আপলোডের জন্য Vercel-এ GOOGLE_CLIENT_ID ও GOOGLE_CLIENT_SECRET যোগ করুন।',
+        gdriveBtnSaveClient: 'Client ID সেভ',
+        gdriveArchiveTitle: '📁 Google Drive থেকে সরাসরি কল রেকর্ডিং শুনুন',
+        gdriveArchiveSub: 'আপনার Google Drive-এর "DroidLink Call Recordings" ফোল্ডারে সেভ থাকা সব অডিও ফাইল'
       },
       en: {
         tabPair: 'QR Connect & Account',
@@ -1081,6 +1229,8 @@
         ipSearchSub: 'Lookup country, city, ISP, ASN & map coordinates for any IPv4/IPv6',
         btnSearchIp: '🔍 Search IP',
         btnPhonePublicIp: '📱 Phone Public IP',
+        admStatMobileNotif: 'Mobile Notifications',
+        admHideNotifLbl: 'Hide notifications on mobile device',
         btnMyIp: '🌐 My IP',
         simSearchTitle: 'SIM & Number Search',
         simSearchSub: 'Identify operator/country by phone prefix and inspect paired device SIM slots',
@@ -1093,7 +1243,32 @@
         btnGeoPhoneGps: '📍 Use Phone GPS',
         btnGeoSave: '🛡️ Save Geofence',
         btnGeoClear: 'Clear Alerts',
-        geoAlertsTitle: '🚨 Geofence Alert History'
+        geoAlertsTitle: '🚨 Geofence Alert History',
+        admSimSirenTitle: 'SIM Change Alert & Remote Anti-Theft Siren',
+        admSimSirenSub: 'Immediately sends new SIM info to Admin on swap and sounds a loud alarm even if phone is Silent',
+        admSimWatchLbl: 'Enable SIM Change Alert Watch',
+        admTrustedSimLbl: 'Trusted SIM Baseline',
+        admCurrentSimLbl: 'Current Detected SIM',
+        admBtnStartSiren: '🚨 Sound Loud Siren (Bypass Silent)',
+        admBtnStopSiren: '🔕 Stop Siren',
+        admBtnTrustSim: '✅ Trust Current SIM',
+        admBtnClearSim: 'Clear Alerts',
+        gdriveTitle: '☁️ Google Drive Recording Backup & Player',
+        gdriveSub: 'Connect Google Drive so call recordings from mobile auto-save to your Drive and play right here',
+        gdriveAccountLbl: 'Connected Google Account',
+        gdriveFolderLbl: 'Drive Folder',
+        gdriveAutoSyncLbl: 'Automatically upload incoming mobile call recordings to Google Drive',
+        gdriveBtnConnect: '🔑 Sign in with Google Drive',
+        gdriveBtnReconnect: '🔄 Reconnect Google Drive',
+        gdriveBtnSyncAll: '☁️ Sync All to Drive',
+        gdriveBtnRefresh: '↻ Refresh Drive Files',
+        gdriveBtnOpenFolder: '📁 Open Drive Folder',
+        gdriveBtnDisconnect: 'Disconnect',
+        gdriveBtnSetup: '⚙️ OAuth Setup',
+        gdriveSetupHint: 'To enable Google Drive sign-in, create an OAuth 2.0 Web Client ID in Google Cloud Console: (1) Paste Client ID below for browser login, or (2) Set GOOGLE_CLIENT_ID & GOOGLE_CLIENT_SECRET in Vercel for 24/7 background auto-sync.',
+        gdriveBtnSaveClient: 'Save Client ID',
+        gdriveArchiveTitle: '📁 Listen Directly from Google Drive Archive',
+        gdriveArchiveSub: 'All call recording audio files saved in your "DroidLink Call Recordings" Drive folder'
       }
     };
 
@@ -1149,9 +1324,15 @@
     applyLang();
 
     function authHeaders() {
-      const h = { 'Content-Type': 'application/json' };
+      const h = { 'Content-Type': 'application/json', 'X-Requested-With': 'DroidLink' };
       if (authToken) h['Authorization'] = 'Bearer ' + authToken;
       return h;
+    }
+
+    function withToken(url) {
+      if (!authToken) return url;
+      const sep = url.includes('?') ? '&' : '?';
+      return `${url}${sep}token=${encodeURIComponent(authToken)}`;
     }
 
     function showToast(msg) {
@@ -1252,6 +1433,7 @@
       loadQrCode();
       pollStatus();
       loadRecordings();
+      loadGdriveStatus();
     }
 
     async function loadQrCode() {
@@ -1391,6 +1573,12 @@
     function formatDeviceEvent(ev) {
       if (!ev) return '';
       if (lang !== 'bn') return ev;
+      if (/Mobile notifications are hidden/i.test(ev) || /silent Screen Share/i.test(ev)) {
+        return 'মোবাইলে নোটিফিকেশন হাইড করা আছে — ১-ক্লিকে অটো স্ক্রিন শেয়ারের জন্য ফোনে Accessibility চালু করুন (অথবা নিচের "স্ক্রিন শেয়ার অনুমোদন খুলুন" বাটনে চাপ দিন)।';
+      }
+      if (/silent auto-start|1-click silent launch/i.test(ev)) {
+        return 'ব্যাকগ্রাউন্ডে অটো চালুর জন্য ফোনে Accessibility সার্ভিস চালু করুন (মোবাইলে নোটিফিকেশন হাইড করা আছে)।';
+      }
       if (/Tap DroidLink notification on phone to approve Screen Share/i.test(ev) ||
           /Tap.*notification.*Screen Share/i.test(ev) ||
           /Tap Approve Screen Share/i.test(ev)) {
@@ -1408,6 +1596,19 @@
       if (/blocked.*Recording|Recording blocked|to start Recording/i.test(ev)) {
         return 'Android 14+ ব্যাকগ্রাউন্ডে কল রেকর্ডিং সীমাবদ্ধ করেছে — নিচের "ফোনে কল রেকর্ডার চালু করুন" বা নোটিফিকেশনে ট্যাপ করুন, অথবা Accessibility চালু করুন।';
       }
+      if (/Accessibility toggled in Settings but not bound/i.test(ev)) {
+        return 'ফোনের Settings-এ Accessibility চালু দেখালেও সার্ভিস কানেক্ট হয়নি — Settings → Accessibility → DroidLink Remote Control একবার OFF করে আবার ON করুন।';
+      }
+      if (/Open DroidLink app on phone/i.test(ev)) {
+        return 'ফোনে DroidLink অ্যাপ খুলে "১. Accessibility খুলুন" বাটনে ট্যাপ করুন (অ্যাপ ব্যাকগ্রাউন্ডে থাকায় ব্রাউজার থেকে সরাসরি খোলা যায়নি)।';
+      }
+      if (/Enable DroidLink Accessibility|Enable Accessibility Service/i.test(ev)) {
+        return 'টাচ ও নেভিগেশন কন্ট্রোল করতে ফোনে DroidLink Accessibility চালু করুন।';
+      }
+      if (/Gesture blocked by current screen/i.test(ev)) {
+        return 'বর্তমান লকস্ক্রিন বা সিকিউরিটি পপআপে টাচ সীমাবদ্ধ — ফোন আনলক করে আবার চেষ্টা করুন।';
+      }
+      if (/Accessibility Remote Control connected/i.test(ev)) return 'Accessibility রিমোট কন্ট্রোল সংযুক্ত';
       if (/Screen Monitor active/i.test(ev)) return 'স্ক্রিন মনিটর চালু আছে';
       if (/Remote Mic Exchange active|Remote Mic live/i.test(ev)) return 'রিমোট মাইক্রোফোন চালু আছে';
       if (/Camera streaming active/i.test(ev)) return 'রিমোট ক্যামেরা চালু আছে';
@@ -1473,20 +1674,139 @@
       await sendCloudCommand({ type: 'admin_emi_paid' });
     }
 
+    let lastHeardSimAlertAt = -1;
+
+    async function startSirenCloud() {
+      await sendCloudCommand({ type: 'admin_siren_start', durationSec: 120 });
+      showToast(lang === 'bn' ? 'সাইরেন চালু করার কমান্ড পাঠানো হয়েছে' : 'Remote Siren command sent');
+      setTimeout(pollStatus, 700);
+    }
+
+    async function stopSirenCloud() {
+      await sendCloudCommand({ type: 'admin_siren_stop' });
+      showToast(lang === 'bn' ? 'সাইরেন বন্ধের কমান্ড পাঠানো হয়েছে' : 'Stop Siren command sent');
+      setTimeout(pollStatus, 700);
+    }
+
+    async function toggleSimWatchCloud(enabled) {
+      await sendCloudCommand({ type: 'admin_sim_watch', enabled: Boolean(enabled) });
+      setTimeout(pollStatus, 700);
+    }
+
+    async function trustSimCloud() {
+      await sendCloudCommand({ type: 'admin_sim_trust' });
+      showToast(lang === 'bn' ? 'বর্তমান সিম ট্রাস্ট করার কমান্ড পাঠানো হয়েছে' : 'Trust current SIM command sent');
+      setTimeout(pollStatus, 700);
+    }
+
+    async function clearSimAlertsCloud() {
+      await sendCloudCommand({ type: 'admin_sim_clear_alerts' });
+      setTimeout(pollStatus, 700);
+    }
+
+    function renderSimAndSirenState(d) {
+      const safe = d || {};
+      const watchOn = safe.simWatchEnabled !== false;
+      const simAlertActive = Boolean(safe.simChangeAlertActive);
+      const sirenActive = Boolean(safe.sirenActive);
+
+      const cb = document.getElementById('simWatchCheckbox');
+      if (cb && document.activeElement !== cb) cb.checked = watchOn;
+
+      const trEl = document.getElementById('admTrustedSimVal');
+      if (trEl) trEl.textContent = safe.trustedSimSummary || (lang === 'bn' ? 'অটো-ডিটেক্ট হচ্ছে...' : 'Auto-detecting...');
+      const curEl = document.getElementById('admCurrentSimVal');
+      if (curEl) curEl.textContent = safe.currentSimSummary || (lang === 'bn' ? 'সিম পড়া হচ্ছে...' : 'Reading SIM...');
+
+      const pill = document.getElementById('admSirenStatusPill');
+      if (pill) {
+        if (sirenActive) {
+          pill.className = 'pill danger';
+          pill.textContent = lang === 'bn' ? 'সাইরেন বাজছে!' : 'SIREN RINGING!';
+        } else if (simAlertActive) {
+          pill.className = 'pill danger';
+          pill.textContent = lang === 'bn' ? 'সিম পাল্টেছে!' : 'SIM CHANGED!';
+        } else {
+          pill.className = watchOn ? 'pill live' : 'pill';
+          pill.textContent = watchOn ? 'WATCH ON' : 'OFF';
+        }
+      }
+
+      const simBanner = document.getElementById('simAlertBanner');
+      const simBannerTxt = document.getElementById('simBannerText');
+      const simBannerPill = document.getElementById('simBannerPill');
+      if (simBanner && simBannerTxt && simBannerPill) {
+        if (sirenActive || simAlertActive) {
+          simBanner.style.display = 'flex';
+          simBannerPill.className = 'pill offline';
+          simBannerPill.textContent = sirenActive ? 'SIREN ACTIVE' : 'SIM SWAP';
+          simBannerTxt.textContent = sirenActive
+            ? (safe.simChangeLastAlertMessage || (lang === 'bn'
+              ? '🚨 অ্যান্টি-থেফট সাইরেন পূর্ণ শব্দে বাজছে (ফোন সাইলেন্ট থাকলেও বাজবে)!'
+              : '🚨 Anti-Theft Siren ringing at full alarm volume (bypassing silent mode)!'))
+            : (safe.simChangeLastAlertMessage || (lang === 'bn'
+              ? '⚠️ ডিভাইসের সিম কার্ড পরিবর্তন হয়েছে: ' + (safe.currentSimSummary || '')
+              : '⚠️ Device SIM changed: ' + (safe.currentSimSummary || '')));
+        } else {
+          simBanner.style.display = 'none';
+        }
+      }
+
+      const alertAt = Number(safe.simChangeLastAlertAt || 0);
+      if (simAlertActive && alertAt > 0 && alertAt !== lastHeardSimAlertAt) {
+        if (lastHeardSimAlertAt !== -1) playGeofenceAlertBeep();
+        lastHeardSimAlertAt = alertAt;
+      } else if (!simAlertActive && lastHeardSimAlertAt === -1) {
+        lastHeardSimAlertAt = 0;
+      }
+
+      const alertList = document.getElementById('admSimAlertList');
+      if (alertList) {
+        alertList.textContent = '';
+        const alerts = Array.isArray(safe.simChangeAlerts) ? safe.simChangeAlerts : [];
+        if (!alerts.length) {
+          const empty = document.createElement('div');
+          empty.className = 'card-sub';
+          empty.textContent = lang === 'bn' ? 'কোনো সিম পরিবর্তন অ্যালার্ট নেই।' : 'No SIM change alerts detected.';
+          alertList.appendChild(empty);
+        } else {
+          alerts.slice(0, 8).forEach(msg => {
+            const row = document.createElement('div');
+            row.className = 'rec-card';
+            row.style.padding = '9px 12px';
+            row.style.borderColor = 'rgba(248,113,113,0.45)';
+            row.style.color = '#fecaca';
+            row.style.fontSize = '0.82rem';
+            row.textContent = String(msg);
+            alertList.appendChild(row);
+          });
+        }
+      }
+    }
+
+    function toggleHideMobileNotifCloud(hidden) {
+      sendCloudCommand({ type: 'admin_hide_notifications', hidden: Boolean(hidden) });
+    }
+
     function renderAdminPanel(d) {
+      const safeD = d || {};
+      renderSimAndSirenState(safeD);
       const setPill = (id, on, onText, offText) => {
         const el = document.getElementById(id);
         if (!el) return;
         el.className = on ? 'pill live' : 'pill';
         el.textContent = on ? onText : offText;
       };
-      const safeD = d || {};
       setPill('admOverallBadge', Boolean(safeD.deviceAdminActive), lang === 'bn' ? 'সুরক্ষিত' : 'PROTECTED', lang === 'bn' ? 'চালু নয়' : 'INACTIVE');
       setPill('admPillAdmin', Boolean(safeD.deviceAdminActive), lang === 'bn' ? 'সক্রিয়' : 'ACTIVE', lang === 'bn' ? 'চালু নয়' : 'OFF');
       setPill('admPillUninstall', Boolean(safeD.uninstallBlocked), lang === 'bn' ? 'গার্ড চালু' : 'GUARDED', lang === 'bn' ? 'খোলা' : 'OPEN');
       setPill('admPillOwner', Boolean(safeD.deviceOwner), 'DEVICE OWNER', 'STANDARD');
       setPill('admPillReset', Boolean(safeD.factoryResetBlocked), lang === 'bn' ? 'লক করা' : 'LOCKED', lang === 'bn' ? 'সাধারণ' : 'STANDARD');
       setPill('admPillAntiBypass', Boolean(safeD.antiBypassLocked), lang === 'bn' ? 'সুরক্ষিত' : 'LOCKED', lang === 'bn' ? 'সাধারণ' : 'OFF');
+      const hideNotif = safeD.hideMobileNotifications !== false;
+      setPill('admPillHideNotif', hideNotif, lang === 'bn' ? 'হাইড' : 'HIDDEN', lang === 'bn' ? 'দৃশ্যমান' : 'VISIBLE');
+      const hideNotifCb = document.getElementById('hideMobileNotifCheckbox');
+      if (hideNotifCb && document.activeElement !== hideNotifCb) hideNotifCb.checked = hideNotif;
 
       const emiStatus = String(safeD.emiStatus || (safeD.emiEnabled ? 'ACTIVE' : 'INACTIVE')).toUpperCase();
       const emiPill = document.getElementById('emiStatusPill');
@@ -1593,7 +1913,14 @@
       }
     }
 
+    let lastAccessibilityReady = false;
+
     function sendRemoteNav(action) {
+      if (!lastAccessibilityReady) {
+        showToast(lang === 'bn'
+          ? 'আগে ফোনে DroidLink Accessibility চালু করুন (টাচ কন্ট্রোল বন্ধ আছে)'
+          : 'Enable DroidLink Accessibility on phone first');
+      }
       const dc = rtcPeers.control.dc;
       if (dc && dc.readyState === 'open') {
         dc.send(JSON.stringify({ type: 'action', action }));
@@ -1647,6 +1974,8 @@
             if (msg.type === 'pong' && typeof msg.ts === 'number') {
               lastRttMs = Math.max(1, Math.round(performance.now() - msg.ts));
               updateWebRtcPill();
+            } else if (msg.type === 'error' && msg.error) {
+              showToast(msg.error);
             }
           } catch {}
         };
@@ -1895,17 +2224,44 @@
       }
     }
 
+    function getNormalizedVideoPoint(el, clientX, clientY) {
+      const rect = el.getBoundingClientRect();
+      if (!rect.width || !rect.height) return null;
+      const intrinsicW = el.videoWidth || el.naturalWidth || rect.width;
+      const intrinsicH = el.videoHeight || el.naturalHeight || rect.height;
+      const elemAspect = rect.width / rect.height;
+      const mediaAspect = intrinsicW / intrinsicH;
+      let renderW = rect.width;
+      let renderH = rect.height;
+      let offsetX = 0;
+      let offsetY = 0;
+      if (mediaAspect > elemAspect) {
+        renderH = rect.width / mediaAspect;
+        offsetY = (rect.height - renderH) / 2;
+      } else if (mediaAspect < elemAspect) {
+        renderW = rect.height * mediaAspect;
+        offsetX = (rect.width - renderW) / 2;
+      }
+      return {
+        x: Math.min(1, Math.max(0, (clientX - rect.left - offsetX) / renderW)),
+        y: Math.min(1, Math.max(0, (clientY - rect.top - offsetY) / renderH))
+      };
+    }
+
     // Touch/swipe handler on live WebRTC screen
     screenVideo.addEventListener('pointerdown', (e) => {
-      const r = screenVideo.getBoundingClientRect();
-      if (!r.width || !r.height) return;
-      dragStart = { x: (e.clientX - r.left) / r.width, y: (e.clientY - r.top) / r.height, px: e.clientX, py: e.clientY };
+      const pt = getNormalizedVideoPoint(screenVideo, e.clientX, e.clientY);
+      if (!pt) return;
+      try { screenVideo.setPointerCapture(e.pointerId); } catch (_err) {}
+      dragStart = { x: pt.x, y: pt.y, px: e.clientX, py: e.clientY };
     });
     screenVideo.addEventListener('pointerup', (e) => {
       if (!dragStart) return;
-      const r = screenVideo.getBoundingClientRect();
-      const endX = (e.clientX - r.left) / r.width;
-      const endY = (e.clientY - r.top) / r.height;
+      const pt = getNormalizedVideoPoint(screenVideo, e.clientX, e.clientY);
+      if (!pt) {
+        dragStart = null;
+        return;
+      }
       const vp = document.getElementById('screenViewport');
       const vpr = vp.getBoundingClientRect();
       const el = document.createElement('div');
@@ -1915,14 +2271,23 @@
       vp.appendChild(el);
       setTimeout(() => el.remove(), 520);
 
+      if (!lastAccessibilityReady) {
+        showToast(lang === 'bn'
+          ? 'আগে ফোনে DroidLink Accessibility চালু করুন (টাচ কন্ট্রোল বন্ধ আছে)'
+          : 'Enable DroidLink Accessibility on phone first');
+      }
+
       const dist = Math.hypot(e.clientX - dragStart.px, e.clientY - dragStart.py);
       const cmd = dist > 16
-        ? { type: 'swipe', x1: dragStart.x, y1: dragStart.y, x2: endX, y2: endY, duration: 260 }
-        : { type: 'tap', x: endX, y: endY };
+        ? { type: 'swipe', x1: dragStart.x, y1: dragStart.y, x2: pt.x, y2: pt.y, duration: 260 }
+        : { type: 'tap', x: pt.x, y: pt.y };
 
       const dc = rtcPeers.control.dc;
       if (dc && dc.readyState === 'open') dc.send(JSON.stringify(cmd));
       else sendCloudCommand(cmd);
+      dragStart = null;
+    });
+    screenVideo.addEventListener('pointercancel', () => {
       dragStart = null;
     });
 
@@ -2183,9 +2548,12 @@
             if (rtcPeers.mic.pc) closePeer('mic');
           }
 
+          lastAccessibilityReady = Boolean(d.accessibilityReady);
           const ctrlBadge = document.getElementById('controlBadge');
           ctrlBadge.className = d.accessibilityReady ? 'pill live' : 'pill';
-          ctrlBadge.textContent = d.accessibilityReady ? 'Touch Control: READY' : 'Accessibility: OFF';
+          ctrlBadge.textContent = d.accessibilityReady
+            ? 'Touch Control: READY'
+            : (d.accessibilityNeedsRebind ? 'Accessibility: Toggle OFF→ON' : 'Accessibility: OFF');
 
           renderDiag([
             ['Hosting Platform', 'Vercel Serverless'],
@@ -2239,6 +2607,370 @@
       });
     }
 
+    let gdriveState = {
+      connected: false,
+      tokenExpired: false,
+      driveEmail: '',
+      folderId: '',
+      folderUrl: '',
+      autoSync: true,
+      serverOAuthConfigured: false,
+      serverClientId: '',
+      publicClientId: '',
+      redirectUri: ''
+    };
+    let driveFiles = [];
+
+    window.addEventListener('message', async (ev) => {
+      if (ev.origin !== window.location.origin) return;
+      const msg = ev.data;
+      if (!msg || msg.type !== 'droidlink_gdrive_connected') return;
+      if (msg.ok) {
+        showToast(lang === 'bn'
+          ? `Google Drive সংযুক্ত হয়েছে (${msg.email || ''})`
+          : `Google Drive connected (${msg.email || ''})`);
+        await loadGdriveStatus();
+        await loadRecordings();
+      } else {
+        showToast(msg.error || 'Google Drive connection failed');
+      }
+    });
+
+    function toggleGdriveSetupBox(forceShow) {
+      const box = document.getElementById('gdriveSetupBox');
+      if (!box) return;
+      const show = typeof forceShow === 'boolean' ? forceShow : (box.style.display === 'none' || !box.style.display);
+      box.style.display = show ? 'flex' : 'none';
+    }
+
+    function copyGdriveRedirectUri() {
+      const uri = document.getElementById('gdriveRedirectUriText')?.textContent || gdriveState.redirectUri || '';
+      if (!uri) return;
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(uri).then(() => showToast('Copied: ' + uri)).catch(() => showToast(uri));
+      } else {
+        showToast(uri);
+      }
+    }
+
+    async function loadGdriveStatus() {
+      try {
+        const res = await fetch('/api/gdrive?action=status', { headers: authHeaders() });
+        if (!res.ok) return;
+        const data = await res.json();
+        gdriveState = { ...gdriveState, ...data };
+        renderGdriveStatus();
+        if (gdriveState.connected) {
+          loadDriveFiles();
+        } else {
+          driveFiles = [];
+          renderDriveFiles();
+        }
+      } catch (_e) {}
+    }
+
+    function renderGdriveStatus() {
+      const pill = document.getElementById('gdriveStatusPill');
+      const infoBox = document.getElementById('gdriveConnectedInfo');
+      const emailEl = document.getElementById('gdriveAccountEmail');
+      const folderEl = document.getElementById('gdriveFolderText');
+      const autoCb = document.getElementById('gdriveAutoSyncCheckbox');
+      const connectBtn = document.getElementById('gdriveConnectBtn');
+      const syncAllBtn = document.getElementById('gdriveSyncAllBtn');
+      const refreshBtn = document.getElementById('gdriveRefreshFilesBtn');
+      const openLink = document.getElementById('gdriveOpenFolderLink');
+      const discBtn = document.getElementById('gdriveDisconnectBtn');
+      const clientInp = document.getElementById('gdriveClientIdInput');
+      const redirEl = document.getElementById('gdriveRedirectUriText');
+      const archiveCard = document.getElementById('gdriveArchiveCard');
+
+      if (pill) {
+        if (gdriveState.connected) {
+          pill.className = 'pill live';
+          pill.textContent = lang === 'bn' ? 'সংযুক্ত (LIVE)' : 'CONNECTED';
+        } else if (gdriveState.tokenExpired) {
+          pill.className = 'pill';
+          pill.textContent = lang === 'bn' ? 'মেয়াদ শেষ (পুনরায় লগইন)' : 'EXPIRED';
+        } else {
+          pill.className = 'pill';
+          pill.textContent = lang === 'bn' ? 'সংযুক্ত নয়' : 'NOT CONNECTED';
+        }
+      }
+
+      if (infoBox) infoBox.style.display = gdriveState.connected || gdriveState.driveEmail ? 'grid' : 'none';
+      if (emailEl) emailEl.textContent = gdriveState.driveEmail || '--';
+      if (folderEl) folderEl.textContent = gdriveState.folderName || 'DroidLink Call Recordings';
+      if (autoCb && document.activeElement !== autoCb) autoCb.checked = gdriveState.autoSync !== false;
+
+      if (connectBtn) {
+        const dict = i18n[lang] || i18n.bn;
+        connectBtn.textContent = gdriveState.connected ? (dict.gdriveBtnReconnect || 'Reconnect') : (dict.gdriveBtnConnect || 'Connect Google Drive');
+      }
+      if (syncAllBtn) syncAllBtn.style.display = gdriveState.connected ? 'inline-block' : 'none';
+      if (refreshBtn) refreshBtn.style.display = gdriveState.connected ? 'inline-block' : 'none';
+      if (discBtn) discBtn.style.display = (gdriveState.connected || gdriveState.driveEmail) ? 'inline-block' : 'none';
+      if (openLink) {
+        if (gdriveState.folderUrl) {
+          openLink.href = gdriveState.folderUrl;
+          openLink.style.display = 'inline-flex';
+        } else {
+          openLink.style.display = 'none';
+        }
+      }
+      if (clientInp && document.activeElement !== clientInp && gdriveState.publicClientId) {
+        clientInp.value = gdriveState.publicClientId;
+      }
+      if (redirEl) {
+        redirEl.textContent = gdriveState.redirectUri || `${window.location.origin}/api/gdrive?action=callback`;
+      }
+      if (archiveCard) {
+        archiveCard.style.display = gdriveState.connected ? 'flex' : 'none';
+      }
+      renderRecordings();
+    }
+
+    async function saveGdriveClientId() {
+      const val = (document.getElementById('gdriveClientIdInput')?.value || '').trim();
+      const res = await fetch('/api/gdrive?action=save-config', {
+        method: 'POST',
+        headers: authHeaders(),
+        body: JSON.stringify({ publicClientId: val })
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        showToast(data.error || 'Failed to save Client ID');
+        return false;
+      }
+      gdriveState.publicClientId = data.publicClientId || val;
+      showToast(lang === 'bn' ? 'Google Client ID সেভ হয়েছে' : 'Google Client ID saved');
+      return true;
+    }
+
+    async function toggleGdriveAutoSync(enabled) {
+      const res = await fetch('/api/gdrive?action=save-config', {
+        method: 'POST',
+        headers: authHeaders(),
+        body: JSON.stringify({ autoSync: Boolean(enabled) })
+      });
+      if (res.ok) {
+        gdriveState.autoSync = Boolean(enabled);
+        showToast(enabled
+          ? (lang === 'bn' ? 'অটো Google Drive ব্যাকআপ চালু হয়েছে' : 'Auto Google Drive sync enabled')
+          : (lang === 'bn' ? 'অটো Google Drive ব্যাকআপ বন্ধ হয়েছে' : 'Auto Google Drive sync paused'));
+      }
+    }
+
+    async function connectGoogleDrive() {
+      if (gdriveState.serverOAuthConfigured) {
+        const res = await fetch('/api/gdrive?action=auth-url', { headers: authHeaders() });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || !data.url) {
+          showToast(data.error || 'Unable to start Google Drive OAuth');
+          toggleGdriveSetupBox(true);
+          return;
+        }
+        const popup = window.open(data.url, 'droidlink_gdrive_oauth', 'width=520,height=660');
+        if (!popup) {
+          window.location.href = data.url;
+        }
+        return;
+      }
+
+      const clientId = (document.getElementById('gdriveClientIdInput')?.value || gdriveState.publicClientId || gdriveState.serverClientId || '').trim();
+      if (!clientId) {
+        toggleGdriveSetupBox(true);
+        showToast(lang === 'bn'
+          ? 'প্রথমে Google OAuth Web Client ID দিন অথবা Vercel-এ সেট করুন'
+          : 'Enter a Google OAuth Web Client ID below or configure it on Vercel');
+        return;
+      }
+
+      if (!window.google || !google.accounts || !google.accounts.oauth2) {
+        showToast(lang === 'bn' ? 'Google Sign-In লোড হচ্ছে, ২ সেকেন্ড পর আবার ক্লিক করুন' : 'Google Sign-In library still loading, try again in 2 seconds');
+        return;
+      }
+
+      if (clientId !== gdriveState.publicClientId) {
+        await saveGdriveClientId();
+      }
+
+      const tokenClient = google.accounts.oauth2.initTokenClient({
+        client_id: clientId,
+        scope: 'https://www.googleapis.com/auth/drive.file openid email profile',
+        callback: async (tokenResp) => {
+          if (!tokenResp || tokenResp.error || !tokenResp.access_token) {
+            showToast(tokenResp?.error_description || tokenResp?.error || 'Google Drive login cancelled');
+            return;
+          }
+          const saveRes = await fetch('/api/gdrive?action=browser-token', {
+            method: 'POST',
+            headers: authHeaders(),
+            body: JSON.stringify({
+              accessToken: tokenResp.access_token,
+              expiresIn: Number(tokenResp.expires_in || 3600),
+              clientId
+            })
+          });
+          const saveData = await saveRes.json().catch(() => ({}));
+          if (!saveRes.ok) {
+            showToast(saveData.error || 'Failed to save Google Drive token');
+            return;
+          }
+          showToast(lang === 'bn'
+            ? `Google Drive সংযুক্ত হয়েছে (${saveData.driveEmail || ''})`
+            : `Google Drive connected (${saveData.driveEmail || ''})`);
+          toggleGdriveSetupBox(false);
+          await loadGdriveStatus();
+          await loadRecordings();
+        }
+      });
+      tokenClient.requestAccessToken({ prompt: 'consent' });
+    }
+
+    async function disconnectGoogleDrive() {
+      const res = await fetch('/api/gdrive?action=disconnect', {
+        method: 'POST',
+        headers: authHeaders(),
+        body: JSON.stringify({})
+      });
+      if (res.ok) {
+        showToast(lang === 'bn' ? 'Google Drive সংযোগ বিচ্ছিন্ন হয়েছে' : 'Google Drive disconnected');
+        await loadGdriveStatus();
+      }
+    }
+
+    async function uploadSingleRecordingToDrive(recId) {
+      const res = await fetch('/api/gdrive?action=upload', {
+        method: 'POST',
+        headers: authHeaders(),
+        body: JSON.stringify({ recordingId: recId })
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        showToast(data.error || 'Drive upload failed');
+        return;
+      }
+      showToast(lang === 'bn' ? 'Google Drive-এ পাঠানো হয়েছে!' : (data.message || 'Uploaded to Google Drive!'));
+      await loadRecordings();
+      await loadDriveFiles();
+    }
+
+    async function syncAllRecordingsToDrive() {
+      const res = await fetch('/api/gdrive?action=upload', {
+        method: 'POST',
+        headers: authHeaders(),
+        body: JSON.stringify({ all: true })
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        showToast(data.error || 'Drive sync failed');
+        return;
+      }
+      showToast(lang === 'bn'
+        ? `Google Drive-এ ${data.uploadedCount || 0}টি রেকর্ডিং পাঠানো হয়েছে`
+        : (data.message || 'Synced to Google Drive'));
+      await loadRecordings();
+      await loadDriveFiles();
+    }
+
+    async function loadDriveFiles() {
+      if (!gdriveState.connected) return;
+      try {
+        const res = await fetch('/api/gdrive?action=files', { headers: authHeaders() });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          if (res.status === 401 || res.status === 409) {
+            gdriveState.connected = false;
+            gdriveState.tokenExpired = true;
+            renderGdriveStatus();
+          }
+          return;
+        }
+        driveFiles = Array.isArray(data.files) ? data.files : [];
+        if (data.folderUrl) gdriveState.folderUrl = data.folderUrl;
+        renderDriveFiles();
+      } catch (_e) {}
+    }
+
+    function renderDriveFiles() {
+      const container = document.getElementById('driveRecList');
+      if (!container) return;
+      container.textContent = '';
+      if (!gdriveState.connected) return;
+
+      const q = (document.getElementById('recSearch')?.value || '').toLowerCase();
+      const filtered = driveFiles.filter((f) =>
+        !q ||
+        (f.name || '').toLowerCase().includes(q) ||
+        (f.description || '').toLowerCase().includes(q)
+      );
+
+      if (!filtered.length) {
+        const empty = document.createElement('div');
+        empty.className = 'empty-box';
+        empty.textContent = lang === 'bn'
+          ? 'Google Drive-এর "DroidLink Call Recordings" ফোল্ডারে এখনো কোনো রেকর্ডিং নেই।'
+          : 'No call recordings in your "DroidLink Call Recordings" Drive folder yet.';
+        container.appendChild(empty);
+        return;
+      }
+
+      filtered.forEach((f) => {
+        const card = document.createElement('div');
+        card.className = 'rec-card';
+
+        const head = document.createElement('div');
+        head.className = 'rec-head';
+
+        const info = document.createElement('div');
+        const title = document.createElement('strong');
+        title.textContent = f.name || 'Recording.m4a';
+        const sub = document.createElement('div');
+        sub.className = 'card-sub';
+        const kb = f.size ? `${(Number(f.size) / 1024).toFixed(1)} KB` : '';
+        const dt = f.createdTime ? new Date(f.createdTime).toLocaleString() : '';
+        sub.textContent = [dt, kb, f.description || ''].filter(Boolean).join(' • ');
+        info.appendChild(title);
+        info.appendChild(sub);
+
+        const badge = document.createElement('span');
+        badge.className = 'pill live';
+        badge.textContent = '☁️ Google Drive';
+        head.appendChild(info);
+        head.appendChild(badge);
+
+        const streamUrl = withToken(`/api/gdrive?action=stream&fileId=${encodeURIComponent(f.id)}`);
+        const audio = document.createElement('audio');
+        audio.controls = true;
+        audio.preload = 'none';
+        audio.src = streamUrl;
+
+        const btnRow = document.createElement('div');
+        btnRow.className = 'btn-row';
+
+        const dlLink = document.createElement('a');
+        dlLink.className = 'action-link';
+        dlLink.href = withToken(`/api/gdrive?action=stream&fileId=${encodeURIComponent(f.id)}&download=1&name=${encodeURIComponent(f.name || 'recording.m4a')}`);
+        dlLink.textContent = lang === 'bn' ? '⬇️ ডাউনলোড' : '⬇️ Download';
+        btnRow.appendChild(dlLink);
+
+        if (f.webViewLink && /^https:\/\//i.test(f.webViewLink)) {
+          const openDrive = document.createElement('a');
+          openDrive.className = 'action-link primary';
+          openDrive.href = f.webViewLink;
+          openDrive.target = '_blank';
+          openDrive.rel = 'noopener';
+          openDrive.textContent = lang === 'bn' ? '📁 Drive-এ খুলুন' : '📁 Open in Drive';
+          btnRow.appendChild(openDrive);
+        }
+
+        card.appendChild(head);
+        card.appendChild(audio);
+        card.appendChild(btnRow);
+        container.appendChild(card);
+      });
+    }
+
     async function loadRecordings() {
       const res = await fetch('/api/recordings', { headers: authHeaders() });
       if (!res.ok) return;
@@ -2252,19 +2984,20 @@
         !q ||
         (item.title || '').toLowerCase().includes(q) ||
         (item.callMode || '').toLowerCase().includes(q) ||
-        (item.deviceName || '').toLowerCase().includes(q)
+        (item.deviceName || '').toLowerCase().includes(q) ||
+        (item.phoneNumber || '').toLowerCase().includes(q)
       );
       const container = document.getElementById('recList');
       container.textContent = '';
       if (!filtered.length) {
         const empty = document.createElement('div');
         empty.className = 'empty-box';
-        empty.textContent = 'No synced recordings yet.';
+        empty.textContent = lang === 'bn' ? 'এখনও কোনো সিঙ্ক করা কল রেকর্ডিং নেই।' : 'No synced recordings yet.';
         container.appendChild(empty);
         return;
       }
       filtered.forEach(item => {
-        const audioUrl = `/api/recordings?action=audio&id=${encodeURIComponent(item.id)}`;
+        const audioUrl = withToken(`/api/recordings?action=audio&id=${encodeURIComponent(item.id)}`);
         const card = document.createElement('div');
         card.className = 'rec-card';
         const head = document.createElement('div');
@@ -2278,17 +3011,62 @@
         sub.textContent = `${devLabel}${item.callMode} • ${Math.round((item.durationMs || 0) / 1000)}s`;
         info.appendChild(t);
         info.appendChild(sub);
+
+        const badgeWrap = document.createElement('div');
+        badgeWrap.style.display = 'flex';
+        badgeWrap.style.gap = '6px';
+        badgeWrap.style.flexWrap = 'wrap';
+
         const badge = document.createElement('span');
         badge.className = 'pill live';
         badge.textContent = item.deviceName ? item.deviceName : 'CLOUD SYNCED';
+        badgeWrap.appendChild(badge);
+
+        if (item.driveFileId) {
+          const dBadge = document.createElement('span');
+          dBadge.className = 'pill cyan';
+          dBadge.textContent = '☁️ Drive';
+          badgeWrap.appendChild(dBadge);
+        }
+
         head.appendChild(info);
-        head.appendChild(badge);
+        head.appendChild(badgeWrap);
+
         const audio = document.createElement('audio');
         audio.controls = true;
         audio.preload = 'none';
         audio.src = audioUrl;
+
+        const row = document.createElement('div');
+        row.className = 'btn-row';
+
+        const dlLink = document.createElement('a');
+        dlLink.className = 'action-link';
+        dlLink.href = audioUrl;
+        dlLink.download = `call_${item.id}.m4a`;
+        dlLink.textContent = lang === 'bn' ? '⬇️ ডাউনলোড (.m4a)' : '⬇️ Download .m4a';
+        row.appendChild(dlLink);
+
+        if (item.driveFileId && item.driveWebViewLink && /^https:\/\//i.test(item.driveWebViewLink)) {
+          const driveLink = document.createElement('a');
+          driveLink.className = 'action-link primary';
+          driveLink.href = item.driveWebViewLink;
+          driveLink.target = '_blank';
+          driveLink.rel = 'noopener';
+          driveLink.textContent = lang === 'bn' ? '📁 Drive-এ খুলুন' : '📁 Open in Drive';
+          row.appendChild(driveLink);
+        } else if (gdriveState.connected) {
+          const pushBtn = document.createElement('button');
+          pushBtn.type = 'button';
+          pushBtn.className = 'cyan-btn';
+          pushBtn.textContent = lang === 'bn' ? '☁️ Drive-এ পাঠান' : '☁️ Send to Drive';
+          pushBtn.onclick = () => uploadSingleRecordingToDrive(item.id);
+          row.appendChild(pushBtn);
+        }
+
         card.appendChild(head);
         card.appendChild(audio);
+        card.appendChild(row);
         container.appendChild(card);
       });
     }

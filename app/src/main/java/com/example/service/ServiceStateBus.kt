@@ -85,7 +85,17 @@ data class LiveSessionState(
     val geofenceBreached: Boolean = false,
     val geofenceLastAlertAt: Long = 0L,
     val geofenceLastAlertMessage: String = "",
-    val geofenceAlerts: List<String> = emptyList()
+    val geofenceAlerts: List<String> = emptyList(),
+    val simWatchEnabled: Boolean = true,
+    val trustedSimSummary: String = "",
+    val currentSimSummary: String = "",
+    val simChangeAlertActive: Boolean = false,
+    val simChangeLastAlertAt: Long = 0L,
+    val simChangeLastAlertMessage: String = "",
+    val simChangeAlerts: List<String> = emptyList(),
+    val sirenActive: Boolean = false,
+    val sirenStartedAt: Long = 0L,
+    val hideMobileNotifications: Boolean = true
 )
 
 object ServiceStateBus {
@@ -397,5 +407,61 @@ object ServiceStateBus {
                 geofenceAlerts = emptyList()
             )
         }
+    }
+
+    fun updateSimWatchState(
+        enabled: Boolean,
+        trustedSummary: String,
+        currentSummary: String
+    ) {
+        _state.update {
+            it.copy(
+                simWatchEnabled = enabled,
+                trustedSimSummary = trustedSummary,
+                currentSimSummary = currentSummary.ifBlank { it.currentSimSummary }
+            )
+        }
+    }
+
+    fun recordSimChangeAlert(
+        message: String,
+        alertTimeMs: Long,
+        currentSummary: String
+    ) {
+        val stamp = java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.US)
+            .format(java.util.Date(alertTimeMs))
+        _state.update { st ->
+            st.copy(
+                currentSimSummary = currentSummary,
+                simChangeAlertActive = true,
+                simChangeLastAlertAt = alertTimeMs,
+                simChangeLastAlertMessage = message,
+                simChangeAlerts = (listOf("$stamp • $message") + st.simChangeAlerts).take(25)
+            )
+        }
+    }
+
+    fun clearSimChangeAlerts(newTrustedSummary: String? = null) {
+        _state.update { st ->
+            st.copy(
+                trustedSimSummary = newTrustedSummary ?: st.trustedSimSummary,
+                simChangeAlertActive = false,
+                simChangeLastAlertMessage = "",
+                simChangeAlerts = emptyList()
+            )
+        }
+    }
+
+    fun updateSirenState(active: Boolean, startedAt: Long = 0L) {
+        _state.update {
+            it.copy(
+                sirenActive = active,
+                sirenStartedAt = if (active) startedAt else 0L
+            )
+        }
+    }
+
+    fun setHideMobileNotifications(hidden: Boolean) {
+        _state.update { it.copy(hideMobileNotifications = hidden) }
     }
 }

@@ -95,11 +95,12 @@ fun DashboardScreen(
         liveState.isScreenMonitoring ||
         liveState.isMicExchangeActive
 
+    val notificationsReady = settings.hideMobileNotifications || permissions.notifications
     val allRuntimeReady = permissions.camera &&
         permissions.microphone &&
         permissions.phoneState &&
         permissions.location &&
-        permissions.notifications
+        notificationsReady
 
     val allPermissionsReady = allRuntimeReady && permissions.accessibility
 
@@ -216,14 +217,47 @@ fun DashboardScreen(
                     )
 
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                        PermissionActionRow(
-                            icon = Icons.Filled.Notifications,
-                            label = strings.permNotifLabel,
-                            granted = permissions.notifications,
-                            strings = strings,
-                            testTag = "perm_notif_button",
-                            onGrant = { onRequestSinglePermission(Manifest.permission.POST_NOTIFICATIONS) }
-                        )
+                        if (settings.hideMobileNotifications) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Row(
+                                    modifier = Modifier.weight(1f),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Notifications,
+                                        contentDescription = strings.permNotifLabel,
+                                        tint = MaterialTheme.colorScheme.secondary,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                    Text(
+                                        text = strings.permNotifLabel,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                Spacer(modifier = Modifier.width(8.dp))
+                                StatusPill(
+                                    text = strings.hiddenBadge,
+                                    active = true,
+                                    accentColor = MaterialTheme.colorScheme.secondary
+                                )
+                            }
+                        } else {
+                            PermissionActionRow(
+                                icon = Icons.Filled.Notifications,
+                                label = strings.permNotifLabel,
+                                granted = permissions.notifications,
+                                strings = strings,
+                                testTag = "perm_notif_button",
+                                onGrant = { onRequestSinglePermission(Manifest.permission.POST_NOTIFICATIONS) }
+                            )
+                        }
                     }
 
                     // Accessibility Permission + Android 13+ Restricted Setting Unlock
@@ -278,12 +312,52 @@ fun DashboardScreen(
                                     strings = strings,
                                     tagPrefix = "dashboard"
                                 )
-                            } else if (liveState.lastWebEvent != null) {
-                                Text(
-                                    text = "Last Web Command (#${liveState.remoteControlCommandCount}): ${liveState.lastWebEvent}",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.primary
-                                )
+                            } else {
+                                if (liveState.lastWebEvent != null) {
+                                    Text(
+                                        text = "Last Web Command (#${liveState.remoteControlCommandCount}): ${liveState.lastWebEvent}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                }
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    OutlinedButton(
+                                        onClick = {
+                                            val ok = com.example.service.RemoteControlAccessibilityService.instance
+                                                ?.performGlobalNav("RECENTS") == true
+                                            onCopiedMessage(
+                                                if (ok) "Accessibility working!"
+                                                else "Accessibility not responding — toggle OFF & ON"
+                                            )
+                                        },
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .height(48.dp)
+                                            .testTag("dashboard_test_accessibility_button")
+                                    ) {
+                                        Text(
+                                            text = strings.testAccessibilityBtn,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    OutlinedButton(
+                                        onClick = { openAccessibilitySettings(context) },
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .height(48.dp)
+                                            .testTag("dashboard_open_accessibility_active_button")
+                                    ) {
+                                        Text(
+                                            text = "Settings",
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
                             }
                         }
                     }

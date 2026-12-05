@@ -6,19 +6,33 @@ import android.accessibilityservice.GestureDescription
 import android.content.ComponentName
 import android.content.Context
 import android.graphics.Path
+import android.hardware.display.DisplayManager
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.provider.Settings
 import android.util.DisplayMetrics
+import android.view.Display
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityManager
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 
 class RemoteControlAccessibilityService : AccessibilityService() {
+
+    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val mainHandler = Handler(Looper.getMainLooper())
 
     companion object {
         @Volatile
         var instance: RemoteControlAccessibilityService? = null
             private set
+
+        fun isServiceBound(): Boolean = instance != null
 
         fun isEnabledInSystem(context: Context): Boolean {
             if (instance != null) return true
@@ -57,11 +71,14 @@ class RemoteControlAccessibilityService : AccessibilityService() {
         super.onServiceConnected()
         instance = this
         ServiceStateBus.setAccessibilityEnabled(true)
+        ServiceStateBus.setLastWebEvent("Accessibility Remote Control connected")
         val app = application as? com.example.DroidLinkApp
         if (app != null && !ServiceStateBus.state.value.isPortalRunning) {
-            val alwaysOn = kotlinx.coroutines.runBlocking { app.repository.getSettings().keepAlwaysOn }
-            if (alwaysOn) {
-                runCatching { WebPortalService.start(applicationContext) }
+            serviceScope.launch {
+                val alwaysOn = runCatching { app.repository.getSettings().keepAlwaysOn }.getOrDefault(false)
+                if (alwaysOn) {
+                    runCatching { WebPortalService.start(applicationContext) }
+                }
             }
         }
     }
@@ -83,39 +100,71 @@ class RemoteControlAccessibilityService : AccessibilityService() {
     override fun onDestroy() {
         instance = null
         ServiceStateBus.setAccessibilityEnabled(false)
+        serviceScope.cancel()
         super.onDestroy()
     }
 
     private fun screenDimensions(): Pair<Int, Int> {
-        val wm = getSystemService(Context.WINDOW_SERVICE) as WindowManager
-        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            val bounds = wm.maximumWindowMetrics.bounds
-            bounds.width() to bounds.height()
+        runCatching {
+            val dm = getSystemService(Context.DISPLAY_SERVICE) as? DisplayManager
+            val display = dm?.getDisplay(Display.DEFAULT_DISPLAY)
+            if (display != null) {
+                val metrics = DisplayMetrics()
+                @Suppress("DEPRECATION")
+                display.getRealMetrics(metrics)
+                if (metrics.widthPixels > 1 && metrics.heightPixels > 1) {
+                    return metrics.widthPixels to metrics.heightPixels
+                }
+            }
+        }
+        runCatching {
+            val wm = getSystemService(Context.WINDOW_SERVICE) as? WindowManager
+            if (wm != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                val bounds = wm.maximumWindowMetrics.bounds
+                if (bounds.width() > 1 && bounds.height() > 1) {
+                    return bounds.width() to bounds.height()
+                }
+            }
+        }
+        val resDm = resources.displayMetrics
+        return resDm.widthPixels to resDm.heightPixels
+    }
+
+    private fun dispatchOnMain(gesture: GestureDescription, label: String): Boolean {
+        val callback = object : GestureResultCallback() {
+            override fun onCompleted(gestureDescription: GestureDescription?) {
+                ServiceStateBus.recordRemoteCommand(label)
+            }
+
+            override fun onCancelled(gestureDescription: GestureDescription?) {
+                ServiceStateBus.setLastWebEvent("Gesture blocked by current screen/lockscreen ($label)")
+            }
+        }
+        return if (Looper.myLooper() == Looper.getMainLooper()) {
+            runCatching { dispatchGesture(gesture, callback, mainHandler) }.getOrDefault(false)
         } else {
-            val dm = DisplayMetrics()
-            @Suppress("DEPRECATION")
-            wm.defaultDisplay.getRealMetrics(dm)
-            dm.widthPixels to dm.heightPixels
+            mainHandler.post {
+                runCatching { dispatchGesture(gesture, callback, mainHandler) }
+            }
+            true
         }
     }
 
     fun performTap(normX: Float, normY: Float): Boolean {
         val (w, h) = screenDimensions()
+        if (w <= 1 || h <= 1) return false
         val x = (normX.coerceIn(0f, 1f) * w).coerceIn(1f, (w - 1).toFloat())
         val y = (normY.coerceIn(0f, 1f) * h).coerceIn(1f, (h - 1).toFloat())
 
         val path = Path().apply { moveTo(x, y) }
-        val stroke = GestureDescription.StrokeDescription(path, 0L, 60L)
+        val stroke = GestureDescription.StrokeDescription(path, 0L, 65L)
         val gesture = GestureDescription.Builder().addStroke(stroke).build()
-        val dispatched = dispatchGesture(gesture, null, null)
-        if (dispatched) {
-            ServiceStateBus.recordRemoteCommand("Tap (${x.toInt()}, ${y.toInt()})")
-        }
-        return dispatched
+        return dispatchOnMain(gesture, "Tap (${x.toInt()}, ${y.toInt()})")
     }
 
     fun performSwipe(normX1: Float, normY1: Float, normX2: Float, normY2: Float, durationMs: Long = 280L): Boolean {
         val (w, h) = screenDimensions()
+        if (w <= 1 || h <= 1) return false
         val x1 = (normX1.coerceIn(0f, 1f) * w).coerceIn(1f, (w - 1).toFloat())
         val y1 = (normY1.coerceIn(0f, 1f) * h).coerceIn(1f, (h - 1).toFloat())
         val x2 = (normX2.coerceIn(0f, 1f) * w).coerceIn(1f, (w - 1).toFloat())
@@ -127,11 +176,7 @@ class RemoteControlAccessibilityService : AccessibilityService() {
         }
         val stroke = GestureDescription.StrokeDescription(path, 0L, durationMs.coerceIn(80L, 1200L))
         val gesture = GestureDescription.Builder().addStroke(stroke).build()
-        val dispatched = dispatchGesture(gesture, null, null)
-        if (dispatched) {
-            ServiceStateBus.recordRemoteCommand("Swipe (${x1.toInt()},${y1.toInt()})→(${x2.toInt()},${y2.toInt()})")
-        }
-        return dispatched
+        return dispatchOnMain(gesture, "Swipe (${x1.toInt()},${y1.toInt()})→(${x2.toInt()},${y2.toInt()})")
     }
 
     fun performGlobalNav(action: String): Boolean {
@@ -142,10 +187,16 @@ class RemoteControlAccessibilityService : AccessibilityService() {
             "NOTIFICATIONS" -> GLOBAL_ACTION_NOTIFICATIONS
             else -> return false
         }
-        val ok = performGlobalAction(code)
-        if (ok) {
-            ServiceStateBus.recordRemoteCommand("Nav: $action")
+        return if (Looper.myLooper() == Looper.getMainLooper()) {
+            val ok = runCatching { performGlobalAction(code) }.getOrDefault(false)
+            if (ok) ServiceStateBus.recordRemoteCommand("Nav: $action")
+            ok
+        } else {
+            mainHandler.post {
+                val ok = runCatching { performGlobalAction(code) }.getOrDefault(false)
+                if (ok) ServiceStateBus.recordRemoteCommand("Nav: $action")
+            }
+            true
         }
-        return ok
     }
 }

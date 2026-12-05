@@ -1,5 +1,8 @@
 package com.example.ui.screens
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.graphics.BitmapFactory
@@ -29,6 +32,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AdminPanelSettings
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.HelpOutline
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -57,9 +61,11 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.service.RemoteControlAccessibilityService
 import com.example.ui.LocalizedText
 import kotlinx.coroutines.delay
 
@@ -271,22 +277,51 @@ fun LiveJpegPreviewBox(
 fun openAppInfoSettings(context: Context) {
     val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
         data = Uri.fromParts("package", context.packageName, null)
-        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
     }
     runCatching { context.startActivity(intent) }.onFailure {
         runCatching {
             context.startActivity(
-                Intent(Settings.ACTION_SETTINGS).apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }
+                Intent(Settings.ACTION_SETTINGS).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
+                }
             )
         }
     }
 }
 
-fun openAccessibilitySettings(context: Context) {
-    val intent = Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).apply {
-        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+fun buildAccessibilitySettingsIntent(context: Context, withHighlight: Boolean = true): Intent {
+    val component = ComponentName(context, RemoteControlAccessibilityService::class.java).flattenToString()
+    return Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).apply {
+        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
+        if (withHighlight) {
+            putExtra(":settings:fragment_args_key", component)
+        }
     }
-    runCatching { context.startActivity(intent) }
+}
+
+fun openAccessibilitySettings(context: Context) {
+    val primary = buildAccessibilitySettingsIntent(context, withHighlight = true)
+    runCatching { context.startActivity(primary) }.onFailure {
+        runCatching {
+            context.startActivity(buildAccessibilitySettingsIntent(context, withHighlight = false))
+        }
+    }
+}
+
+fun openSecuritySettings(context: Context) {
+    val intent = Intent(Settings.ACTION_SECURITY_SETTINGS).apply {
+        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
+    }
+    runCatching { context.startActivity(intent) }.onFailure {
+        runCatching {
+            context.startActivity(
+                Intent(Settings.ACTION_SETTINGS).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
+                }
+            )
+        }
+    }
 }
 
 @Composable
@@ -296,7 +331,23 @@ fun AccessibilityUnlockControls(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val enabledInSettingsButUnbound = remember(
+        RemoteControlAccessibilityService.instance,
+        strings
+    ) {
+        !RemoteControlAccessibilityService.isServiceBound() &&
+            RemoteControlAccessibilityService.isEnabledInSystem(context)
+    }
     var showGuideDialog by remember { mutableStateOf(false) }
+    var copiedCmd by remember { mutableStateOf(false) }
+    val componentShort = remember(context) {
+        ComponentName(context, RemoteControlAccessibilityService::class.java).flattenToShortString()
+    }
+    val adbUnlockCmd = remember(context, componentShort) {
+        "adb shell appops set ${context.packageName} ACCESS_RESTRICTED_SETTINGS allow && " +
+            "adb shell settings put secure enabled_accessibility_services $componentShort && " +
+            "adb shell settings put secure accessibility_enabled 1"
+    }
 
     Column(
         modifier = modifier.fillMaxWidth(),
@@ -328,6 +379,14 @@ fun AccessibilityUnlockControls(
                         color = MaterialTheme.colorScheme.onSurface
                     )
                 }
+                if (enabledInSettingsButUnbound) {
+                    Text(
+                        text = strings.accessibilityRebindHint,
+                        style = MaterialTheme.typography.bodySmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.error
+                    )
+                }
                 Text(
                     text = strings.restrictedGuideSteps,
                     style = MaterialTheme.typography.bodySmall,
@@ -340,19 +399,6 @@ fun AccessibilityUnlockControls(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            OutlinedButton(
-                onClick = { openAppInfoSettings(context) },
-                modifier = Modifier
-                    .weight(1f)
-                    .height(48.dp)
-                    .testTag("${tagPrefix}_app_info_button")
-            ) {
-                Text(
-                    text = strings.openAppInfoRestrictedBtn,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
             Button(
                 onClick = { openAccessibilitySettings(context) },
                 modifier = Modifier
@@ -362,6 +408,19 @@ fun AccessibilityUnlockControls(
             ) {
                 Text(
                     text = strings.openAccessibilityStepBtn,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            OutlinedButton(
+                onClick = { openAppInfoSettings(context) },
+                modifier = Modifier
+                    .weight(1f)
+                    .height(48.dp)
+                    .testTag("${tagPrefix}_app_info_button")
+            ) {
+                Text(
+                    text = strings.openAppInfoRestrictedBtn,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -395,10 +454,65 @@ fun AccessibilityUnlockControls(
             },
             title = { Text(strings.restrictedGuideTitle) },
             text = {
-                Text(
-                    text = strings.restrictedGuideSteps,
-                    style = MaterialTheme.typography.bodyMedium
-                )
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = strings.restrictedGuideSteps,
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                    Text(
+                        text = strings.samsungAutoBlockerNote,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.tertiary
+                    )
+                    OutlinedButton(
+                        onClick = {
+                            showGuideDialog = false
+                            openSecuritySettings(context)
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                    ) {
+                        Text(strings.openSecuritySettingsBtn)
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text(
+                                text = "PC / ADB 1-Command Unlock:",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Text(
+                                text = adbUnlockCmd,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontFamily = FontFamily.Monospace
+                            )
+                            TextButton(
+                                onClick = {
+                                    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                    cm?.setPrimaryClip(ClipData.newPlainText("DroidLink ADB Accessibility", adbUnlockCmd))
+                                    copiedCmd = true
+                                },
+                                modifier = Modifier.align(Alignment.End)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.ContentCopy,
+                                    contentDescription = strings.copyCommandBtn,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text(if (copiedCmd) "Copied" else strings.copyCommandBtn)
+                            }
+                        }
+                    }
+                }
             },
             dismissButton = {
                 OutlinedButton(

@@ -29,11 +29,48 @@ class ScreenMonitorService : Service() {
 
     companion object {
         const val ACTION_START = "com.example.action.SCREEN_START"
+        const val ACTION_PAUSE = "com.example.action.SCREEN_PAUSE"
+        const val ACTION_RESUME = "com.example.action.SCREEN_RESUME"
         const val ACTION_STOP = "com.example.action.SCREEN_STOP"
+        const val ACTION_STOP_HARD = "com.example.action.SCREEN_STOP_HARD"
         const val EXTRA_RESULT_CODE = "extra_result_code"
         const val EXTRA_RESULT_DATA = "extra_result_data"
 
+        @Volatile
+        var hasActiveGrant: Boolean = false
+            private set
+
+        @Volatile
+        private var cachedResultCode: Int = Activity.RESULT_CANCELED
+
+        @Volatile
+        private var cachedResultData: Intent? = null
+
+        fun cacheConsent(resultCode: Int, data: Intent) {
+            if (resultCode == Activity.RESULT_OK) {
+                cachedResultCode = resultCode
+                cachedResultData = Intent(data)
+            }
+        }
+
+        fun hasCachedConsent(): Boolean {
+            return cachedResultCode == Activity.RESULT_OK && cachedResultData != null
+        }
+
+        fun clearCachedConsent() {
+            cachedResultCode = Activity.RESULT_CANCELED
+            cachedResultData = null
+        }
+
+        fun startWithCachedConsent(context: Context): Boolean {
+            val data = cachedResultData ?: return false
+            if (cachedResultCode != Activity.RESULT_OK) return false
+            start(context, cachedResultCode, Intent(data))
+            return true
+        }
+
         fun start(context: Context, resultCode: Int, data: Intent) {
+            cacheConsent(resultCode, data)
             val intent = Intent(context, ScreenMonitorService::class.java).apply {
                 action = ACTION_START
                 putExtra(EXTRA_RESULT_CODE, resultCode)
@@ -42,9 +79,25 @@ class ScreenMonitorService : Service() {
             ContextCompat.startForegroundService(context, intent)
         }
 
+        fun resume(context: Context) {
+            val intent = Intent(context, ScreenMonitorService::class.java).apply {
+                action = ACTION_RESUME
+            }
+            runCatching { ContextCompat.startForegroundService(context, intent) }
+        }
+
         fun stop(context: Context) {
             val intent = Intent(context, ScreenMonitorService::class.java).apply {
-                action = ACTION_STOP
+                action = if (hasActiveGrant) ACTION_PAUSE else ACTION_STOP
+            }
+            runCatching { context.startService(intent) }
+        }
+
+        fun hardStop(context: Context) {
+            hasActiveGrant = false
+            clearCachedConsent()
+            val intent = Intent(context, ScreenMonitorService::class.java).apply {
+                action = ACTION_STOP_HARD
             }
             runCatching { context.startService(intent) }
         }
@@ -57,6 +110,12 @@ class ScreenMonitorService : Service() {
     private var handlerThread: HandlerThread? = null
     private var handler: Handler? = null
     @Volatile
+    private var isStreamingActive: Boolean = false
+    @Volatile
+    private var fullScreenWidth: Int = 720
+    @Volatile
+    private var fullScreenHeight: Int = 1280
+    @Volatile
     private var lastJpegEmitMs: Long = 0L
 
     private var captureWidth: Int = 720
@@ -65,6 +124,8 @@ class ScreenMonitorService : Service() {
 
     private val projectionCallback = object : MediaProjection.Callback() {
         override fun onStop() {
+            hasActiveGrant = false
+            clearCachedConsent()
             stopScreenCapture()
         }
 
@@ -86,7 +147,42 @@ class ScreenMonitorService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
-            ACTION_STOP -> {
+            ACTION_PAUSE -> {
+                isStreamingActive = false
+                (application as? DroidLinkApp)?.webRtcHost?.closeChannel("screen")
+                ServiceStateBus.updateScreenMonitorState(false)
+                ServiceStateBus.clearScreenFrame()
+                return START_NOT_STICKY
+            }
+            ACTION_RESUME -> {
+                if (mediaProjection != null && virtualDisplay != null) {
+                    isStreamingActive = true
+                    hasActiveGrant = true
+                    ServiceStateBus.updateScreenMonitorState(true, fullScreenWidth, fullScreenHeight)
+                    ServiceStateBus.setLastWebEvent("Screen Monitor active (${fullScreenWidth}x${fullScreenHeight})")
+                } else if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE && hasCachedConsent()) {
+                    if (!startForegroundInternal()) {
+                        stopScreenCapture()
+                        return START_NOT_STICKY
+                    }
+                    val data = cachedResultData
+                    if (data != null) {
+                        startProjection(cachedResultCode, Intent(data))
+                    } else {
+                        hasActiveGrant = false
+                        stopScreenCapture()
+                    }
+                } else {
+                    hasActiveGrant = false
+                    stopScreenCapture()
+                    ScreenConsentActivity.launch(applicationContext)
+                }
+                return START_NOT_STICKY
+            }
+            ACTION_STOP, ACTION_STOP_HARD -> {
+                if (intent.action == ACTION_STOP_HARD) {
+                    clearCachedConsent()
+                }
                 stopScreenCapture()
                 return START_NOT_STICKY
             }
@@ -113,7 +209,7 @@ class ScreenMonitorService : Service() {
     }
 
     private fun startForegroundInternal(): Boolean {
-        val stopIntent = Intent(this, ScreenMonitorService::class.java).apply { action = ACTION_STOP }
+        val stopIntent = Intent(this, ScreenMonitorService::class.java).apply { action = ACTION_STOP_HARD }
         val notification = NotificationHelper.buildSessionNotification(
             context = this,
             title = "DroidLink Screen Monitor",
@@ -133,6 +229,7 @@ class ScreenMonitorService : Service() {
             }
             true
         } catch (e: Exception) {
+            hasActiveGrant = false
             ServiceStateBus.updateScreenMonitorState(false)
             ServiceStateBus.setLastWebEvent("Screen Share FGS blocked: ${e.localizedMessage ?: e.javaClass.simpleName}")
             false
@@ -162,6 +259,8 @@ class ScreenMonitorService : Service() {
             }
 
             val scale = (720f / fullW.coerceAtLeast(1).toFloat()).coerceAtMost(1f)
+            fullScreenWidth = fullW
+            fullScreenHeight = fullH
             captureWidth = ((fullW * scale).toInt().coerceAtLeast(360)) and 1.inv()
             captureHeight = ((fullH * scale).toInt().coerceAtLeast(640)) and 1.inv()
             captureDpi = dpi
@@ -178,7 +277,10 @@ class ScreenMonitorService : Service() {
             val sth = webRtcHost.createSurfaceTextureHelper("DroidLinkScreenSTH")
             surfaceTextureHelper = sth
             sth.setTextureSize(captureWidth, captureHeight)
+            isStreamingActive = true
+            hasActiveGrant = true
             sth.startListening { frame ->
+                if (!isStreamingActive) return@startListening
                 webRtcHost.pushScreenFrame(frame)
                 val now = System.currentTimeMillis()
                 if (now - lastJpegEmitMs >= 130L) {
@@ -204,6 +306,9 @@ class ScreenMonitorService : Service() {
             ServiceStateBus.updateScreenMonitorState(true, fullW, fullH)
             ServiceStateBus.setLastWebEvent("Screen Monitor active (${fullW}x${fullH})")
         } catch (e: Exception) {
+            hasActiveGrant = false
+            isStreamingActive = false
+            clearCachedConsent()
             ServiceStateBus.setLastWebEvent("Screen projection failed: ${e.localizedMessage ?: e.javaClass.simpleName}")
             stopScreenCapture()
         }
@@ -259,6 +364,8 @@ class ScreenMonitorService : Service() {
     }
 
     private fun releaseCaptureResources() {
+        isStreamingActive = false
+        hasActiveGrant = false
         runCatching { surfaceTextureHelper?.stopListening() }
         runCatching { virtualDisplay?.release() }
         virtualDisplay = null

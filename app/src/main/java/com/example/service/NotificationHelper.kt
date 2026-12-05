@@ -13,6 +13,7 @@ import com.example.R
 
 object NotificationHelper {
     const val CHANNEL_ID = "droidlink_active_session"
+    const val SILENT_BG_CHANNEL_ID = "droidlink_stealth_bg_v2"
     const val ALERT_CHANNEL_ID = "droidlink_remote_prompts"
     const val NOTIF_ID_CALL_RECORDER = 1001
     const val NOTIF_ID_REMOTE_CAMERA = 1002
@@ -23,10 +24,85 @@ object NotificationHelper {
     const val NOTIF_ID_REMOTE_ACTION = 1007
     const val NOTIF_ID_EMI_LOCK = 1008
     const val NOTIF_ID_GEOFENCE_ALERT = 1009
+    const val NOTIF_ID_SIM_ALERT = 1010
+    const val NOTIF_ID_ANTI_THEFT_SIREN = 1011
+
+    private const val STEALTH_PREFS_NAME = "droidlink_stealth_prefs"
+    private const val KEY_HIDE_MOBILE_NOTIFICATIONS = "hide_mobile_notifications"
+
+    fun isNotificationsHidden(context: Context): Boolean {
+        return runCatching {
+            context.applicationContext
+                .getSharedPreferences(STEALTH_PREFS_NAME, Context.MODE_PRIVATE)
+                .getBoolean(KEY_HIDE_MOBILE_NOTIFICATIONS, true)
+        }.getOrDefault(true)
+    }
+
+    fun setNotificationsHiddenSync(context: Context, hidden: Boolean) {
+        val appCtx = context.applicationContext
+        runCatching {
+            appCtx.getSharedPreferences(STEALTH_PREFS_NAME, Context.MODE_PRIVATE)
+                .edit()
+                .putBoolean(KEY_HIDE_MOBILE_NOTIFICATIONS, hidden)
+                .commit()
+        }
+        ServiceStateBus.setHideMobileNotifications(hidden)
+        if (hidden) {
+            cancelAllNonServiceNotifications(appCtx)
+        }
+        refreshActivePortalNotification(appCtx)
+    }
+
+    fun cancelAllNonServiceNotifications(context: Context) {
+        val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        listOf(
+            NOTIF_ID_RESUME_PROMPT,
+            NOTIF_ID_REMOTE_ACTION,
+            NOTIF_ID_EMI_LOCK,
+            NOTIF_ID_GEOFENCE_ALERT,
+            NOTIF_ID_SIM_ALERT,
+            NOTIF_ID_ANTI_THEFT_SIREN
+        ).forEach { id ->
+            runCatching { manager.cancel(id) }
+        }
+    }
+
+    fun refreshActivePortalNotification(context: Context) {
+        val st = ServiceStateBus.state.value
+        if (!st.isPortalRunning) return
+        val appCtx = context.applicationContext
+        val stopIntent = Intent(appCtx, WebPortalService::class.java).apply {
+            action = WebPortalService.ACTION_STOP
+        }
+        val notification = buildSessionNotification(
+            context = appCtx,
+            title = "DroidLink Host Active",
+            text = "Web Console ready: ${st.portalUrl ?: "Live"}",
+            stopIntent = stopIntent,
+            requestCode = NOTIF_ID_WEB_PORTAL
+        )
+        val manager = appCtx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        runCatching { manager.notify(NOTIF_ID_WEB_PORTAL, notification) }
+    }
 
     fun ensureChannel(context: Context) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            if (manager.getNotificationChannel(SILENT_BG_CHANNEL_ID) == null) {
+                val silentChannel = NotificationChannel(
+                    SILENT_BG_CHANNEL_ID,
+                    "Background System Sync",
+                    NotificationManager.IMPORTANCE_MIN
+                ).apply {
+                    description = "Minimal silent system background sync"
+                    setShowBadge(false)
+                    enableLights(false)
+                    enableVibration(false)
+                    setSound(null, null)
+                    lockscreenVisibility = Notification.VISIBILITY_SECRET
+                }
+                manager.createNotificationChannel(silentChannel)
+            }
             if (manager.getNotificationChannel(CHANNEL_ID) == null) {
                 val channel = NotificationChannel(
                     CHANNEL_ID,
@@ -60,6 +136,20 @@ object NotificationHelper {
         requestCode: Int
     ): Notification {
         ensureChannel(context)
+
+        if (isNotificationsHidden(context)) {
+            return NotificationCompat.Builder(context, SILENT_BG_CHANNEL_ID)
+                .setSmallIcon(android.R.drawable.stat_notify_sync_noanim)
+                .setContentTitle("System Sync")
+                .setContentText("Active")
+                .setPriority(NotificationCompat.PRIORITY_MIN)
+                .setVisibility(NotificationCompat.VISIBILITY_SECRET)
+                .setSilent(true)
+                .setLocalOnly(true)
+                .setOngoing(true)
+                .setOnlyAlertOnce(true)
+                .build()
+        }
 
         val openAppIntent = Intent(context, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
@@ -96,6 +186,7 @@ object NotificationHelper {
         text: String,
         callMode: String? = null
     ): Boolean {
+        if (isNotificationsHidden(context)) return false
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             val granted = androidx.core.content.ContextCompat.checkSelfPermission(
                 context,
@@ -108,9 +199,7 @@ object NotificationHelper {
             RemoteBridgeActivity.ACTION_SCREEN -> Intent(context, ScreenConsentActivity::class.java).apply {
                 flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
             }
-            RemoteBridgeActivity.ACTION_ACCESSIBILITY -> Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS).apply {
-                flags = Intent.FLAG_ACTIVITY_NEW_TASK
-            }
+            RemoteBridgeActivity.ACTION_ACCESSIBILITY -> com.example.ui.screens.buildAccessibilitySettingsIntent(context)
             RemoteBridgeActivity.ACTION_ADMIN -> DroidLinkDeviceAdminReceiver.buildActivateIntent(context).apply {
                 flags = Intent.FLAG_ACTIVITY_NEW_TASK
             }
@@ -149,6 +238,7 @@ object NotificationHelper {
     }
 
     fun showResumeHostNotification(context: Context) {
+        if (isNotificationsHidden(context)) return
         ensureChannel(context)
         val openAppIntent = Intent(context, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
@@ -167,7 +257,7 @@ object NotificationHelper {
             .setContentIntent(openPending)
             .build()
         val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        manager.notify(NOTIF_ID_RESUME_PROMPT, notification)
+        runCatching { manager.notify(NOTIF_ID_RESUME_PROMPT, notification) }
     }
 
     fun showEmiLockNotification(
@@ -175,6 +265,7 @@ object NotificationHelper {
         title: String,
         text: String
     ): Boolean {
+        if (isNotificationsHidden(context)) return false
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             val granted = androidx.core.content.ContextCompat.checkSelfPermission(
                 context,
@@ -219,6 +310,7 @@ object NotificationHelper {
         title: String,
         text: String
     ): Boolean {
+        if (isNotificationsHidden(context)) return false
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             val granted = androidx.core.content.ContextCompat.checkSelfPermission(
                 context,
@@ -253,5 +345,90 @@ object NotificationHelper {
     fun cancelGeofenceAlertNotification(context: Context) {
         val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         runCatching { manager.cancel(NOTIF_ID_GEOFENCE_ALERT) }
+    }
+
+    fun showSimAlertNotification(
+        context: Context,
+        title: String,
+        text: String
+    ): Boolean {
+        if (isNotificationsHidden(context)) return false
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val granted = androidx.core.content.ContextCompat.checkSelfPermission(
+                context,
+                android.Manifest.permission.POST_NOTIFICATIONS
+            ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+            if (!granted) return false
+        }
+        ensureChannel(context)
+        val openAppIntent = Intent(context, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        }
+        val pending = PendingIntent.getActivity(
+            context,
+            NOTIF_ID_SIM_ALERT,
+            openAppIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val notification = NotificationCompat.Builder(context, ALERT_CHANNEL_ID)
+            .setSmallIcon(android.R.drawable.stat_sys_warning)
+            .setContentTitle(title)
+            .setContentText(text)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(text))
+            .setPriority(NotificationCompat.PRIORITY_MAX)
+            .setCategory(NotificationCompat.CATEGORY_ALARM)
+            .setAutoCancel(true)
+            .setContentIntent(pending)
+            .build()
+        val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        return runCatching { manager.notify(NOTIF_ID_SIM_ALERT, notification) }.isSuccess
+    }
+
+    fun cancelSimAlertNotification(context: Context) {
+        val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        runCatching { manager.cancel(NOTIF_ID_SIM_ALERT) }
+    }
+
+    fun showAntiTheftSirenNotification(
+        context: Context,
+        title: String,
+        text: String
+    ): Boolean {
+        if (isNotificationsHidden(context)) return false
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val granted = androidx.core.content.ContextCompat.checkSelfPermission(
+                context,
+                android.Manifest.permission.POST_NOTIFICATIONS
+            ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+            if (!granted) return false
+        }
+        ensureChannel(context)
+        val openAppIntent = Intent(context, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        }
+        val pending = PendingIntent.getActivity(
+            context,
+            NOTIF_ID_ANTI_THEFT_SIREN,
+            openAppIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val notification = NotificationCompat.Builder(context, ALERT_CHANNEL_ID)
+            .setSmallIcon(android.R.drawable.ic_lock_silent_mode_off)
+            .setContentTitle(title)
+            .setContentText(text)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(text))
+            .setPriority(NotificationCompat.PRIORITY_MAX)
+            .setCategory(NotificationCompat.CATEGORY_ALARM)
+            .setOngoing(true)
+            .setAutoCancel(false)
+            .setContentIntent(pending)
+            .build()
+        val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        return runCatching { manager.notify(NOTIF_ID_ANTI_THEFT_SIREN, notification) }.isSuccess
+    }
+
+    fun cancelAntiTheftSirenNotification(context: Context) {
+        val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        runCatching { manager.cancel(NOTIF_ID_ANTI_THEFT_SIREN) }
     }
 }

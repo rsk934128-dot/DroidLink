@@ -171,6 +171,15 @@ module.exports = async function handler(req, res) {
       geofenceLastAlertMessage: body.geofenceLastAlertMessage || '',
       geofenceAlerts: Array.isArray(body.geofenceAlerts) ? body.geofenceAlerts.slice(0, 25) : [],
       gpsTrail: Array.isArray(body.gpsTrail) ? body.gpsTrail.slice(-40) : [],
+      simWatchEnabled: body.simWatchEnabled !== false,
+      trustedSimSummary: body.trustedSimSummary || '',
+      currentSimSummary: body.currentSimSummary || '',
+      simChangeAlertActive: Boolean(body.simChangeAlertActive),
+      simChangeLastAlertAt: Number(body.simChangeLastAlertAt || 0),
+      simChangeLastAlertMessage: body.simChangeLastAlertMessage || '',
+      simChangeAlerts: Array.isArray(body.simChangeAlerts) ? body.simChangeAlerts.slice(0, 25) : [],
+      sirenActive: Boolean(body.sirenActive),
+      sirenStartedAt: Number(body.sirenStartedAt || 0),
       updatedAt: now
     };
     const existing = (await getJson(`devices:${email}`)) || [];

@@ -395,6 +395,7 @@ object DeviceTelemetryHelper {
             gpsProvider = loc?.provider,
             gpsUpdatedAt = loc?.time
         )
+        SimChangeMonitor.evaluateAsync(context, simCards)
         if (loc != null) {
             ServiceStateBus.appendGpsTrailPoint(
                 lat = loc.latitude,

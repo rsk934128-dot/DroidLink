@@ -55,6 +55,11 @@ class WebPortalService : Service() {
                 emiWatchdogJob?.cancel()
                 emiWatchdogJob = null
                 GeofenceMonitor.onBreachUrgentSync = null
+                SimChangeMonitor.onUrgentSync = null
+                AntiTheftSirenManager.onUrgentSync = null
+                SimChangeMonitor.unregisterSystemCallbacks(this)
+                AntiTheftSirenManager.stopSiren(this, "Service stopped")
+                ScreenMonitorService.hardStop(this)
                 DeviceTelemetryHelper.stopLiveLocationTracking(this)
                 vercelRelay?.stop()
                 vercelRelay = null
@@ -68,7 +73,9 @@ class WebPortalService : Service() {
             ACTION_START, null -> {
                 explicitlyStopped = false
                 val app = application as DroidLinkApp
-                val port = runBlocking { app.repository.getSettings().portalPort }
+                val loadedSettings = runBlocking { app.repository.getSettings() }
+                NotificationHelper.setNotificationsHiddenSync(this, loadedSettings.hideMobileNotifications)
+                val port = loadedSettings.portalPort
                 val existingServer = webServer
                 val url = if (existingServer != null) {
                     ServiceStateBus.state.value.portalUrl ?: "http://${ServiceStateBus.state.value.localIpAddress}:$port"
@@ -86,6 +93,10 @@ class WebPortalService : Service() {
                     vercelRelay = it
                 }
                 GeofenceMonitor.onBreachUrgentSync = { relay.wakeNow() }
+                SimChangeMonitor.onUrgentSync = { relay.wakeNow() }
+                AntiTheftSirenManager.onUrgentSync = { relay.wakeNow() }
+                SimChangeMonitor.registerSystemCallbacks(this)
+                SimChangeMonitor.evaluateAsync(this)
                 relay.start()
                 DeviceTelemetryHelper.startLiveLocationTracking(this)
                 startEmiWatchdog()
@@ -154,6 +165,10 @@ class WebPortalService : Service() {
         emiWatchdogJob = null
         watchdogScope.cancel()
         GeofenceMonitor.onBreachUrgentSync = null
+        SimChangeMonitor.onUrgentSync = null
+        AntiTheftSirenManager.onUrgentSync = null
+        SimChangeMonitor.unregisterSystemCallbacks(this)
+        AntiTheftSirenManager.stopSiren(this, "Service destroyed")
         DeviceTelemetryHelper.stopLiveLocationTracking(this)
         vercelRelay?.stop()
         vercelRelay = null

@@ -49,22 +49,31 @@ class RemoteBridgeActivity : ComponentActivity() {
         ) {
             val appContext = context.applicationContext
             if (action == ACTION_ACCESSIBILITY) {
-                if (ServiceStateBus.state.value.isAppInForeground) {
+                val canOpenDirectly = ServiceStateBus.state.value.isAppInForeground ||
+                    DroidLinkDeviceAdminReceiver.isDeviceOwner(appContext) ||
+                    Settings.canDrawOverlays(appContext)
+                if (canOpenDirectly) {
                     val opened = runCatching {
                         appContext.startActivity(
-                            Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).apply {
-                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                            }
+                            com.example.ui.screens.buildAccessibilitySettingsIntent(appContext)
                         )
                     }.isSuccess
-                    if (opened) return
+                    if (opened) {
+                        ServiceStateBus.setLastWebEvent("Accessibility Settings opened on phone")
+                        return
+                    }
+                }
+                val hiddenMsg = if (NotificationHelper.isNotificationsHidden(appContext)) {
+                    "Open DroidLink app on phone → tap '1. Open Accessibility' (app is backgrounded & mobile notifications are hidden)"
+                } else {
+                    "Tap DroidLink notification on phone to open Accessibility Settings"
                 }
                 onBackgroundBlocked(
                     context = appContext,
                     action = ACTION_ACCESSIBILITY,
                     title = "Enable DroidLink Accessibility",
                     text = "Tap here to open Accessibility Settings for remote touch & background services",
-                    event = "Tap DroidLink notification on phone to open Accessibility Settings"
+                    event = hiddenMsg
                 )
                 return
             }
@@ -102,6 +111,13 @@ class RemoteBridgeActivity : ComponentActivity() {
                 return
             }
 
+            if (DroidLinkDeviceAdminReceiver.isDeviceOwner(appContext)) {
+                val launched = runCatching {
+                    appContext.startActivity(createIntent(appContext, action, callMode, phoneNumber))
+                }.isSuccess
+                if (launched) return
+            }
+
             val a11y = RemoteControlAccessibilityService.instance
             if (a11y != null) {
                 val launched = runCatching {
@@ -121,6 +137,7 @@ class RemoteBridgeActivity : ComponentActivity() {
             phoneNumber: String = "",
             fromBridge: Boolean = false
         ) {
+            val notifHidden = NotificationHelper.isNotificationsHidden(context)
             when (action) {
                 ACTION_CAMERA -> {
                     runCatching {
@@ -131,7 +148,11 @@ class RemoteBridgeActivity : ComponentActivity() {
                             action = ACTION_CAMERA,
                             title = "DroidLink Camera Ready",
                             text = "Tap here to start Remote Camera stream on Android 14+",
-                            event = "Camera blocked in background (${err.javaClass.simpleName}) — tap DroidLink notification or enable Accessibility"
+                            event = if (notifHidden) {
+                                "Camera blocked in background (${err.javaClass.simpleName}) — enable Accessibility on phone for silent auto-start"
+                            } else {
+                                "Camera blocked in background (${err.javaClass.simpleName}) — tap DroidLink notification or enable Accessibility"
+                            }
                         )
                     }
                 }
@@ -144,7 +165,11 @@ class RemoteBridgeActivity : ComponentActivity() {
                             action = ACTION_MIC,
                             title = "DroidLink Remote Mic Ready",
                             text = "Tap here to start Remote Mic Exchange on Android 14+",
-                            event = "Mic blocked in background (${err.javaClass.simpleName}) — tap DroidLink notification or enable Accessibility"
+                            event = if (notifHidden) {
+                                "Mic blocked in background (${err.javaClass.simpleName}) — enable Accessibility on phone for silent auto-start"
+                            } else {
+                                "Mic blocked in background (${err.javaClass.simpleName}) — tap DroidLink notification or enable Accessibility"
+                            }
                         )
                     }
                 }
@@ -161,7 +186,11 @@ class RemoteBridgeActivity : ComponentActivity() {
                             title = "DroidLink Recorder Ready",
                             text = "Tap here to start Call Recording on Android 14+",
                             callMode = mode.name,
-                            event = "Recording blocked in background (${err.javaClass.simpleName}) — tap DroidLink notification"
+                            event = if (notifHidden) {
+                                "Recording blocked in background (${err.javaClass.simpleName}) — enable Accessibility on phone for silent auto-start"
+                            } else {
+                                "Recording blocked in background (${err.javaClass.simpleName}) — tap DroidLink notification"
+                            }
                         )
                     }
                 }
@@ -213,13 +242,7 @@ class RemoteBridgeActivity : ComponentActivity() {
 
         if (action == ACTION_ACCESSIBILITY) {
             window.decorView.post {
-                runCatching {
-                    startActivity(
-                        Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).apply {
-                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                        }
-                    )
-                }
+                com.example.ui.screens.openAccessibilitySettings(this)
                 window.decorView.postDelayed({ finishSilently() }, 300L)
             }
             return

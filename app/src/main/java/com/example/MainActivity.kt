@@ -167,9 +167,7 @@ class MainActivity : ComponentActivity() {
                 }
             }
             "accessibility" -> {
-                runCatching {
-                    startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
-                }
+                com.example.ui.screens.openAccessibilitySettings(this)
             }
             "admin" -> {
                 runCatching {
@@ -411,7 +409,10 @@ private fun DroidLinkAuthenticatedShell(
         }
     }
 
-    // Refresh permission and accessibility status whenever user returns to app
+    // Refresh permission and accessibility status whenever user returns to app or service binds/unbinds
+    LaunchedEffect(liveState.isAccessibilityEnabled) {
+        viewModel.refreshPermissions()
+    }
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
@@ -430,6 +431,9 @@ private fun DroidLinkAuthenticatedShell(
     }
 
     val activity = context as? android.app.Activity
+    val askedPermPrefs = remember(context) {
+        context.getSharedPreferences("droidlink_perm_asked", Context.MODE_PRIVATE)
+    }
     var lastSinglePermission by remember { mutableStateOf<String?>(null) }
 
     // Runtime permission launchers (Permissions only; remote tools run from Website)
@@ -437,17 +441,25 @@ private fun DroidLinkAuthenticatedShell(
         contract = ActivityResultContracts.RequestMultiplePermissions()
     ) { results ->
         viewModel.refreshPermissions()
-        val deniedPerms = results.filterValues { !it }.keys
-        if (deniedPerms.isNotEmpty() && activity != null) {
-            val permanentlyDenied = deniedPerms.any {
-                !ActivityCompat.shouldShowRequestPermissionRationale(activity, it)
+        val essentialPerms = setOf(
+            Manifest.permission.CAMERA,
+            Manifest.permission.RECORD_AUDIO,
+            Manifest.permission.READ_PHONE_STATE,
+            Manifest.permission.ACCESS_FINE_LOCATION
+        )
+        val deniedEssential = results.filter { (perm, granted) ->
+            !granted && perm in essentialPerms
+        }.keys
+        if (deniedEssential.isNotEmpty() && activity != null) {
+            val permanentlyDenied = deniedEssential.any { perm ->
+                askedPermPrefs.getBoolean("asked_$perm", false) &&
+                    !ActivityCompat.shouldShowRequestPermissionRationale(activity, perm)
             }
             if (permanentlyDenied) {
                 viewModel.showMessage(
                     if (settings.useBengaliUi) "ফোনের App Info -> Permissions থেকে অনুমতি চালু করে 'While using app' দিন"
                     else "Enable Permissions in App Info -> Permissions (select While using app)"
                 )
-                com.example.ui.screens.openAppInfoSettings(context)
             }
         }
     }
@@ -459,6 +471,7 @@ private fun DroidLinkAuthenticatedShell(
         val requested = lastSinglePermission
         if (!granted) {
             val permanentlyDenied = requested != null && activity != null &&
+                askedPermPrefs.getBoolean("asked_$requested", false) &&
                 !ActivityCompat.shouldShowRequestPermissionRationale(activity, requested)
             if (permanentlyDenied) {
                 viewModel.showMessage(
@@ -490,8 +503,10 @@ private fun DroidLinkAuthenticatedShell(
         } else {
             viewModel.setAutoRecordCalls(false)
             val permanentlyDenied = activity != null && (
-                (!phoneOk && !ActivityCompat.shouldShowRequestPermissionRationale(activity, Manifest.permission.READ_PHONE_STATE)) ||
-                    (!micOk && !ActivityCompat.shouldShowRequestPermissionRationale(activity, Manifest.permission.RECORD_AUDIO))
+                (!phoneOk && askedPermPrefs.getBoolean("asked_${Manifest.permission.READ_PHONE_STATE}", false) &&
+                    !ActivityCompat.shouldShowRequestPermissionRationale(activity, Manifest.permission.READ_PHONE_STATE)) ||
+                    (!micOk && askedPermPrefs.getBoolean("asked_${Manifest.permission.RECORD_AUDIO}", false) &&
+                        !ActivityCompat.shouldShowRequestPermissionRationale(activity, Manifest.permission.RECORD_AUDIO))
                 )
             if (permanentlyDenied) {
                 viewModel.showMessage(
@@ -515,24 +530,29 @@ private fun DroidLinkAuthenticatedShell(
             }
             if (ContextCompat.checkSelfPermission(context, Manifest.permission.READ_PHONE_STATE) != PackageManager.PERMISSION_GRANTED) {
                 add(Manifest.permission.READ_PHONE_STATE)
-            }
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
-                ContextCompat.checkSelfPermission(context, Manifest.permission.READ_PHONE_NUMBERS) != PackageManager.PERMISSION_GRANTED
-            ) {
-                add(Manifest.permission.READ_PHONE_NUMBERS)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+                    ContextCompat.checkSelfPermission(context, Manifest.permission.READ_PHONE_NUMBERS) != PackageManager.PERMISSION_GRANTED
+                ) {
+                    add(Manifest.permission.READ_PHONE_NUMBERS)
+                }
             }
             if (ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED) {
                 add(Manifest.permission.ACCESS_FINE_LOCATION)
             }
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            if (!settings.hideMobileNotifications &&
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
                 ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
             ) {
                 add(Manifest.permission.POST_NOTIFICATIONS)
             }
         }.toTypedArray()
         if (perms.isNotEmpty()) {
+            askedPermPrefs.edit().apply {
+                perms.forEach { p -> putBoolean("asked_$p", true) }
+            }.apply()
             allRuntimePermissionsLauncher.launch(perms)
         } else {
+            viewModel.markPermissionsGrantedOnce()
             viewModel.refreshPermissions()
         }
     }
@@ -693,6 +713,7 @@ private fun DroidLinkAuthenticatedShell(
                             onToggleAlwaysOn = { viewModel.setKeepAlwaysOn(it) },
                             onRequestSinglePermission = { permission ->
                                 lastSinglePermission = permission
+                                askedPermPrefs.edit().putBoolean("asked_$permission", true).apply()
                                 singlePermissionLauncher.launch(permission)
                             },
                             onRequestAllPermissions = requestAllPermissions,
@@ -797,7 +818,12 @@ private fun DroidLinkAuthenticatedShell(
                             },
                             onLockEmiKioskNow = { viewModel.lockEmiKioskNow() },
                             onMarkEmiPaidAndUnlock = { viewModel.markEmiPaidAndUnlock() },
-                            onDetectImei = { viewModel.detectDeviceImei() }
+                            onDetectImei = { viewModel.detectDeviceImei() },
+                            onToggleSimWatch = { viewModel.toggleSimWatch(it) },
+                            onTrustCurrentSims = { viewModel.trustCurrentSimBaseline() },
+                            onClearSimAlerts = { viewModel.clearSimAlerts() },
+                            onStartSiren = { viewModel.startAntiTheftSiren() },
+                            onStopSiren = { viewModel.stopAntiTheftSiren() }
                         )
                     }
 
@@ -871,6 +897,7 @@ private fun DroidLinkAuthenticatedShell(
                             },
                             onToggleRequirePin = { viewModel.setRequirePin(it) },
                             onToggleAlwaysOn = { viewModel.setKeepAlwaysOn(it) },
+                            onToggleHideNotifications = { viewModel.setHideMobileNotifications(it) },
                             onToggleLanguage = { viewModel.toggleLanguage() },
                             onRequestPermissions = requestAllPermissions
                         )

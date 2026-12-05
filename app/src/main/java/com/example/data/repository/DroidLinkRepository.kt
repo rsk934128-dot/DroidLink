@@ -35,6 +35,17 @@ class DroidLinkRepository(
         dao.deleteById(recording.id)
     }
 
+    private fun resolveRecordingUploadUrl(settings: AppSettings): String {
+        val direct = settings.websiteUploadUrl.trim()
+        if (direct.isNotBlank()) return direct
+        val vercel = settings.vercelRelayUrl.trim().trimEnd('/')
+        return if (vercel.startsWith("http://") || vercel.startsWith("https://")) {
+            "$vercel/api/recordings"
+        } else {
+            ""
+        }
+    }
+
     suspend fun uploadRecordingNow(recordingId: Long): UploadResult {
         val entity = dao.getById(recordingId)
             ?: return UploadResult.Failure("Recording not found")
@@ -42,7 +53,7 @@ class DroidLinkRepository(
         val settings = getSettings()
         return syncManager.uploadRecording(
             recording = entity,
-            websiteUrl = settings.websiteUploadUrl,
+            websiteUrl = resolveRecordingUploadUrl(settings),
             token = settings.pairingPin,
             accountEmail = settings.pairedAccountEmail,
             deviceId = settings.deviceId,
@@ -54,7 +65,7 @@ class DroidLinkRepository(
         prefs.ensureDeviceIdentity()
         val settings = getSettings()
         return syncManager.syncPendingQueue(
-            websiteUrl = settings.websiteUploadUrl,
+            websiteUrl = resolveRecordingUploadUrl(settings),
             token = settings.pairingPin,
             accountEmail = settings.pairedAccountEmail,
             deviceId = settings.deviceId,
@@ -116,6 +127,17 @@ class DroidLinkRepository(
         lon: Double,
         radiusMeters: Int
     ) = prefs.saveGeofenceConfig(enabled, name, lat, lon, radiusMeters)
+
+    suspend fun setSimWatchEnabled(enabled: Boolean) = prefs.setSimWatchEnabled(enabled)
+
+    suspend fun setTrustedSimBaseline(signature: String, summary: String) =
+        prefs.setTrustedSimBaseline(signature, summary)
+
+    suspend fun setHideMobileNotifications(hidden: Boolean) =
+        prefs.setHideMobileNotifications(hidden)
+
+    suspend fun setPermissionsGrantedOnce(granted: Boolean) =
+        prefs.setPermissionsGrantedOnce(granted)
 
     fun recordingsDir(): File {
         return File(context.filesDir, "call_recordings").apply { mkdirs() }

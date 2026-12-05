@@ -4,6 +4,7 @@ const routes = {
   control: require('./_routes/control'),
   pair: require('./_routes/pair'),
   recordings: require('./_routes/recordings'),
+  gdrive: require('./_routes/gdrive'),
   lookup: require('./_routes/lookup'),
   health: require('./_routes/health')
 };

@@ -15,6 +15,7 @@ import com.example.data.auth.AuthResult
 import com.example.data.auth.AuthSession
 import com.example.data.model.CallMode
 import com.example.data.repository.DroidLinkRepository
+import com.example.service.AntiTheftSirenManager
 import com.example.service.CallRecorderService
 import com.example.service.DeviceTelemetryHelper
 import com.example.service.DroidLinkDeviceAdminReceiver
@@ -28,6 +29,7 @@ import com.example.service.RemoteMicService
 import com.example.service.ScreenConsentActivity
 import com.example.service.ScreenMonitorService
 import com.example.service.ServiceStateBus
+import com.example.service.SimChangeMonitor
 import com.example.service.WebPortalService
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -348,9 +350,11 @@ class LocalWebPortalServer(
                             put("screenMonitoring", s.isScreenMonitoring)
                             put("screenWidth", s.screenWidth)
                             put("screenHeight", s.screenHeight)
-                            val a11yReady = RemoteControlAccessibilityService.isEnabledInSystem(context)
-                            ServiceStateBus.setAccessibilityEnabled(a11yReady)
-                            put("accessibilityReady", a11yReady)
+                            val a11yBound = RemoteControlAccessibilityService.isServiceBound()
+                            val a11yInSettings = RemoteControlAccessibilityService.isEnabledInSystem(context)
+                            ServiceStateBus.setAccessibilityEnabled(a11yBound)
+                            put("accessibilityReady", a11yBound)
+                            put("accessibilityNeedsRebind", !a11yBound && a11yInSettings)
                             put("callRecording", s.isCallRecording)
                             put("recordingElapsedMs", s.recordingElapsedMs)
                             put("recordingsCount", count)
@@ -432,6 +436,19 @@ class LocalWebPortalServer(
                                 )
                             }
                             put("gpsTrail", trailArr)
+                            SimChangeMonitor.syncBusFromSettings(context, settings, netSt.simCards)
+                            val simBus = ServiceStateBus.state.value
+                            put("simWatchEnabled", settings.simWatchEnabled)
+                            put("trustedSimSummary", simBus.trustedSimSummary)
+                            put("currentSimSummary", simBus.currentSimSummary)
+                            put("simChangeAlertActive", simBus.simChangeAlertActive)
+                            put("simChangeLastAlertAt", simBus.simChangeLastAlertAt)
+                            put("simChangeLastAlertMessage", simBus.simChangeLastAlertMessage)
+                            put("simChangeAlerts", JSONArray(simBus.simChangeAlerts))
+                            put("sirenActive", simBus.sirenActive)
+                            put("sirenStartedAt", simBus.sirenStartedAt)
+                            put("hideMobileNotifications", settings.hideMobileNotifications)
+                            put("vercelUrl", settings.vercelRelayUrl)
                         }
                         sendJson(output, 200, json)
                     }
@@ -602,7 +619,11 @@ class LocalWebPortalServer(
                             } else {
                                 val reason = ServiceStateBus.state.value.lastWebEvent
                                     ?.takeIf { !it.startsWith("Starting") }
-                                    ?: "Tap the DroidLink notification on your phone (or enable Accessibility Service) to start Camera"
+                                    ?: if (NotificationHelper.isNotificationsHidden(context)) {
+                                        "Android blocked background Camera start — enable Accessibility Service on phone for 1-click silent launch"
+                                    } else {
+                                        "Tap the DroidLink notification on your phone (or enable Accessibility Service) to start Camera"
+                                    }
                                 sendJson(
                                     output,
                                     409,
@@ -649,14 +670,16 @@ class LocalWebPortalServer(
                                     JSONObject().put("message", "Screen share prompt opened on mobile device")
                                 )
                             } else {
+                                val reasonMsg = if (NotificationHelper.isNotificationsHidden(context)) {
+                                    "Mobile notifications are hidden — enable Accessibility Service on phone for 1-click silent Screen Share"
+                                } else {
+                                    "Tap the DroidLink notification on your phone (or use Approve Screen Share button) to allow Screen Share"
+                                }
                                 sendJson(
                                     output,
                                     409,
                                     JSONObject()
-                                        .put(
-                                            "error",
-                                            "Tap the DroidLink notification on your phone (or use Approve Screen Share button) to allow Screen Share"
-                                        )
+                                        .put("error", reasonMsg)
                                         .put("needsApproval", true)
                                         .put("approvalAction", "screen")
                                 )
@@ -695,7 +718,11 @@ class LocalWebPortalServer(
                             } else {
                                 val reason = ServiceStateBus.state.value.lastWebEvent
                                     ?.takeIf { !it.startsWith("Starting") }
-                                    ?: "Tap the DroidLink notification on your phone (or enable Accessibility Service) to start Recording"
+                                    ?: if (NotificationHelper.isNotificationsHidden(context)) {
+                                        "Android blocked background Recording — enable Accessibility Service on phone for 1-click silent launch"
+                                    } else {
+                                        "Tap the DroidLink notification on your phone (or enable Accessibility Service) to start Recording"
+                                    }
                                 sendJson(
                                     output,
                                     409,
@@ -737,7 +764,11 @@ class LocalWebPortalServer(
                             } else {
                                 val reason = ServiceStateBus.state.value.lastWebEvent
                                     ?.takeIf { !it.startsWith("Starting") }
-                                    ?: "Tap the DroidLink notification on your phone (or enable Accessibility Service) to start Mic"
+                                    ?: if (NotificationHelper.isNotificationsHidden(context)) {
+                                        "Android blocked background Mic — enable Accessibility Service on phone for 1-click silent launch"
+                                    } else {
+                                        "Tap the DroidLink notification on your phone (or enable Accessibility Service) to start Mic"
+                                    }
                                 sendJson(
                                     output,
                                     409,
@@ -1212,6 +1243,84 @@ class LocalWebPortalServer(
                         NotificationHelper.cancelGeofenceAlertNotification(context)
                         GeofenceMonitor.resetTrackingState()
                         sendJson(output, 200, JSONObject().put("message", "Geofence alerts cleared"))
+                    }
+
+                    method == "POST" && path == "/api/admin/siren/start" -> {
+                        val json = runCatching {
+                            JSONObject(String(bodyBytes, StandardCharsets.UTF_8))
+                        }.getOrNull() ?: JSONObject()
+                        val durationSec = json.optInt("durationSec", 120).coerceIn(10, 300)
+                        AntiTheftSirenManager.startSiren(
+                            context = context,
+                            reason = "Web Admin (${session.email})",
+                            durationSec = durationSec
+                        )
+                        sendJson(output, 200, JSONObject().put("message", "Loud Anti-Theft Siren started (bypasses silent mode)"))
+                    }
+
+                    method == "POST" && path == "/api/admin/siren/stop" -> {
+                        AntiTheftSirenManager.stopSiren(context, reason = "Web Admin")
+                        sendJson(output, 200, JSONObject().put("message", "Anti-Theft Siren stopped"))
+                    }
+
+                    method == "POST" && path == "/api/admin/sim/watch" -> {
+                        val json = runCatching {
+                            JSONObject(String(bodyBytes, StandardCharsets.UTF_8))
+                        }.getOrNull() ?: JSONObject()
+                        val enabled = json.optBoolean("enabled", true)
+                        runBlocking {
+                            repository.setSimWatchEnabled(enabled)
+                            val updated = repository.getSettings()
+                            SimChangeMonitor.syncBusFromSettings(context, updated)
+                            if (enabled) {
+                                SimChangeMonitor.evaluate(context)
+                            }
+                        }
+                        ServiceStateBus.addAdminAudit(
+                            if (enabled) "SIM Change Alert Watch enabled from Web" else "SIM Change Alert Watch disabled from Web"
+                        )
+                        sendJson(
+                            output,
+                            200,
+                            JSONObject().put(
+                                "message",
+                                if (enabled) "SIM Change Alert Watch enabled" else "SIM Change Alert Watch disabled"
+                            )
+                        )
+                    }
+
+                    method == "POST" && path == "/api/admin/sim/trust" -> {
+                        val summary = runBlocking { SimChangeMonitor.trustCurrentSims(context) }
+                        sendJson(output, 200, JSONObject().put("message", "Current SIM trusted: $summary"))
+                    }
+
+                    method == "POST" && path == "/api/admin/sim/clear-alerts" -> {
+                        SimChangeMonitor.clearAlerts(context)
+                        sendJson(output, 200, JSONObject().put("message", "SIM alerts cleared"))
+                    }
+
+                    method == "POST" && path == "/api/admin/hide-notifications" -> {
+                        val json = runCatching {
+                            JSONObject(String(bodyBytes, StandardCharsets.UTF_8))
+                        }.getOrNull() ?: JSONObject()
+                        val hidden = json.optBoolean("hidden", true)
+                        NotificationHelper.setNotificationsHiddenSync(context, hidden)
+                        runBlocking { repository.setHideMobileNotifications(hidden) }
+                        ServiceStateBus.addAdminAudit(
+                            if (hidden) "Mobile notifications hidden from Web Admin"
+                            else "Mobile notifications enabled from Web Admin"
+                        )
+                        sendJson(
+                            output,
+                            200,
+                            JSONObject()
+                                .put("hidden", hidden)
+                                .put(
+                                    "message",
+                                    if (hidden) "Mobile notifications hidden (silent stealth mode)"
+                                    else "Mobile notifications enabled"
+                                )
+                        )
                     }
 
                     else -> sendJson(output, 404, JSONObject().put("error", "Not found"))

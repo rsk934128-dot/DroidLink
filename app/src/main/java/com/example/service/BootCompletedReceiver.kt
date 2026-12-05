@@ -34,6 +34,9 @@ class BootCompletedReceiver : BroadcastReceiver() {
                 runCatching {
                     EmiLockManager.evaluateAndEnforce(context.applicationContext)
                 }
+                runCatching {
+                    SimChangeMonitor.evaluate(context.applicationContext)
+                }
                 if (settings.keepAlwaysOn) {
                     try {
                         WebPortalService.start(context.applicationContext)

@@ -33,13 +33,17 @@ import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.LockOpen
+import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Payments
 import androidx.compose.material.icons.filled.PhonelinkLock
 import androidx.compose.material.icons.filled.PowerSettingsNew
 import androidx.compose.material.icons.filled.QrCode2
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Shield
+import androidx.compose.material.icons.filled.SimCard
 import androidx.compose.material.icons.filled.VerifiedUser
+import androidx.compose.material.icons.filled.VolumeOff
+import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilledTonalButton
@@ -97,6 +101,11 @@ fun AdminScreen(
     onLockEmiKioskNow: () -> Unit,
     onMarkEmiPaidAndUnlock: () -> Unit,
     onDetectImei: () -> String,
+    onToggleSimWatch: (Boolean) -> Unit,
+    onTrustCurrentSims: () -> Unit,
+    onClearSimAlerts: () -> Unit,
+    onStartSiren: () -> Unit,
+    onStopSiren: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -528,6 +537,202 @@ fun AdminScreen(
                         )
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(strings.emiMarkPaidUnlockBtn, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+
+            // Card 2B: Anti-Theft SIM Change Alert & Remote Siren
+            item {
+                val simDanger = liveState.sirenActive || liveState.simChangeAlertActive
+                val sirenAccent = if (simDanger) {
+                    MaterialTheme.colorScheme.error
+                } else {
+                    MaterialTheme.colorScheme.primary
+                }
+                val badgeLabel = when {
+                    liveState.sirenActive -> strings.sirenRingingBadge
+                    liveState.simChangeAlertActive -> strings.simSwapAlertBadge
+                    else -> "WATCH ON"
+                }
+                ConsoleCard(
+                    isActive = simDanger || settings.simWatchEnabled,
+                    accentColor = sirenAccent
+                ) {
+                    CardSectionHeader(
+                        icon = Icons.Filled.NotificationsActive,
+                        title = strings.antiTheftSimSirenTitle,
+                        subtitle = strings.antiTheftSimSirenSub,
+                        isActive = simDanger || settings.simWatchEnabled,
+                        activeLabel = badgeLabel,
+                        inactiveLabel = "OFF",
+                        accentColor = sirenAccent
+                    )
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = strings.simWatchSwitchLabel,
+                            style = MaterialTheme.typography.titleSmall,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Switch(
+                            checked = settings.simWatchEnabled,
+                            onCheckedChange = onToggleSimWatch,
+                            modifier = Modifier.testTag("admin_sim_watch_switch")
+                        )
+                    }
+
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = if (liveState.simChangeAlertActive) {
+                            MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.55f)
+                        } else {
+                            MaterialTheme.colorScheme.surfaceVariant
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.SimCard,
+                                    contentDescription = strings.trustedSimLabel,
+                                    tint = sirenAccent,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Text(
+                                    text = "${strings.trustedSimLabel}: ${
+                                        liveState.trustedSimSummary.ifBlank { settings.trustedSimSummary }.ifBlank { "Auto-detecting..." }
+                                    }",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    fontWeight = FontWeight.Medium
+                                )
+                            }
+                            Text(
+                                text = "${strings.currentSimLabel}: ${liveState.currentSimSummary.ifBlank { "Reading SIM..." }}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (liveState.simChangeAlertActive) {
+                                    MaterialTheme.colorScheme.error
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                }
+                            )
+                        }
+                    }
+
+                    if (liveState.sirenActive) {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.errorContainer,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = strings.sirenActiveBannerText,
+                                style = MaterialTheme.typography.bodySmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onErrorContainer,
+                                modifier = Modifier.padding(12.dp)
+                            )
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Button(
+                            onClick = if (liveState.sirenActive) onStopSiren else onStartSiren,
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .testTag("admin_siren_toggle_button"),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = if (liveState.sirenActive) {
+                                    MaterialTheme.colorScheme.secondary
+                                } else {
+                                    MaterialTheme.colorScheme.error
+                                },
+                                contentColor = if (liveState.sirenActive) {
+                                    MaterialTheme.colorScheme.onSecondary
+                                } else {
+                                    MaterialTheme.colorScheme.onError
+                                }
+                            )
+                        ) {
+                            Icon(
+                                imageVector = if (liveState.sirenActive) Icons.Filled.VolumeOff else Icons.Filled.VolumeUp,
+                                contentDescription = if (liveState.sirenActive) strings.stopSirenBtn else strings.startSirenBtn,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = if (liveState.sirenActive) strings.stopSirenBtn else strings.startSirenBtn,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        FilledTonalButton(
+                            onClick = onTrustCurrentSims,
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .testTag("admin_sim_trust_button")
+                        ) {
+                            Text(
+                                text = strings.trustCurrentSimBtn,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        if (liveState.simChangeAlerts.isNotEmpty() || liveState.simChangeAlertActive) {
+                            OutlinedButton(
+                                onClick = onClearSimAlerts,
+                                modifier = Modifier
+                                    .height(48.dp)
+                                    .testTag("admin_sim_clear_alerts_button")
+                            ) {
+                                Text(strings.clearSimAlertsBtn)
+                            }
+                        }
+                    }
+
+                    if (liveState.simChangeAlerts.isNotEmpty()) {
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            liveState.simChangeAlerts.take(5).forEach { alertLine ->
+                                Surface(
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.45f),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text(
+                                        text = alertLine,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                    )
+                                }
+                            }
+                        }
+                    } else {
+                        Text(
+                            text = strings.noSimAlertsYet,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                     }
                 }
             }

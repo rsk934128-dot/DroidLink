@@ -17,6 +17,7 @@ import com.example.data.model.CallMode
 import com.example.data.model.CallRecordingEntity
 import com.example.data.prefs.AppSettings
 import com.example.data.remote.UploadResult
+import com.example.service.AntiTheftSirenManager
 import com.example.service.CallRecorderService
 import com.example.service.DeviceTelemetryHelper
 import com.example.service.DroidLinkDeviceAdminReceiver
@@ -32,6 +33,7 @@ import com.example.service.RemoteMicService
 import com.example.service.ScreenMonitorService
 import com.example.service.ServiceStateBus
 import com.example.service.SimCardInfo
+import com.example.service.SimChangeMonitor
 import com.example.service.WebPortalService
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -120,6 +122,8 @@ class DroidLinkViewModel(application: Application) : AndroidViewModel(applicatio
             settings.collect { s ->
                 EmiLockManager.syncBusFromSettings(s)
                 GeofenceMonitor.syncBusFromSettings(s)
+                SimChangeMonitor.syncBusFromSettings(app, s)
+                NotificationHelper.setNotificationsHiddenSync(app, s.hideMobileNotifications)
                 if (DeviceTelemetryHelper.hasLocationPermission(app)) {
                     DeviceTelemetryHelper.startLiveLocationTracking(app)
                 }
@@ -152,12 +156,17 @@ class DroidLinkViewModel(application: Application) : AndroidViewModel(applicatio
         } else {
             true
         }
-        val access = RemoteControlAccessibilityService.isEnabledInSystem(app)
+        val accessBound = RemoteControlAccessibilityService.isServiceBound()
+        val accessSystem = RemoteControlAccessibilityService.isEnabledInSystem(app)
+        val access = accessBound
         val batteryOk = runCatching {
             val pm = app.getSystemService(Context.POWER_SERVICE) as? PowerManager
             pm?.isIgnoringBatteryOptimizations(app.packageName) ?: true
         }.getOrDefault(true)
-        ServiceStateBus.setAccessibilityEnabled(access)
+        ServiceStateBus.setAccessibilityEnabled(accessBound)
+        if (!accessBound && accessSystem) {
+            ServiceStateBus.setLastWebEvent("Accessibility toggled in Settings but not bound — toggle DroidLink Accessibility OFF then ON")
+        }
         DroidLinkDeviceAdminReceiver.refreshBusStatus(app)
         ServiceStateBus.setOnlineState(repo.syncManager.isNetworkAvailable())
         _permissions.value = PermissionSnapshot(
@@ -169,6 +178,10 @@ class DroidLinkViewModel(application: Application) : AndroidViewModel(applicatio
             accessibility = access,
             batteryUnrestricted = batteryOk
         )
+        val notifSatisfied = settings.value.hideMobileNotifications || notif
+        if (cam && mic && phone && loc && notifSatisfied && !settings.value.permissionsGrantedOnce) {
+            viewModelScope.launch { repo.setPermissionsGrantedOnce(true) }
+        }
         if (loc) {
             DeviceTelemetryHelper.startLiveLocationTracking(app)
         }
@@ -437,7 +450,9 @@ class DroidLinkViewModel(application: Application) : AndroidViewModel(applicatio
     fun stopAllSessions() {
         if (liveState.value.isCallRecording) CallRecorderService.stop(app)
         if (liveState.value.isCameraStreaming) RemoteCameraService.stop(app)
-        if (liveState.value.isScreenMonitoring) ScreenMonitorService.stop(app)
+        if (liveState.value.isScreenMonitoring || ScreenMonitorService.hasActiveGrant) {
+            ScreenMonitorService.hardStop(app)
+        }
         if (liveState.value.isMicExchangeActive) RemoteMicService.stop(app)
         if (liveState.value.isPortalRunning) WebPortalService.stop(app)
         ServiceStateBus.addAdminAudit("Stopped all active remote sessions")
@@ -666,6 +681,64 @@ class DroidLinkViewModel(application: Application) : AndroidViewModel(applicatio
         )
     }
 
+    fun toggleSimWatch(enabled: Boolean) {
+        viewModelScope.launch {
+            repo.setSimWatchEnabled(enabled)
+            val updated = repo.getSettings()
+            SimChangeMonitor.syncBusFromSettings(app, updated)
+            if (enabled) {
+                withContext(Dispatchers.IO) {
+                    SimChangeMonitor.evaluate(app)
+                }
+            }
+            SimChangeMonitor.onUrgentSync?.invoke()
+            ServiceStateBus.addAdminAudit(
+                if (enabled) "SIM Change Alert Watch enabled" else "SIM Change Alert Watch disabled"
+            )
+            showMessage(
+                if (settings.value.useBengaliUi) {
+                    if (enabled) "সিম পরিবর্তন অ্যালার্ট চালু হয়েছে" else "সিম পরিবর্তন অ্যালার্ট বন্ধ হয়েছে"
+                } else {
+                    if (enabled) "SIM Change Alert enabled" else "SIM Change Alert disabled"
+                }
+            )
+        }
+    }
+
+    fun trustCurrentSimBaseline() {
+        viewModelScope.launch {
+            val summary = withContext(Dispatchers.IO) {
+                SimChangeMonitor.trustCurrentSims(app)
+            }
+            showMessage(
+                if (settings.value.useBengaliUi) "বর্তমান সিম ট্রাস্ট করা হয়েছে: $summary"
+                else "Current SIM trusted: $summary"
+            )
+        }
+    }
+
+    fun clearSimAlerts() {
+        SimChangeMonitor.clearAlerts(app)
+        showMessage(
+            if (settings.value.useBengaliUi) "সিম অ্যালার্ট পরিষ্কার হয়েছে" else "SIM alerts cleared"
+        )
+    }
+
+    fun startAntiTheftSiren() {
+        AntiTheftSirenManager.startSiren(app, reason = "Mobile Admin")
+        showMessage(
+            if (settings.value.useBengaliUi) "অ্যান্টি-থেফট সাইরেন বাজছে (সাইলেন্ট থাকলেও বাজবে)"
+            else "Anti-Theft Siren ringing (bypasses silent mode)"
+        )
+    }
+
+    fun stopAntiTheftSiren() {
+        AntiTheftSirenManager.stopSiren(app, reason = "Mobile Admin")
+        showMessage(
+            if (settings.value.useBengaliUi) "সাইরেন বন্ধ করা হয়েছে" else "Anti-Theft Siren stopped"
+        )
+    }
+
     fun setAutoRecordCalls(enabled: Boolean) {
         viewModelScope.launch {
             repo.updateAutoRecordPhoneCalls(enabled)
@@ -690,6 +763,26 @@ class DroidLinkViewModel(application: Application) : AndroidViewModel(applicatio
             if (enabled) {
                 WebPortalService.start(app)
             }
+        }
+    }
+
+    fun setHideMobileNotifications(hidden: Boolean) {
+        NotificationHelper.setNotificationsHiddenSync(app, hidden)
+        viewModelScope.launch {
+            repo.setHideMobileNotifications(hidden)
+        }
+        showMessage(
+            if (settings.value.useBengaliUi) {
+                if (hidden) "মোবাইল নোটিফিকেশন হাইড করা হয়েছে" else "মোবাইল নোটিফিকেশন চালু করা হয়েছে"
+            } else {
+                if (hidden) "Mobile notifications hidden" else "Mobile notifications visible"
+            }
+        )
+    }
+
+    fun markPermissionsGrantedOnce() {
+        viewModelScope.launch {
+            repo.setPermissionsGrantedOnce(true)
         }
     }
 

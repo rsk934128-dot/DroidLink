@@ -275,7 +275,9 @@ class CallRecorderService : Service() {
                     repo.updateRecording(updated)
 
                     val settings = repo.getSettings()
-                    if (settings.autoUploadAfterCall && settings.websiteUploadUrl.isNotBlank()) {
+                    if (settings.autoUploadAfterCall &&
+                        (settings.websiteUploadUrl.isNotBlank() || settings.vercelRelayUrl.isNotBlank())
+                    ) {
                         repo.uploadRecordingNow(entityId)
                     }
                 }

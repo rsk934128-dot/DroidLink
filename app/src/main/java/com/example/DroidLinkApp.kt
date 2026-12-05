@@ -57,14 +57,21 @@ class DroidLinkApp : Application() {
         phoneCallMonitor = PhoneCallMonitor(this, repository)
         webRtcHost = com.example.webrtc.WebRtcHostManager(this)
 
-        appScope.launch { repository.ensureDeviceIdentity() }
+        appScope.launch {
+            repository.ensureDeviceIdentity()
+            val s = repository.getSettings()
+            NotificationHelper.setNotificationsHiddenSync(this@DroidLinkApp, s.hideMobileNotifications)
+        }
+        ServiceStateBus.setHideMobileNotifications(NotificationHelper.isNotificationsHidden(this))
         ServiceStateBus.setOnlineState(syncManager.isNetworkAvailable())
 
         syncManager.registerNetworkAutoSync {
             ServiceStateBus.setOnlineState(true)
             appScope.launch {
                 val settings = repository.getSettings()
-                if (settings.autoUploadAfterCall && settings.websiteUploadUrl.isNotBlank()) {
+                if (settings.autoUploadAfterCall &&
+                    (settings.websiteUploadUrl.isNotBlank() || settings.vercelRelayUrl.isNotBlank())
+                ) {
                     repository.syncAllPending()
                 }
             }
