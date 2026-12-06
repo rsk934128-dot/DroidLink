@@ -66,7 +66,8 @@ data class PermissionSnapshot(
     val location: Boolean = false,
     val notifications: Boolean = true,
     val accessibility: Boolean = false,
-    val batteryUnrestricted: Boolean = false
+    val batteryUnrestricted: Boolean = false,
+    val autoRevokeExempt: Boolean = true
 )
 
 data class NetworkSearchState(
@@ -163,6 +164,11 @@ class DroidLinkViewModel(application: Application) : AndroidViewModel(applicatio
             val pm = app.getSystemService(Context.POWER_SERVICE) as? PowerManager
             pm?.isIgnoringBatteryOptimizations(app.packageName) ?: true
         }.getOrDefault(true)
+        val autoRevokeOk = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            runCatching { app.packageManager.isAutoRevokeWhitelisted }.getOrDefault(true)
+        } else {
+            true
+        }
         ServiceStateBus.setAccessibilityEnabled(accessBound)
         if (!accessBound && accessSystem) {
             ServiceStateBus.setLastWebEvent("Accessibility toggled in Settings but not bound — toggle DroidLink Accessibility OFF then ON")
@@ -176,8 +182,12 @@ class DroidLinkViewModel(application: Application) : AndroidViewModel(applicatio
             location = loc,
             notifications = notif,
             accessibility = access,
-            batteryUnrestricted = batteryOk
+            batteryUnrestricted = batteryOk,
+            autoRevokeExempt = autoRevokeOk
         )
+        if (ServiceStateBus.state.value.isAppInForeground && ServiceStateBus.state.value.isPortalRunning) {
+            WebPortalService.refreshPrivilegedCapabilities(app)
+        }
         val notifSatisfied = settings.value.hideMobileNotifications || notif
         if (cam && mic && phone && loc && notifSatisfied && !settings.value.permissionsGrantedOnce) {
             viewModelScope.launch { repo.setPermissionsGrantedOnce(true) }

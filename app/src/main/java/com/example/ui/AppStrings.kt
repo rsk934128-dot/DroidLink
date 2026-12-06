@@ -227,7 +227,13 @@ data class LocalizedText(
     val permScreenStandbyLabel: String,
     val allowOnceBtn: String,
     val armedReadyBadge: String,
-    val permNotifHiddenGranted: String
+    val permNotifHiddenGranted: String,
+    val colorOsRestrictedGuide: String,
+    val openDeveloperOptionsBtn: String,
+    val restrictedLockedBadge: String,
+    val restrictedUnlockedBadge: String,
+    val autoRevokeFixBtn: String,
+    val backgroundMediaArmedLabel: String
 )
 
 object AppStrings {
@@ -458,7 +464,13 @@ object AppStrings {
         permScreenStandbyLabel = "স্ক্রিন শেয়ার স্ট্যান্ডবাই (টাচ ছাড়া ওয়েব এক্সেস)",
         allowOnceBtn = "১-বার চালু",
         armedReadyBadge = "স্ট্যান্ডবাই রেডি",
-        permNotifHiddenGranted = "হাইড + চালু ✓"
+        permNotifHiddenGranted = "হাইড + চালু ✓",
+        colorOsRestrictedGuide = "OPPO / Realme / OnePlus (ColorOS) ফোনে 'DroidLink Remote Control' আবছা/হাইট হয়ে থাকলে এটি Android-এর Restricted Settings লক:\n১. আবছা/হাইট হয়ে থাকা 'DroidLink Remote Control' লেখার ওপরই একবার ট্যাপ করে OK দিন (এটি না করলে App Info-তে আনলক মেনু আসে না)।\n২. এরপর '২. App Info (আনলক)' → উপরে ডানে ⋮ (৩ ডট) → 'Allow restricted settings' অন করুন।\n৩. যদি ⋮-এ অপশন না আসে: নিচের 'Developer Options খুলুন' থেকে 'Disable permission monitoring' অন করুন বা ADB ১-কমান্ড চালান।",
+        openDeveloperOptionsBtn = "Developer Options খুলুন",
+        restrictedLockedBadge = "Restricted লক আছে",
+        restrictedUnlockedBadge = "Restricted আনলকড ✓",
+        autoRevokeFixBtn = "অটো-পারমিশন কাটা বন্ধ করুন",
+        backgroundMediaArmedLabel = "ব্যাকগ্রাউন্ড ক্যামেরা ও মাইক হোস্ট"
     )
 
     val english = LocalizedText(
@@ -688,7 +700,13 @@ object AppStrings {
         permScreenStandbyLabel = "Screen Share Standby (0-Touch Web Access)",
         allowOnceBtn = "Allow Once",
         armedReadyBadge = "STANDBY READY",
-        permNotifHiddenGranted = "HIDDEN ✓"
+        permNotifHiddenGranted = "HIDDEN ✓",
+        colorOsRestrictedGuide = "On OPPO / Realme / OnePlus (ColorOS), if 'DroidLink Remote Control' is greyed out in Downloaded apps, Android has locked Restricted Settings:\n1. Tap directly on the greyed-out 'DroidLink Remote Control' row once and tap OK (this triggers the unlock menu).\n2. Open '2. App Info (Unlock)' → top-right ⋮ → 'Allow restricted settings' and confirm PIN.\n3. If ⋮ is missing: open Developer Options → enable 'Disable permission monitoring', or run the 1-command ADB unlock below.",
+        openDeveloperOptionsBtn = "Open Developer Options",
+        restrictedLockedBadge = "Restricted: LOCKED",
+        restrictedUnlockedBadge = "Restricted: UNLOCKED ✓",
+        autoRevokeFixBtn = "Stop OS Auto-Revoking Permissions",
+        backgroundMediaArmedLabel = "Background Camera & Mic Host"
     )
 
     fun forLang(useBengali: Boolean): LocalizedText = if (useBengali) bengali else english

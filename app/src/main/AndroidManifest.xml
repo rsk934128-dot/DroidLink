@@ -107,7 +107,7 @@
         <service
             android:name=".service.WebPortalService"
             android:exported="false"
-            android:foregroundServiceType="specialUse|location">
+            android:foregroundServiceType="specialUse|location|camera|microphone">
             <property
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="Persistent local web console host service for user-consented remote camera, screen support, and call recording sync." />

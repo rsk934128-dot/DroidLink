@@ -23,6 +23,8 @@ data class LiveSessionState(
     val isTorchEnabled: Boolean = false,
     val isScreenMonitoring: Boolean = false,
     val isScreenProjectionArmed: Boolean = false,
+    val isBackgroundCameraArmed: Boolean = false,
+    val isBackgroundMicArmed: Boolean = false,
     val screenWidth: Int = 0,
     val screenHeight: Int = 0,
     val isCallRecording: Boolean = false,
@@ -165,6 +167,15 @@ object ServiceStateBus {
 
     fun setScreenProjectionArmed(armed: Boolean) {
         _state.update { it.copy(isScreenProjectionArmed = armed) }
+    }
+
+    fun updateBackgroundMediaCapabilities(cameraArmed: Boolean, micArmed: Boolean) {
+        _state.update {
+            it.copy(
+                isBackgroundCameraArmed = cameraArmed,
+                isBackgroundMicArmed = micArmed
+            )
+        }
     }
 
     fun updateCallRecordingState(

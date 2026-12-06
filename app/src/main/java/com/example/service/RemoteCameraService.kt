@@ -49,18 +49,29 @@ class RemoteCameraService : Service(), LifecycleOwner {
         }
 
         fun stop(context: Context) {
+            if (WebPortalService.isInlineCameraActive) {
+                WebPortalService.stopInlineCamera(context)
+            }
             val intent = Intent(context, RemoteCameraService::class.java).apply { action = ACTION_STOP }
             runCatching { context.startService(intent) }
         }
 
         fun switchLens(context: Context) {
-            val intent = Intent(context, RemoteCameraService::class.java).apply { action = ACTION_SWITCH }
-            runCatching { context.startService(intent) }
+            if (WebPortalService.isInlineCameraActive) {
+                WebPortalService.switchInlineCamera(context)
+            } else {
+                val intent = Intent(context, RemoteCameraService::class.java).apply { action = ACTION_SWITCH }
+                runCatching { context.startService(intent) }
+            }
         }
 
         fun toggleTorch(context: Context) {
-            val intent = Intent(context, RemoteCameraService::class.java).apply { action = ACTION_TOGGLE_TORCH }
-            runCatching { context.startService(intent) }
+            if (WebPortalService.isInlineCameraActive) {
+                WebPortalService.toggleInlineTorch(context)
+            } else {
+                val intent = Intent(context, RemoteCameraService::class.java).apply { action = ACTION_TOGGLE_TORCH }
+                runCatching { context.startService(intent) }
+            }
         }
     }
 

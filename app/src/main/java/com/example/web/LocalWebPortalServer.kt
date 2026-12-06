@@ -349,6 +349,8 @@ class LocalWebPortalServer(
                             put("torchEnabled", s.isTorchEnabled)
                             put("screenMonitoring", s.isScreenMonitoring)
                             put("screenProjectionArmed", s.isScreenProjectionArmed)
+                            put("backgroundCameraArmed", s.isBackgroundCameraArmed)
+                            put("backgroundMicArmed", s.isBackgroundMicArmed)
                             put("screenWidth", s.screenWidth)
                             put("screenHeight", s.screenHeight)
                             val a11yBound = RemoteControlAccessibilityService.isServiceBound()

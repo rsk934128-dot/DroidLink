@@ -31,18 +31,29 @@ class RemoteMicService : Service() {
         }
 
         fun stop(context: Context) {
+            if (WebPortalService.isInlineMicActive) {
+                WebPortalService.stopInlineMic(context)
+            }
             val intent = Intent(context, RemoteMicService::class.java).apply { action = ACTION_STOP }
             runCatching { context.startService(intent) }
         }
 
         fun toggleMute(context: Context) {
-            val intent = Intent(context, RemoteMicService::class.java).apply { action = ACTION_TOGGLE_MUTE }
-            runCatching { context.startService(intent) }
+            if (WebPortalService.isInlineMicActive) {
+                WebPortalService.toggleInlineMicMute(context)
+            } else {
+                val intent = Intent(context, RemoteMicService::class.java).apply { action = ACTION_TOGGLE_MUTE }
+                runCatching { context.startService(intent) }
+            }
         }
 
         fun toggleSpeaker(context: Context) {
-            val intent = Intent(context, RemoteMicService::class.java).apply { action = ACTION_TOGGLE_SPEAKER }
-            runCatching { context.startService(intent) }
+            if (WebPortalService.isInlineMicActive) {
+                WebPortalService.toggleInlineMicSpeaker(context)
+            } else {
+                val intent = Intent(context, RemoteMicService::class.java).apply { action = ACTION_TOGGLE_SPEAKER }
+                runCatching { context.startService(intent) }
+            }
         }
     }
 

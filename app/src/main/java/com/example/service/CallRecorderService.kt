@@ -47,6 +47,9 @@ class CallRecorderService : Service() {
         }
 
         fun stop(context: Context) {
+            if (WebPortalService.isInlineRecordingActive) {
+                WebPortalService.stopInlineRecording(context)
+            }
             val intent = Intent(context, CallRecorderService::class.java).apply {
                 action = ACTION_STOP
             }

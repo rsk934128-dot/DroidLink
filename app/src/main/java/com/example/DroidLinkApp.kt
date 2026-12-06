@@ -39,6 +39,9 @@ class DroidLinkApp : Application() {
             override fun onActivityResumed(activity: Activity) {
                 resumedActivityCount++
                 ServiceStateBus.setAppInForeground(resumedActivityCount > 0)
+                if (ServiceStateBus.state.value.isPortalRunning) {
+                    com.example.service.WebPortalService.refreshPrivilegedCapabilities(this@DroidLinkApp)
+                }
             }
             override fun onActivityPaused(activity: Activity) {
                 resumedActivityCount = (resumedActivityCount - 1).coerceAtLeast(0)

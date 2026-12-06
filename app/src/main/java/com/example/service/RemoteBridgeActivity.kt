@@ -130,13 +130,32 @@ class RemoteBridgeActivity : ComponentActivity() {
                 if (launched) return
             }
 
-            // 3. Direct BAL activity launch during recent unlock / OEM / foreground grace windows
-            val graceLaunched = runCatching {
-                appContext.startActivity(createIntent(appContext, action, callMode, phoneNumber))
-            }.isSuccess
-            if (graceLaunched) return
+            // 3. Running WebPortalService with foreground-acquired Camera/Mic FGS capability (0-touch even without Accessibility!)
+            when (action) {
+                ACTION_CAMERA -> {
+                    if (WebPortalService.hasCameraFgsCapability()) {
+                        WebPortalService.startInlineCamera(appContext)
+                        return
+                    }
+                }
+                ACTION_MIC -> {
+                    if (WebPortalService.hasMicFgsCapability()) {
+                        WebPortalService.startInlineMic(appContext)
+                        return
+                    }
+                }
+                ACTION_RECORDING -> {
+                    if (WebPortalService.hasMicFgsCapability()) {
+                        val mode = runCatching {
+                            CallMode.valueOf(callMode ?: CallMode.ONLINE_VOIP.name)
+                        }.getOrDefault(CallMode.ONLINE_VOIP)
+                        WebPortalService.startInlineRecording(appContext, mode, phoneNumber)
+                        return
+                    }
+                }
+            }
 
-            // 4. Final attempt: direct FGS start (works on Android <= 13 or active grace windows)
+            // 4. Final attempt: direct FGS start (triggers onBackgroundBlocked feedback if OS blocks)
             startDirectService(appContext, action, callMode, phoneNumber, fromBridge = false)
         }
 

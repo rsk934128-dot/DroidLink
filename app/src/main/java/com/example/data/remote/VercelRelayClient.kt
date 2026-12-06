@@ -123,6 +123,8 @@ class VercelRelayClient(
                         put("cameraLens", if (state.cameraLensFacing == 0) "FRONT" else "BACK")
                         put("screenMonitoring", state.isScreenMonitoring)
                         put("screenProjectionArmed", state.isScreenProjectionArmed)
+                        put("backgroundCameraArmed", state.isBackgroundCameraArmed)
+                        put("backgroundMicArmed", state.isBackgroundMicArmed)
                         val a11yBound = RemoteControlAccessibilityService.isServiceBound()
                         val a11yInSettings = RemoteControlAccessibilityService.isEnabledInSystem(context)
                         ServiceStateBus.setAccessibilityEnabled(a11yBound)

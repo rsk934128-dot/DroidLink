@@ -417,6 +417,11 @@ private fun DroidLinkAuthenticatedShell(
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
                 viewModel.refreshPermissions()
+                if (liveState.isPortalRunning) {
+                    com.example.service.WebPortalService.refreshPrivilegedCapabilities(context)
+                } else if (settings.keepAlwaysOn) {
+                    viewModel.startWebPortal()
+                }
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -441,6 +446,7 @@ private fun DroidLinkAuthenticatedShell(
         contract = ActivityResultContracts.RequestMultiplePermissions()
     ) { results ->
         viewModel.refreshPermissions()
+        com.example.service.WebPortalService.refreshPrivilegedCapabilities(context)
         val essentialPerms = setOf(
             Manifest.permission.CAMERA,
             Manifest.permission.RECORD_AUDIO,
@@ -468,6 +474,7 @@ private fun DroidLinkAuthenticatedShell(
         contract = ActivityResultContracts.RequestPermission()
     ) { granted ->
         viewModel.refreshPermissions()
+        com.example.service.WebPortalService.refreshPrivilegedCapabilities(context)
         val requested = lastSinglePermission
         if (!granted) {
             val permanentlyDenied = requested != null && activity != null &&

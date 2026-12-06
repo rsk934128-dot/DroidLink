@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import android.app.AppOpsManager
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.ComponentName
@@ -7,6 +8,8 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.BitmapFactory
 import android.net.Uri
+import android.os.Build
+import android.os.Process
 import android.provider.Settings
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.RepeatMode
@@ -324,6 +327,45 @@ fun openSecuritySettings(context: Context) {
     }
 }
 
+fun openDeveloperOrAboutSettings(context: Context) {
+    val devEnabled = runCatching {
+        Settings.Global.getInt(context.contentResolver, Settings.Global.DEVELOPMENT_SETTINGS_ENABLED, 0) == 1
+    }.getOrDefault(false)
+    val primary = Intent(
+        if (devEnabled) Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS
+        else Settings.ACTION_DEVICE_INFO_SETTINGS
+    ).apply {
+        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
+    }
+    runCatching { context.startActivity(primary) }.onFailure {
+        runCatching {
+            context.startActivity(
+                Intent(Settings.ACTION_SETTINGS).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
+                }
+            )
+        }
+    }
+}
+
+fun isRestrictedSettingLocked(context: Context): Boolean? {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return false
+    return runCatching {
+        val appOps = context.getSystemService(Context.APP_OPS_SERVICE) as? AppOpsManager ?: return null
+        @Suppress("DEPRECATION")
+        val mode = appOps.unsafeCheckOpNoThrow(
+            "android:access_restricted_settings",
+            Process.myUid(),
+            context.packageName
+        )
+        when (mode) {
+            AppOpsManager.MODE_ALLOWED -> false
+            AppOpsManager.MODE_ERRORED, AppOpsManager.MODE_IGNORED -> true
+            else -> null
+        }
+    }.getOrNull()
+}
+
 @Composable
 fun AccessibilityUnlockControls(
     strings: LocalizedText,
@@ -338,6 +380,13 @@ fun AccessibilityUnlockControls(
         !RemoteControlAccessibilityService.isServiceBound() &&
             RemoteControlAccessibilityService.isEnabledInSystem(context)
     }
+    val restrictedLocked = remember(RemoteControlAccessibilityService.instance, strings) {
+        isRestrictedSettingLocked(context)
+    }
+    val isColorOsFamily = remember {
+        val vendor = "${Build.MANUFACTURER} ${Build.BRAND}".lowercase()
+        vendor.contains("oppo") || vendor.contains("realme") || vendor.contains("oneplus")
+    }
     var showGuideDialog by remember { mutableStateOf(false) }
     var copiedCmd by remember { mutableStateOf(false) }
     val componentShort = remember(context) {
@@ -345,6 +394,7 @@ fun AccessibilityUnlockControls(
     }
     val adbUnlockCmd = remember(context, componentShort) {
         "adb shell appops set ${context.packageName} ACCESS_RESTRICTED_SETTINGS allow && " +
+            "adb shell appops set ${context.packageName} PROJECT_MEDIA allow && " +
             "adb shell settings put secure enabled_accessibility_services $componentShort && " +
             "adb shell settings put secure accessibility_enabled 1"
     }
@@ -379,6 +429,13 @@ fun AccessibilityUnlockControls(
                         color = MaterialTheme.colorScheme.onSurface
                     )
                 }
+                if (restrictedLocked != null) {
+                    StatusPill(
+                        text = if (restrictedLocked) strings.restrictedLockedBadge else strings.restrictedUnlockedBadge,
+                        active = !restrictedLocked,
+                        accentColor = if (restrictedLocked) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.primary
+                    )
+                }
                 if (enabledInSettingsButUnbound) {
                     Text(
                         text = strings.accessibilityRebindHint,
@@ -388,7 +445,7 @@ fun AccessibilityUnlockControls(
                     )
                 }
                 Text(
-                    text = strings.restrictedGuideSteps,
+                    text = if (isColorOsFamily) strings.colorOsRestrictedGuide else strings.restrictedGuideSteps,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -456,7 +513,7 @@ fun AccessibilityUnlockControls(
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(
-                        text = strings.restrictedGuideSteps,
+                        text = if (isColorOsFamily) strings.colorOsRestrictedGuide else strings.restrictedGuideSteps,
                         style = MaterialTheme.typography.bodyMedium
                     )
                     Text(
@@ -474,6 +531,17 @@ fun AccessibilityUnlockControls(
                             .height(48.dp)
                     ) {
                         Text(strings.openSecuritySettingsBtn)
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            showGuideDialog = false
+                            openDeveloperOrAboutSettings(context)
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                    ) {
+                        Text(strings.openDeveloperOptionsBtn)
                     }
                     Surface(
                         shape = RoundedCornerShape(10.dp),

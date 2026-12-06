@@ -89,7 +89,12 @@ class PhoneCallMonitor(
                 TelephonyManager.CALL_STATE_OFFHOOK -> {
                     if (hasAudioPerm && !ServiceStateBus.state.value.isCallRecording) {
                         activeCallStartedByMonitor = true
-                        CallRecorderService.start(context, CallMode.OFFLINE_GSM, phoneNumber)
+                        RemoteBridgeActivity.launchViaBridgeOrDirect(
+                            context = context,
+                            action = RemoteBridgeActivity.ACTION_RECORDING,
+                            callMode = CallMode.OFFLINE_GSM.name,
+                            phoneNumber = phoneNumber
+                        )
                     }
                 }
                 TelephonyManager.CALL_STATE_IDLE -> {
