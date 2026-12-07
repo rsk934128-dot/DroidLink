@@ -32,6 +32,7 @@ import androidx.compose.material.icons.filled.BatteryChargingFull
 import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.Cast
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.LocationOn
@@ -43,6 +44,7 @@ import androidx.compose.material.icons.filled.QrCode2
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.TouchApp
+import androidx.compose.material.icons.filled.UploadFile
 import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -54,6 +56,10 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -88,9 +94,13 @@ fun DashboardScreen(
     onToggleAutoUpload: (Boolean) -> Unit,
     onStopAllSessions: () -> Unit,
     onCopiedMessage: (String) -> Unit,
+    onGrantFileManagerFolder: () -> Unit = {},
+    onGrantFileManagerFiles: () -> Unit = {},
+    fileManagerRefreshNonce: Int = 0,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    var showFileManagerDialog by remember { mutableStateOf(false) }
     val remoteSessionActive = liveState.isCallRecording ||
         liveState.isCameraStreaming ||
         liveState.isScreenMonitoring ||
@@ -279,6 +289,122 @@ fun DashboardScreen(
                             }
                         }
                     )
+
+                    // Play-Compliant Storage Access Framework Folder Grant for Remote File Manager
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.FolderOpen,
+                                        contentDescription = strings.permFileManagerLabel,
+                                        tint = if (permissions.fileManagerGranted) MaterialTheme.colorScheme.primary
+                                        else MaterialTheme.colorScheme.tertiary
+                                    )
+                                    Text(
+                                        text = strings.permFileManagerLabel,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                Spacer(modifier = Modifier.width(8.dp))
+                                StatusPill(
+                                    text = if (permissions.fileManagerGranted) {
+                                        "${strings.granted} (${permissions.fileManagerFoldersCount})"
+                                    } else {
+                                        strings.missing
+                                    },
+                                    active = permissions.fileManagerGranted,
+                                    accentColor = if (permissions.fileManagerGranted) MaterialTheme.colorScheme.primary
+                                    else MaterialTheme.colorScheme.tertiary
+                                )
+                            }
+                            Text(
+                                text = strings.permFileManagerGuide,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                FilledTonalButton(
+                                    onClick = onGrantFileManagerFolder,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(48.dp)
+                                        .testTag("perm_file_manager_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.FolderOpen,
+                                        contentDescription = strings.permFileManagerLabel,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(
+                                        text = if (permissions.fileManagerGranted) strings.permFileManagerAddMoreBtn
+                                        else strings.permFileManagerGrantBtn,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                OutlinedButton(
+                                    onClick = onGrantFileManagerFiles,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(48.dp)
+                                        .testTag("perm_file_manager_files_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.UploadFile,
+                                        contentDescription = strings.permFileManagerSelectFilesBtn,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(
+                                        text = strings.permFileManagerSelectFilesBtn,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                            Button(
+                                onClick = { showFileManagerDialog = true },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(48.dp)
+                                    .testTag("perm_open_file_manager_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.FolderOpen,
+                                    contentDescription = strings.permFileManagerOpenBtn,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = strings.permFileManagerOpenBtn,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
 
                     // Accessibility Permission + Android 13+ Restricted Setting Unlock
                     Surface(
@@ -816,9 +942,27 @@ fun DashboardScreen(
                         activeOnWeb = liveState.isCallRecording,
                         strings = strings
                     )
+                    RemoteProgramStatusRow(
+                        icon = Icons.Filled.FolderOpen,
+                        title = strings.permFileManagerLabel,
+                        ready = permissions.fileManagerGranted,
+                        activeOnWeb = permissions.fileManagerGranted && liveState.isPortalRunning,
+                        strings = strings
+                    )
                 }
             }
         }
+    }
+
+    if (showFileManagerDialog) {
+        FileManagerDialog(
+            useBengali = settings.useBengaliUi,
+            refreshNonce = fileManagerRefreshNonce,
+            onDismiss = { showFileManagerDialog = false },
+            onGrantFolder = onGrantFileManagerFolder,
+            onGrantFiles = onGrantFileManagerFiles,
+            onMessage = onCopiedMessage
+        )
     }
 }
 

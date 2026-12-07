@@ -22,8 +22,10 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CloudDone
+import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.Email
 import androidx.compose.material.icons.filled.Language
+import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Login
 import androidx.compose.material.icons.filled.PersonAdd
@@ -34,6 +36,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -75,9 +78,11 @@ import com.example.data.auth.onGoogleSignInClicked
 @Composable
 fun AuthScreen(
     useBengali: Boolean,
+    useDarkTheme: Boolean = true,
     savedVercelUrl: String = "",
     savedEmail: String = "",
     onToggleLanguage: () -> Unit,
+    onToggleTheme: () -> Unit = {},
     onAuthSuccess: () -> Unit,
     onGmailPasswordSubmit: (
         email: String,
@@ -173,8 +178,20 @@ fun AuthScreen(
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.End
+                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
+                    FilledTonalIconButton(
+                        onClick = onToggleTheme,
+                        modifier = Modifier
+                            .size(48.dp)
+                            .testTag("auth_theme_toggle")
+                    ) {
+                        Icon(
+                            imageVector = if (useDarkTheme) Icons.Filled.LightMode else Icons.Filled.DarkMode,
+                            contentDescription = if (useBengali) "লাইট বা ডার্ক থিম পরিবর্তন করুন" else "Toggle Light / Dark theme"
+                        )
+                    }
                     FilledTonalButton(
                         onClick = onToggleLanguage,
                         modifier = Modifier

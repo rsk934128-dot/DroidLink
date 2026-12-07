@@ -27,6 +27,7 @@ data class AppSettings(
     val autoRecordPhoneCalls: Boolean = false,
     val autoUploadAfterCall: Boolean = true,
     val useBengaliUi: Boolean = true,
+    val useDarkTheme: Boolean = true,
     val requirePinForWebControl: Boolean = true,
     val keepAlwaysOn: Boolean = true,
     val pairedAccountEmail: String = "",
@@ -67,6 +68,7 @@ class SettingsPreferences(private val context: Context) {
         val AUTO_RECORD_PHONE_CALLS = booleanPreferencesKey("auto_record_phone_calls")
         val AUTO_UPLOAD_AFTER_CALL = booleanPreferencesKey("auto_upload_after_call")
         val USE_BENGALI_UI = booleanPreferencesKey("use_bengali_ui")
+        val USE_DARK_THEME = booleanPreferencesKey("use_dark_theme")
         val REQUIRE_PIN_WEB_CONTROL = booleanPreferencesKey("require_pin_web_control")
         val KEEP_ALWAYS_ON = booleanPreferencesKey("keep_always_on")
         val PAIRED_ACCOUNT_EMAIL = stringPreferencesKey("paired_account_email")
@@ -122,6 +124,7 @@ class SettingsPreferences(private val context: Context) {
             autoRecordPhoneCalls = prefs[Keys.AUTO_RECORD_PHONE_CALLS] ?: false,
             autoUploadAfterCall = prefs[Keys.AUTO_UPLOAD_AFTER_CALL] ?: true,
             useBengaliUi = prefs[Keys.USE_BENGALI_UI] ?: true,
+            useDarkTheme = prefs[Keys.USE_DARK_THEME] ?: true,
             requirePinForWebControl = prefs[Keys.REQUIRE_PIN_WEB_CONTROL] ?: true,
             keepAlwaysOn = prefs[Keys.KEEP_ALWAYS_ON] ?: true,
             pairedAccountEmail = prefs[Keys.PAIRED_ACCOUNT_EMAIL] ?: "",
@@ -201,6 +204,10 @@ class SettingsPreferences(private val context: Context) {
 
     suspend fun setUseBengaliUi(useBengali: Boolean) {
         context.dataStore.edit { it[Keys.USE_BENGALI_UI] = useBengali }
+    }
+
+    suspend fun setUseDarkTheme(darkTheme: Boolean) {
+        context.dataStore.edit { it[Keys.USE_DARK_THEME] = darkTheme }
     }
 
     suspend fun setRequirePinForWebControl(required: Boolean) {

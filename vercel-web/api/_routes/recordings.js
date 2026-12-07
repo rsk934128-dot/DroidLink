@@ -2,7 +2,9 @@ const crypto = require('crypto');
 const {
   getJson,
   setJson,
+  deleteJson,
   requireUser,
+  readJsonBody,
   readRawBody,
   normalizeEmail,
   isKvEnabled
@@ -12,6 +14,27 @@ const {
   isValidDriveId,
   uploadRecordingBufferToDrive
 } = require('../_lib/gdrive');
+
+function normalizeTagList(rawTags) {
+  if (!Array.isArray(rawTags)) return [];
+  const seen = new Set();
+  const clean = [];
+  for (const raw of rawTags) {
+    if (typeof raw !== 'string') continue;
+    const tag = raw
+      .replace(/[\u0000-\u001F\u007F]/g, '')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .slice(0, 32);
+    if (!tag) continue;
+    const key = tag.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    clean.push(tag);
+    if (clean.length >= 12) break;
+  }
+  return clean;
+}
 
 function parseMultipart(buffer, contentType) {
   const match = /boundary=([^;]+)/i.exec(contentType || '');
@@ -144,10 +167,22 @@ module.exports = async function handler(req, res) {
     }
 
     const recId = String(meta.id || crypto.randomUUID());
+    const gpsLat = typeof meta.gpsLat === 'number' && Number.isFinite(meta.gpsLat) ? meta.gpsLat : null;
+    const gpsLon = typeof meta.gpsLon === 'number' && Number.isFinite(meta.gpsLon) ? meta.gpsLon : null;
+    const gpsAccuracyMeters = typeof meta.gpsAccuracyMeters === 'number' && Number.isFinite(meta.gpsAccuracyMeters)
+      ? meta.gpsAccuracyMeters
+      : null;
     const entry = {
       id: recId,
       title: meta.title || 'Call Recording',
       phoneNumber: meta.phoneNumber || '',
+      localPhoneNumber: String(meta.localPhoneNumber || '').slice(0, 160),
+      gpsLat,
+      gpsLon,
+      gpsAccuracyMeters,
+      gpsProvider: String(meta.gpsProvider || '').slice(0, 24),
+      locationLabel: String(meta.locationLabel || '').slice(0, 160),
+      capturedAtLocationMs: Number(meta.capturedAtLocationMs || 0),
       callMode: meta.callMode || 'OFFLINE_GSM',
       durationMs: Number(meta.durationMs || 0),
       fileSizeBytes: audioBuf ? audioBuf.length : Number(meta.fileSizeBytes || 0),
@@ -171,6 +206,10 @@ module.exports = async function handler(req, res) {
     }
 
     const existing = (await getJson(`recs:${email}`)) || [];
+    const prevEntry = existing.find((x) => String(x.id) === recId);
+    entry.tags = Array.isArray(meta.tags)
+      ? normalizeTagList(meta.tags)
+      : (Array.isArray(prevEntry?.tags) ? normalizeTagList(prevEntry.tags) : []);
     const updated = [entry, ...existing.filter((x) => String(x.id) !== recId)].slice(0, 40);
     await setJson(`recs:${email}`, updated, 60 * 60 * 24 * 7);
 
@@ -184,6 +223,63 @@ module.exports = async function handler(req, res) {
       driveWebViewLink: entry.driveWebViewLink || '',
       url: `${proto}://${host}/api/recordings?action=audio&id=${encodeURIComponent(recId)}`
     });
+  }
+
+  if (req.method === 'DELETE' || (req.method === 'POST' && action === 'delete')) {
+    const session = requireUser(req);
+    if (!session) {
+      return res.status(401).json({ error: 'Authentication required' });
+    }
+    const authHeader = String(req.headers.authorization || '').toLowerCase();
+    if (!authHeader.startsWith('bearer ') && req.headers['x-requested-with'] !== 'DroidLink') {
+      return res.status(403).json({ error: 'Missing required request header' });
+    }
+    const body = req.method === 'POST' ? await readJsonBody(req) : {};
+    const recId = String(req.query?.id || body?.id || '').trim();
+    if (!recId || recId.length > 128 || /[\s\r\n]/.test(recId)) {
+      return res.status(400).json({ error: 'Invalid recording id' });
+    }
+
+    const existing = (await getJson(`recs:${session.email}`)) || [];
+    const target = existing.find((x) => String(x.id) === recId);
+    if (!target) {
+      return res.status(404).json({ error: 'Recording not found' });
+    }
+
+    const updated = existing.filter((x) => String(x.id) !== recId);
+    await setJson(`recs:${session.email}`, updated, 60 * 60 * 24 * 7);
+    await deleteJson(`audio:${session.email}:${recId}`);
+    return res.status(200).json({ ok: true, deletedId: recId, remainingCount: updated.length });
+  }
+
+  if (req.method === 'PATCH' || (req.method === 'POST' && action === 'tags')) {
+    const session = requireUser(req);
+    if (!session) {
+      return res.status(401).json({ error: 'Authentication required' });
+    }
+    const authHeader = String(req.headers.authorization || '').toLowerCase();
+    if (!authHeader.startsWith('bearer ') && req.headers['x-requested-with'] !== 'DroidLink') {
+      return res.status(403).json({ error: 'Missing required request header' });
+    }
+    const body = await readJsonBody(req);
+    const recId = String(req.query?.id || body?.id || '').trim();
+    if (!recId || recId.length > 128 || /[\s\r\n]/.test(recId)) {
+      return res.status(400).json({ error: 'Invalid recording id' });
+    }
+    if (!Array.isArray(body?.tags)) {
+      return res.status(400).json({ error: 'Invalid tags payload' });
+    }
+
+    const existing = (await getJson(`recs:${session.email}`)) || [];
+    const idx = existing.findIndex((x) => String(x.id) === recId);
+    if (idx === -1) {
+      return res.status(404).json({ error: 'Recording not found' });
+    }
+
+    const normalizedTags = normalizeTagList(body.tags);
+    const updated = existing.map((item, i) => (i === idx ? { ...item, tags: normalizedTags } : item));
+    await setJson(`recs:${session.email}`, updated, 60 * 60 * 24 * 7);
+    return res.status(200).json({ ok: true, id: recId, tags: normalizedTags });
   }
 
   return res.status(405).json({ error: 'Method not allowed' });

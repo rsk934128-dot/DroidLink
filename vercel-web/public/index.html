@@ -26,40 +26,87 @@
       --card: #19253f;
       --border: #253554;
       --emerald: #00e5a3;
+      --emerald-strong: #00bf88;
+      --emerald-ink: #04281d;
       --emerald-dim: rgba(0, 229, 163, 0.14);
+      --emerald-border: rgba(0, 229, 163, 0.42);
       --cyan: #38bdf8;
       --cyan-dim: rgba(56, 189, 248, 0.14);
+      --cyan-border: rgba(56, 189, 248, 0.42);
       --rose: #fb7185;
       --rose-dim: rgba(251, 113, 133, 0.15);
+      --rose-border: rgba(251, 113, 133, 0.48);
+      --amber: #f59e0b;
+      --amber-dim: rgba(245, 158, 11, 0.16);
+      --amber-border: rgba(245, 158, 11, 0.48);
       --text: #f1f5f9;
       --muted: #94a3b8;
+      --topbar-bg: rgba(11, 16, 29, 0.9);
+      --overlay-bg: rgba(5, 8, 17, 0.95);
+      --input-bg: #070b14;
+      --warn-ink: #fde68a;
+      --danger-ink: #fecaca;
+      --info-ink: #bae6fd;
+      --shadow-card: none;
       --radius: 16px;
+    }
+    :root[data-theme="light"] {
+      --bg: #f4f7fb;
+      --bg-elevated: #eaf0f8;
+      --surface: #ffffff;
+      --card: #f8fafd;
+      --border: #cbd5e1;
+      --emerald: #008f66;
+      --emerald-strong: #007553;
+      --emerald-ink: #ffffff;
+      --emerald-dim: rgba(0, 143, 102, 0.12);
+      --emerald-border: rgba(0, 143, 102, 0.38);
+      --cyan: #0284c7;
+      --cyan-dim: rgba(2, 132, 199, 0.12);
+      --cyan-border: rgba(2, 132, 199, 0.36);
+      --rose: #e11d48;
+      --rose-dim: rgba(225, 29, 72, 0.11);
+      --rose-border: rgba(225, 29, 72, 0.42);
+      --amber: #d97706;
+      --amber-dim: rgba(217, 119, 6, 0.14);
+      --amber-border: rgba(217, 119, 6, 0.45);
+      --text: #0f172a;
+      --muted: #475569;
+      --topbar-bg: rgba(255, 255, 255, 0.90);
+      --overlay-bg: rgba(241, 245, 249, 0.90);
+      --input-bg: #ffffff;
+      --warn-ink: #92400e;
+      --danger-ink: #991b1b;
+      --info-ink: #075985;
+      --shadow-card: 0 2px 10px rgba(15, 23, 42, 0.05);
     }
     * { box-sizing: border-box; margin: 0; padding: 0; }
     body {
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Noto Sans Bengali", sans-serif;
       background:
-        radial-gradient(circle at 12% 10%, rgba(0, 229, 163, 0.08), transparent 36%),
-        radial-gradient(circle at 88% 15%, rgba(56, 189, 248, 0.10), transparent 38%),
+        radial-gradient(circle at 12% 10%, var(--emerald-dim), transparent 36%),
+        radial-gradient(circle at 88% 15%, var(--cyan-dim), transparent 38%),
         var(--bg);
       color: var(--text);
       min-height: 100vh;
       display: flex;
       flex-direction: column;
+      transition: background-color 0.2s ease, color 0.15s ease;
     }
     .topbar {
       position: sticky; top: 0; z-index: 30;
       backdrop-filter: blur(14px);
-      background: rgba(11, 16, 29, 0.9);
+      background: var(--topbar-bg);
       border-bottom: 1px solid var(--border);
       padding: 12px 24px;
       display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px;
+      transition: background-color 0.2s ease, border-color 0.2s ease;
     }
     .brand { display: flex; align-items: center; gap: 12px; }
     .brand-logo {
       width: 42px; height: 42px; border-radius: 12px;
-      border: 1px solid rgba(0, 229, 163, 0.45);
-      box-shadow: 0 0 16px rgba(0, 229, 163, 0.2);
+      border: 1px solid var(--emerald-border);
+      box-shadow: 0 0 16px var(--emerald-dim);
       overflow: hidden; flex-shrink: 0; background: #0b1220;
     }
     .brand-logo img { width: 100%; height: 100%; object-fit: cover; display: block; }
@@ -71,22 +118,40 @@
       padding: 6px 12px; border-radius: 999px; font-size: 0.78rem; font-weight: 600;
       background: var(--surface); border: 1px solid var(--border); color: var(--muted);
     }
-    .pill.live { background: var(--emerald-dim); border-color: rgba(0, 229, 163, 0.4); color: var(--emerald); }
-    .pill.cyan { background: var(--cyan-dim); border-color: rgba(56, 189, 248, 0.4); color: var(--cyan); }
+    .pill.live { background: var(--emerald-dim); border-color: var(--emerald-border); color: var(--emerald); }
+    .pill.cyan { background: var(--cyan-dim); border-color: var(--cyan-border); color: var(--cyan); }
+    .pill.sig-excellent { background: var(--emerald-dim); border-color: var(--emerald-border); color: var(--emerald); }
+    .pill.sig-good { background: var(--cyan-dim); border-color: var(--cyan-border); color: var(--cyan); }
+    .pill.sig-fair { background: var(--amber-dim); border-color: var(--amber-border); color: var(--warn-ink); }
+    .pill.sig-poor { background: var(--rose-dim); border-color: var(--rose-border); color: var(--danger-ink); }
+    .signal-bars { display: inline-flex; align-items: flex-end; gap: 2px; height: 13px; flex-shrink: 0; }
+    .sig-bar { width: 3px; border-radius: 1.5px; background: currentColor; opacity: 0.24; transition: opacity 0.2s ease, background-color 0.2s ease; }
+    .sig-bar.s1 { height: 4px; }
+    .sig-bar.s2 { height: 7px; }
+    .sig-bar.s3 { height: 10px; }
+    .sig-bar.s4 { height: 13px; }
+    .signal-bars[data-bars="1"] .s1,
+    .signal-bars[data-bars="2"] .s1, .signal-bars[data-bars="2"] .s2,
+    .signal-bars[data-bars="3"] .s1, .signal-bars[data-bars="3"] .s2, .signal-bars[data-bars="3"] .s3,
+    .signal-bars[data-bars="4"] .s1, .signal-bars[data-bars="4"] .s2, .signal-bars[data-bars="4"] .s3, .signal-bars[data-bars="4"] .s4 {
+      opacity: 1;
+    }
     .dot { width: 7px; height: 7px; border-radius: 50%; background: currentColor; box-shadow: 0 0 8px currentColor; }
 
-    input[type="password"], input[type="text"], input[type="email"], input[type="search"] {
-      background: var(--bg); color: var(--text); border: 1px solid var(--border);
+    input[type="password"], input[type="text"], input[type="email"], input[type="search"], input[type="number"], select.filter-select {
+      background: var(--input-bg); color: var(--text); border: 1px solid var(--border);
       border-radius: 10px; padding: 10px 12px; font-size: 0.92rem; outline: none; width: 100%;
     }
-    input:focus { border-color: var(--cyan); }
+    select.filter-select { width: auto; min-width: 195px; cursor: pointer; }
+    input:focus, select.filter-select:focus { border-color: var(--cyan); }
     button {
       background: var(--card); color: var(--text); border: 1px solid var(--border);
       border-radius: 10px; padding: 9px 14px; font-weight: 600; font-size: 0.85rem; cursor: pointer;
+      transition: transform 0.12s ease, border-color 0.15s ease, background-color 0.2s ease, color 0.15s ease;
     }
     button:hover { border-color: var(--cyan); }
-    button.primary { background: linear-gradient(135deg, var(--emerald), #00bf88); color: #04281d; border: none; }
-    button.cyan-btn { background: var(--cyan-dim); border-color: rgba(56, 189, 248, 0.42); color: var(--cyan); }
+    button.primary { background: linear-gradient(135deg, var(--emerald), var(--emerald-strong)); color: var(--emerald-ink); border: none; }
+    button.cyan-btn { background: var(--cyan-dim); border-color: var(--cyan-border); color: var(--cyan); }
     button.danger { background: var(--rose-dim); border-color: rgba(251, 113, 133, 0.45); color: var(--rose); }
 
     .shell {
@@ -124,24 +189,27 @@
       font-weight: 700; font-size: 0.82rem; cursor: pointer;
     }
     a.action-link.primary {
-      background: linear-gradient(135deg, var(--emerald), #00bf88);
-      color: #04281d; border: none;
+      background: linear-gradient(135deg, var(--emerald), var(--emerald-strong));
+      color: var(--emerald-ink); border: none;
     }
     .sidebar {
       background: var(--bg-elevated); border: 1px solid var(--border);
       border-radius: var(--radius); padding: 12px; display: flex; flex-direction: column; gap: 8px; height: fit-content;
+      box-shadow: var(--shadow-card);
     }
     .nav-btn {
       width: 100%; text-align: left; padding: 12px 14px; border-radius: 12px;
       background: transparent; border: 1px solid transparent; color: var(--muted); font-size: 0.92rem; white-space: nowrap;
     }
-    .nav-btn.active { background: var(--emerald-dim); border-color: rgba(0, 229, 163, 0.35); color: var(--emerald); }
+    .nav-btn.active { background: var(--emerald-dim); border-color: var(--emerald-border); color: var(--emerald); }
 
     .tab-pane { display: none; flex-direction: column; gap: 18px; }
     .tab-pane.active { display: flex; }
     .card {
       background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius);
       padding: 18px; display: flex; flex-direction: column; gap: 14px;
+      box-shadow: var(--shadow-card);
+      transition: background-color 0.2s ease, border-color 0.2s ease;
     }
     .card-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
     .card-title { font-size: 1.05rem; font-weight: 700; }
@@ -177,7 +245,109 @@
       display: flex; flex-direction: column; gap: 10px;
     }
     .rec-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .search-wrap { position: relative; display: flex; align-items: center; flex: 1; min-width: 210px; }
+    .search-wrap input[type="search"] { width: 100%; padding-right: 36px; }
+    .search-clear-btn {
+      position: absolute; right: 6px; background: transparent; border: none;
+      color: var(--muted); padding: 4px 8px; font-size: 0.9rem; line-height: 1;
+      cursor: pointer; border-radius: 8px;
+    }
+    .search-clear-btn:hover { color: var(--text); background: rgba(255,255,255,0.08); transform: none; }
+    .tag-filter-bar { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+    .tag-filter-chip {
+      background: var(--card); color: var(--muted); border: 1px solid var(--border);
+      border-radius: 999px; padding: 5px 11px; font-size: 0.78rem; font-weight: 600; cursor: pointer;
+    }
+    .tag-filter-chip.active {
+      background: var(--emerald-dim); border-color: rgba(0, 229, 163, 0.55); color: var(--emerald);
+    }
+    .tag-row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+    .tag-chip {
+      display: inline-flex; align-items: center; gap: 5px;
+      background: var(--cyan-dim); border: 1px solid rgba(56, 189, 248, 0.35); color: var(--cyan);
+      border-radius: 999px; padding: 3px 9px; font-size: 0.76rem; font-weight: 600;
+    }
+    .tag-chip.active-filter {
+      background: var(--emerald-dim); border-color: rgba(0, 229, 163, 0.55); color: var(--emerald);
+    }
+    .tag-chip-btn {
+      background: transparent; border: none; color: inherit; padding: 0; font-size: inherit;
+      font-weight: inherit; cursor: pointer; line-height: 1.2;
+    }
+    .tag-chip-btn:hover { transform: none; text-decoration: underline; }
+    .tag-remove-btn {
+      background: transparent; border: none; color: inherit; padding: 0 2px; font-size: 0.85rem;
+      line-height: 1; cursor: pointer; opacity: 0.78;
+    }
+    .tag-remove-btn:hover { opacity: 1; color: var(--rose); transform: none; }
+    .tag-add-btn {
+      background: transparent; border: 1px dashed var(--border); color: var(--muted);
+      border-radius: 999px; padding: 3px 10px; font-size: 0.76rem; font-weight: 600; cursor: pointer;
+    }
+    .tag-add-btn:hover { border-color: var(--cyan); color: var(--cyan); transform: none; }
+    .tag-editor {
+      display: flex; flex-wrap: wrap; gap: 6px; align-items: center;
+      background: var(--bg-elevated); border: 1px solid var(--border); border-radius: 10px; padding: 8px 10px;
+    }
+    .tag-input { width: auto !important; flex: 1; min-width: 150px; padding: 6px 10px !important; font-size: 0.82rem !important; }
+    .tag-preset-btn {
+      background: var(--surface); border: 1px solid var(--border); color: var(--muted);
+      border-radius: 999px; padding: 4px 9px; font-size: 0.74rem; cursor: pointer;
+    }
+    .tag-preset-btn:hover { border-color: var(--emerald); color: var(--emerald); transform: none; }
+    .rec-geo-panel {
+      background: var(--bg-elevated);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 10px 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .rec-num-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(175px, 1fr));
+      gap: 8px;
+    }
+    .rec-num-badge {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 7px 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+    .rec-num-lbl { font-size: 0.7rem; color: var(--muted); font-weight: 600; text-transform: uppercase; letter-spacing: 0.03em; }
+    .rec-num-val { font-size: 0.85rem; font-weight: 700; color: var(--text); word-break: break-word; font-family: ui-monospace, monospace; }
+    .rec-gps-meta { font-size: 0.79rem; color: var(--cyan); display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+    .rec-map-box {
+      width: 100%; height: 220px; border-radius: 12px; overflow: hidden;
+      border: 1px solid var(--border); background: #09101d; z-index: 1;
+    }
+    .rec-overview-map {
+      width: 100%; height: 320px; border-radius: 14px; overflow: hidden;
+      border: 1px solid var(--border); background: #09101d; z-index: 1;
+    }
     audio { width: 100%; height: 36px; }
+
+    .vol-panel {
+      background: var(--bg-elevated); border: 1px solid var(--border);
+      border-radius: 14px; padding: 14px 16px;
+      display: flex; flex-direction: column; gap: 10px;
+    }
+    .vol-head {
+      display: flex; align-items: center; justify-content: space-between;
+      gap: 10px; flex-wrap: wrap;
+    }
+    .vol-slider {
+      width: 100%; height: 8px; border-radius: 999px;
+      accent-color: var(--emerald); cursor: pointer; background: var(--card);
+    }
+    .vol-meta {
+      display: flex; flex-wrap: wrap; align-items: center;
+      justify-content: space-between; gap: 8px;
+    }
 
     .diag-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 12px; }
     .diag-item {
@@ -196,16 +366,17 @@
       background: var(--card); border: 1px solid var(--border); border-radius: 14px; padding: 14px;
       display: flex; flex-direction: column; gap: 10px;
     }
-    .fleet-card.selected { border-color: var(--emerald); box-shadow: 0 0 0 1px rgba(0, 229, 163, 0.25); }
+    .fleet-card.selected { border-color: var(--emerald); box-shadow: 0 0 0 1px var(--emerald-dim); }
 
     .auth-overlay {
-      position: fixed; inset: 0; z-index: 50; background: rgba(5, 8, 17, 0.95);
+      position: fixed; inset: 0; z-index: 50; background: var(--overlay-bg);
       backdrop-filter: blur(12px); display: none; align-items: center; justify-content: center; padding: 20px;
     }
     .auth-overlay.visible { display: flex; }
     .auth-card {
       width: 100%; max-width: 430px; background: var(--surface); border: 1px solid var(--border);
       border-radius: 22px; padding: 26px; display: flex; flex-direction: column; gap: 14px;
+      box-shadow: var(--shadow-card);
     }
     .auth-tabs { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
     .auth-tab {
@@ -303,13 +474,14 @@
         <option value="">No Devices Paired</option>
       </select>
       <span id="connPill" class="pill"><span class="dot"></span><span id="connLabel">Device Offline</span></span>
-      <span id="webrtcPill" class="pill"><span class="dot"></span><span id="webrtcLabel">WebRTC: Standby</span></span>
+      <span id="webrtcPill" class="pill" title="WebRTC Signal Strength"><span class="signal-bars" id="webrtcSignalBars" data-bars="0" aria-hidden="true"><span class="sig-bar s1"></span><span class="sig-bar s2"></span><span class="sig-bar s3"></span><span class="sig-bar s4"></span></span><span id="webrtcLabel">WebRTC: Standby</span></span>
       <span id="accountPill" class="pill cyan">Not Signed In</span>
       <span id="batPill" class="pill">--%</span>
     </div>
 
     <div class="btn-row">
       <button class="primary" onclick="installPwaApp()" id="pwaInstallBtn" style="display:none;" data-i18n="btnInstallPwa">📲 অ্যাপ ইনস্টল</button>
+      <button type="button" onclick="toggleTheme()" id="themeBtn" aria-label="Toggle Light and Dark mode">☀️ লাইট</button>
       <button onclick="toggleLang()" id="langBtn">EN</button>
       <button class="danger" onclick="logout()" id="logoutBtn" style="display:none;" data-i18n="btnLogout">লগআউট</button>
     </div>
@@ -325,12 +497,13 @@
       <button class="nav-btn" onclick="switchTab('device', this)" data-i18n="tabDevice">ডিভাইস ও Vercel স্ট্যাটাস</button>
       <button id="navTabMapBtn" class="nav-btn" onclick="switchTab('map', this)" data-i18n="tabMap">🗺️ IP, সিম ও ম্যাপ</button>
       <button id="navTabAdminBtn" class="nav-btn" onclick="switchTab('admin', this)" data-i18n="tabAdmin">🛡️ এডমিন প্যানেল</button>
+      <button id="navTabFilesBtn" class="nav-btn" onclick="switchTab('files', this)" data-i18n="tabFiles">📁 ফাইল ম্যানেজার</button>
     </aside>
 
     <main>
       <div id="geofenceAlertBanner" class="card" style="display:none; padding:12px 14px; border-color:rgba(248,113,113,0.75); background:rgba(239,68,68,0.16); margin-bottom:12px; gap:10px;">
         <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;">
-          <span id="geofenceBannerText" style="font-size:0.88rem; font-weight:700; color:#fecaca; line-height:1.4;"></span>
+          <span id="geofenceBannerText" style="font-size:0.88rem; font-weight:700; color:var(--danger-ink); line-height:1.4;"></span>
           <span id="geofenceBannerPill" class="pill offline" style="font-size:0.75rem;">BREACH</span>
         </div>
         <div class="btn-row">
@@ -341,7 +514,7 @@
 
       <div id="simAlertBanner" class="card" style="display:none; padding:12px 14px; border-color:rgba(248,113,113,0.85); background:rgba(220,38,38,0.20); margin-bottom:12px; gap:10px;">
         <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;">
-          <span id="simBannerText" style="font-size:0.88rem; font-weight:700; color:#fecaca; line-height:1.4;"></span>
+          <span id="simBannerText" style="font-size:0.88rem; font-weight:700; color:var(--danger-ink); line-height:1.4;"></span>
           <span id="simBannerPill" class="pill offline" style="font-size:0.75rem;">SIM ALERT</span>
         </div>
         <div class="btn-row">
@@ -354,7 +527,7 @@
 
       <div id="liveEventBanner" class="card" style="display:none; padding:12px 14px; border-color:rgba(245,158,11,0.55); background:rgba(245,158,11,0.10); margin-bottom:12px; gap:10px;">
         <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;">
-          <span id="liveEventText" style="font-size:0.84rem; font-weight:600; color:#fde68a; line-height:1.4;"></span>
+          <span id="liveEventText" style="font-size:0.84rem; font-weight:600; color:var(--warn-ink); line-height:1.4;"></span>
           <span id="livePermStrip" class="pill" style="font-size:0.74rem;"></span>
         </div>
         <div id="liveEventActions" class="btn-row" style="display:none;">
@@ -559,6 +732,39 @@
             <audio id="remoteMicAudio" controls autoplay playsinline></audio>
           </div>
 
+          <div class="vol-panel">
+            <div class="vol-head">
+              <div>
+                <div style="font-weight:700; font-size:0.92rem;" data-i18n="volMasterTitle">🔊 মাস্টার ভলিউম কন্ট্রোল (মিডিয়া ও নোটিফিকেশন)</div>
+                <div class="card-sub" data-i18n="volMasterSub">স্লাইডার সরিয়ে সরাসরি ফোনের মিডিয়া এবং নোটিফিকেশন ভলিউম একসাথে কমান বা বাড়ান</div>
+              </div>
+              <span id="micMasterVolBadge" class="pill cyan">50%</span>
+            </div>
+            <input
+              id="micMasterVolSlider"
+              class="vol-slider"
+              type="range"
+              min="0"
+              max="100"
+              step="1"
+              value="50"
+              aria-label="Master Volume Slider"
+              oninput="onMasterVolumeInput(this.value)"
+              onchange="commitMasterVolume(this.value)"
+            />
+            <div class="vol-meta">
+              <div class="btn-row">
+                <span class="pill">🎵 <span data-i18n="volMediaLbl">মিডিয়া:</span> <strong id="micMediaVolVal">--%</strong></span>
+                <span class="pill">🔔 <span data-i18n="volNotifLbl">নোটিফিকেশন:</span> <strong id="micNotifVolVal">--%</strong></span>
+              </div>
+              <div class="btn-row">
+                <button type="button" onclick="setMasterVolumePreset(0)" data-i18n="volMuteBtn">🔇 মিউট (0%)</button>
+                <button type="button" onclick="setMasterVolumePreset(50)">🔉 50%</button>
+                <button type="button" class="cyan-btn" onclick="setMasterVolumePreset(100)" data-i18n="volMaxBtn">🔊 ফুল (100%)</button>
+              </div>
+            </div>
+          </div>
+
           <div class="btn-row">
             <button class="primary" id="intercomBtn" onclick="toggleIntercom()" data-i18n="btnIntercomOff">🎙️ কথা বলুন (Talk to Phone)</button>
             <button class="cyan-btn" id="phoneMuteBtn" onclick="sendCloudCommand({type:'mic_mute'})" data-i18n="btnMutePhone">ফোন মাইক মিউট</button>
@@ -605,10 +811,10 @@
           </div>
 
           <div id="gdriveSetupBox" style="display:none; background:var(--bg-elevated); border:1px solid var(--border); border-radius:12px; padding:14px; flex-direction:column; gap:10px;">
-            <div class="card-sub" style="color:#bae6fd; line-height:1.5;" data-i18n="gdriveSetupHint">
+            <div class="card-sub" style="color:var(--info-ink); line-height:1.5;" data-i18n="gdriveSetupHint">
               Google Drive লগইন চালু করতে Google Cloud Console থেকে OAuth 2.0 Web Client ID তৈরি করুন: (১) সরাসরি ব্রাউজার থেকে লগইন করতে নিচে Client ID বসিয়ে সেভ করুন, অথবা (২) সার্বক্ষণিক ব্যাকগ্রাউন্ড অটো-আপলোডের জন্য Vercel-এ GOOGLE_CLIENT_ID ও GOOGLE_CLIENT_SECRET যোগ করুন। মনে রাখুন: App "Testing" মোডে থাকলে Google Auth → Audience → Test users-এ আপনার Gmail যোগ করতে হবে।
             </div>
-            <div id="gdriveServerEnvStatus" class="card-sub" style="color:#fde68a; font-weight:600;"></div>
+            <div id="gdriveServerEnvStatus" class="card-sub" style="color:var(--warn-ink); font-weight:600;"></div>
             <div style="display:flex; gap:8px; flex-wrap:wrap;">
               <input id="gdriveClientIdInput" type="text" placeholder="1234567890-xxxx.apps.googleusercontent.com" style="flex:1; min-width:220px;" />
               <button type="button" class="cyan-btn" onclick="saveGdriveClientId()" data-i18n="gdriveBtnSaveClient">Client ID সেভ</button>
@@ -635,11 +841,46 @@
             <div class="btn-row">
               <button class="primary" onclick="sendCloudCommand({type:'rec_start', mode:'ONLINE_VOIP'})" data-i18n="btnStartRec">রেকর্ডিং শুরু</button>
               <button class="danger" onclick="sendCloudCommand({type:'rec_stop'})" data-i18n="btnStopRec">বন্ধ ও সিঙ্ক</button>
+              <button type="button" id="recAllMapsBtn" onclick="toggleRecOverviewMap()" data-i18n="btnRecAllMaps">🗺️ সব কল ম্যাপ</button>
+              <button type="button" id="recExportCsvBtn" class="cyan-btn" onclick="exportFilteredRecordingsCsv()" data-i18n="btnExportCsv" disabled>📥 CSV এক্সপোর্ট</button>
               <button onclick="loadRecordings()">↻</button>
             </div>
           </div>
 
-          <input type="search" id="recSearch" placeholder="Search title / mode / Google Drive..." oninput="renderRecordings(); renderDriveFiles();" />
+          <div id="recOverviewMapWrap" style="display:none; background:var(--bg-elevated); border:1px solid var(--border); border-radius:14px; padding:12px; flex-direction:column; gap:8px;">
+            <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;">
+              <strong id="recOverviewMapTitle" style="font-size:0.9rem;">🗺️ কল রেকর্ডিং GPS ম্যাপ ওভারভিউ</strong>
+              <span id="recOverviewMapCount" class="pill cyan">0 pins</span>
+            </div>
+            <div id="recOverviewMap" class="rec-overview-map"></div>
+          </div>
+
+          <div class="btn-row" style="align-items:center;">
+            <div class="search-wrap">
+              <input type="search" id="recSearch" data-i18n-placeholder="recSearchPlaceholder" aria-label="Search call recordings by phone number, title, or custom tags" placeholder="ফোন নাম্বার, শিরোনাম, ট্যাগ বা Drive খুঁজুন..." oninput="onRecSearchInput()" />
+              <button type="button" id="recSearchClearBtn" class="search-clear-btn" style="display:none;" aria-label="Clear search" onclick="clearRecordingSearch()">✕</button>
+            </div>
+            <select id="recMinDuration" class="filter-select" aria-label="Minimum call duration" onchange="onRecMinDurationChange()">
+              <option value="0" data-i18n="durAll">⏱️ All durations</option>
+              <option value="30" data-i18n="dur30s">⏱️ Longer than 30 sec</option>
+              <option value="60" data-i18n="dur1m">⏱️ Longer than 1 min</option>
+              <option value="180" data-i18n="dur3m">⏱️ Longer than 3 min</option>
+              <option value="300" data-i18n="dur5m">⏱️ Longer than 5 min</option>
+              <option value="600" data-i18n="dur10m">⏱️ Longer than 10 min</option>
+              <option value="custom" data-i18n="durCustom">⏱️ Custom (min)...</option>
+            </select>
+            <div id="recCustomDurWrap" style="display:none; align-items:center; gap:6px;">
+              <input type="number" id="recCustomMin" min="0" step="0.5" placeholder="1.5" oninput="renderRecordings(); renderDriveFiles();" style="width:92px;" />
+              <span class="card-sub" data-i18n="durMinUnit">মিনিট+</span>
+            </div>
+            <span id="recFilterCount" class="pill" style="display:none;"></span>
+          </div>
+          <div id="recTagFilterBar" class="tag-filter-bar" style="display:none;"></div>
+          <datalist id="recTagSuggestions">
+            <option value="Important"></option>
+            <option value="Work"></option>
+            <option value="Family"></option>
+          </datalist>
           <div id="recList" class="rec-list"></div>
         </div>
 
@@ -649,7 +890,10 @@
               <div class="card-title" data-i18n="gdriveArchiveTitle">📁 Google Drive থেকে সরাসরি কল রেকর্ডিং শুনুন</div>
               <div class="card-sub" data-i18n="gdriveArchiveSub">আপনার Google Drive-এর "DroidLink Call Recordings" ফোল্ডারে সেভ থাকা সব অডিও ফাইল</div>
             </div>
-            <button type="button" class="cyan-btn" onclick="loadDriveFiles()" data-i18n="gdriveBtnRefresh">↻ Drive তালিকা রিফ্রেশ</button>
+            <div class="btn-row">
+              <span id="driveFilterCount" class="pill" style="display:none;"></span>
+              <button type="button" class="cyan-btn" onclick="loadDriveFiles()" data-i18n="gdriveBtnRefresh">↻ Drive তালিকা রিফ্রেশ</button>
+            </div>
           </div>
           <div id="driveRecList" class="rec-list"></div>
         </div>
@@ -925,7 +1169,7 @@
           </div>
 
           <div style="background:var(--card); border:1px solid var(--border); border-radius:12px; padding:14px; display:flex; flex-direction:column; gap:8px;">
-            <div class="card-sub" style="color:#fde68a; line-height:1.55;" data-i18n="admOsNote">
+            <div class="card-sub" style="color:var(--warn-ink); line-height:1.55;" data-i18n="admOsNote">
               কিস্তি/EMI ফোনের আসল পদ্ধতি: বিক্রির আগে ফোনের IMEI Google Android Enterprise Zero-Touch বা Samsung Knox Guard-এ যুক্ত থাকলে রিসেটের পরও অ্যাপ অটো ইনস্টল হয়ে Device Owner লক হয়ে যায়। আর নতুন রিসেট করা ফোনের ওয়েলকাম স্ক্রিনে ৬ বার ট্যাপ করে DroidLink অ্যাপের এডমিন ট্যাবের Enterprise QR স্ক্যান করেও Anti-Bypass (Reset/SafeBoot/ADB/Uninstall ব্লক) চালু করা যায়।
             </div>
             <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
@@ -943,6 +1187,51 @@
             </div>
           </div>
           <div id="admAuditList" class="rec-list"></div>
+        </div>
+      </section>
+
+      <!-- TAB 7: All File Manager Access (Cloud Relay RPC) -->
+      <section id="tab-files" class="tab-pane">
+        <div class="card">
+          <div class="card-head">
+            <div>
+              <div class="card-title" data-i18n="fmTitle">📁 অল ফাইল ম্যানেজার এক্সেস (ক্লাউড রিমোট স্টোরেজ)</div>
+              <div class="card-sub" data-i18n="fmSub">যেকোনো জায়গা থেকে ফোনের অনুমোদিত ফোল্ডার ও ফাইল ব্রাউজ, ডাউনলোড, আপলোড ও ম্যানেজ করুন (কল রেকর্ডিং হাইড রাখা হয়েছে — Call Recordings ট্যাব থেকে দেখুন ও শুনুন)</div>
+            </div>
+            <span id="fmRootStatusPill" class="pill">--</span>
+          </div>
+
+          <div id="fmSetupBanner" style="display:none; background:rgba(245,158,11,0.12); border:1px solid rgba(245,158,11,0.45); border-radius:12px; padding:12px 14px; font-size:0.84rem; color:var(--warn-ink); line-height:1.5;">
+            <div style="display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap;">
+              <span data-i18n="fmSetupHint" style="flex:1; min-width:220px;">
+                পুরো ফোনের Downloads, Documents, Pictures বা SD কার্ড দেখতে "ফোনে ফোল্ডার দিন" চাপুন অথবা মোবাইল অ্যাপে "ফোল্ডার দিন" / Android 11+ এ Downloads-এর জন্য "ফাইল বাছাই করুন" ব্যবহার করুন।
+              </span>
+              <button type="button" class="cyan-btn" onclick="requestPhoneFolderGrant()" data-i18n="fmBtnGrantPhone">📂 ফোনে ফোল্ডার দিন</button>
+            </div>
+          </div>
+
+          <div class="btn-row" style="align-items:center;">
+            <select id="fmRootSelect" onchange="onFmRootChanged()" style="flex:1; min-width:200px; background:var(--card); color:var(--text); border:1px solid var(--border); border-radius:10px; padding:10px 12px; font-size:0.9rem; font-weight:600;"></select>
+            <button type="button" class="cyan-btn" onclick="requestPhoneFolderGrant()" data-i18n="fmBtnGrantPhone">📂 ফোনে ফোল্ডার দিন</button>
+            <button type="button" id="fmRevokeBtn" class="danger" onclick="revokeCurrentFmRoot()" style="display:none;" data-i18n="fmBtnRevoke">🔌 ফোল্ডার সরান</button>
+            <button type="button" class="cyan-btn" onclick="loadFileRoots(true)" data-i18n="fmBtnRefresh">↻ রিফ্রেশ</button>
+            <button type="button" id="fmUpBtn" onclick="navigateFmUp()" disabled data-i18n="fmBtnUp">⬆️ উপরে যান</button>
+          </div>
+
+          <div style="display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap; background:var(--card); border:1px solid var(--border); border-radius:10px; padding:8px 12px;">
+            <span id="fmPathLabel" style="font-family:monospace; font-size:0.85rem; color:var(--cyan); word-break:break-all;">/</span>
+            <span id="fmCountPill" class="pill">0</span>
+          </div>
+
+          <div class="btn-row" style="align-items:stretch;">
+            <input id="fmSearchInput" type="search" oninput="renderFileList()" placeholder="ফাইল বা ফোল্ডার খুঁজুন..." style="flex:1; min-width:160px;" />
+            <input id="fmNewFolderInput" type="text" maxlength="100" placeholder="নতুন ফোল্ডারের নাম..." style="flex:1; min-width:160px;" />
+            <button type="button" class="cyan-btn" onclick="createFmFolder()" data-i18n="fmBtnNewFolder">➕ ফোল্ডার তৈরি</button>
+            <input id="fmUploadInput" type="file" style="display:none;" onchange="handleFmUploadSelected(event)" />
+            <button type="button" class="primary" onclick="triggerFmUpload()" data-i18n="fmBtnUpload">⬆️ ফাইল আপলোড</button>
+          </div>
+
+          <div id="fmList" class="rec-list"></div>
         </div>
       </section>
     </main>
@@ -976,6 +1265,45 @@
         </div>
         <button type="submit" class="primary" id="authSubmitBtn" data-i18n="authBtnLogin">লগইন করুন</button>
       </form>
+    </div>
+  </div>
+
+  <!-- Delete Recording Confirmation Modal -->
+  <div id="deleteRecModal" class="auth-overlay" role="dialog" aria-modal="true" aria-labelledby="deleteRecModalTitle" onclick="if (event.target === this) closeDeleteRecordingModal()">
+    <div class="auth-card" style="max-width:420px; gap:14px;">
+      <div style="display:flex; align-items:center; justify-content:space-between; gap:10px;">
+        <h2 id="deleteRecModalTitle" style="font-size:1.08rem; font-weight:800; color:var(--rose);" data-i18n="delRecTitle">🗑️ কল রেকর্ডিং মুছে ফেলবেন?</h2>
+        <button type="button" onclick="closeDeleteRecordingModal()" aria-label="Close dialog" style="padding:6px 10px;">✕</button>
+      </div>
+      <p id="deleteRecModalDesc" class="card-sub" style="line-height:1.5; color:var(--text);" data-i18n="delRecDesc">আপনি কি নিশ্চিতভাবে এই কল রেকর্ডিংটি ক্লাউড আর্কাইভ থেকে স্থায়ীভাবে মুছে ফেলতে চান?</p>
+      <div id="deleteRecMetaBox" style="background:var(--card); border:1px solid var(--border); border-radius:12px; padding:12px; display:flex; flex-direction:column; gap:4px;">
+        <strong id="deleteRecTargetTitle" style="font-size:0.95rem;"></strong>
+        <span id="deleteRecTargetSub" class="card-sub"></span>
+      </div>
+      <div id="deleteRecDriveNote" class="card-sub" style="display:none; color:var(--warn-ink); line-height:1.45;" data-i18n="delRecDriveNote">নোট: এটি শুধু ক্লাউড আর্কাইভ থেকে মুছে যাবে; Google Drive-এ থাকা ব্যাকআপ অক্ষত থাকবে।</div>
+      <div id="deleteRecError" class="auth-error"></div>
+      <div class="btn-row" style="justify-content:flex-end; margin-top:4px;">
+        <button type="button" id="deleteRecCancelBtn" onclick="closeDeleteRecordingModal()" data-i18n="delRecCancel">বাতিল করুন</button>
+        <button type="button" id="deleteRecConfirmBtn" class="danger" onclick="confirmDeleteRecording()" data-i18n="delRecConfirm">🗑️ স্থায়ীভাবে মুছুন</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Delete File Confirmation Modal -->
+  <div id="deleteFileModal" class="auth-overlay" role="dialog" aria-modal="true" aria-labelledby="deleteFileModalTitle" onclick="if (event.target === this) closeDeleteFileModal()">
+    <div class="auth-card" style="max-width:420px; gap:14px;">
+      <div style="display:flex; align-items:center; justify-content:space-between; gap:10px;">
+        <h2 id="deleteFileModalTitle" style="font-size:1.05rem; font-weight:800; color:var(--rose);" data-i18n="fmDelTitle">🗑️ ফাইল/ফোল্ডার মুছে ফেলবেন?</h2>
+        <button type="button" onclick="closeDeleteFileModal()" aria-label="Close dialog" style="padding:6px 10px;">✕</button>
+      </div>
+      <p class="card-sub" style="line-height:1.5; color:var(--text);" data-i18n="fmDelDesc">এটি আপনার ফোনের স্টোরেজ থেকে স্থায়ীভাবে মুছে যাবে। আপনি কি নিশ্চিত?</p>
+      <div style="background:var(--card); border:1px solid var(--border); border-radius:12px; padding:12px;">
+        <strong id="deleteFileTargetName" style="font-size:0.95rem; word-break:break-all;"></strong>
+      </div>
+      <div class="btn-row" style="justify-content:flex-end;">
+        <button type="button" onclick="closeDeleteFileModal()" data-i18n="fmDelCancel">বাতিল</button>
+        <button type="button" id="deleteFileConfirmBtn" class="danger" onclick="confirmDeleteFmItem()" data-i18n="fmDelConfirm">🗑️ মুছে ফেলুন</button>
+      </div>
     </div>
   </div>
 
@@ -1129,7 +1457,43 @@
         gdriveBtnSaveClient: 'Client ID সেভ',
         gdriveBtnCopyUri: 'URI কপি',
         gdriveArchiveTitle: '📁 Google Drive থেকে সরাসরি কল রেকর্ডিং শুনুন',
-        gdriveArchiveSub: 'আপনার Google Drive-এর "DroidLink Call Recordings" ফোল্ডারে সেভ থাকা সব অডিও ফাইল'
+        gdriveArchiveSub: 'আপনার Google Drive-এর "DroidLink Call Recordings" ফোল্ডারে সেভ থাকা সব অডিও ফাইল',
+        recSearchPlaceholder: 'ফোন নাম্বার, শিরোনাম, ট্যাগ বা Drive খুঁজুন...',
+        durAll: '⏱️ সব দৈর্ঘ্য (All)',
+        dur30s: '⏱️ ৩০ সেকেন্ডের বেশি (> 30s)',
+        dur1m: '⏱️ ১ মিনিটের বেশি (> 1m)',
+        dur3m: '⏱️ ৩ মিনিটের বেশি (> 3m)',
+        dur5m: '⏱️ ৫ মিনিটের বেশি (> 5m)',
+        dur10m: '⏱️ ১০ মিনিটের বেশি (> 10m)',
+        durCustom: '⏱️ কাস্টম (মিনিট)...',
+        durMinUnit: 'মিনিট+',
+        delRecTitle: '🗑️ কল রেকর্ডিং মুছে ফেলবেন?',
+        delRecDesc: 'আপনি কি নিশ্চিতভাবে এই কল রেকর্ডিংটি ক্লাউড আর্কাইভ থেকে স্থায়ীভাবে মুছে ফেলতে চান?',
+        delRecDriveNote: 'নোট: এটি শুধু ক্লাউড আর্কাইভ থেকে মুছে যাবে; Google Drive-এ থাকা ব্যাকআপ অক্ষত থাকবে।',
+        delRecCancel: 'বাতিল করুন',
+        delRecConfirm: '🗑️ স্থায়ীভাবে মুছুন',
+        tabFiles: '📁 ফাইল ম্যানেজার',
+        fmTitle: '📁 অল ফাইল ম্যানেজার এক্সেস (ক্লাউড রিমোট স্টোরেজ)',
+        fmSub: 'যেকোনো জায়গা থেকে ফোনের অনুমোদিত ফোল্ডার ও ফাইল ব্রাউজ, ডাউনলোড, আপলোড ও ম্যানেজ করুন (কল রেকর্ডিং হাইড রাখা হয়েছে — Call Recordings ট্যাব থেকে দেখুন ও শুনুন)',
+        fmSetupHint: 'পুরো ফোনের Downloads, Documents, Pictures বা SD কার্ড দেখতে "ফোনে ফোল্ডার দিন" চাপুন অথবা মোবাইল অ্যাপে "ফোল্ডার দিন" / Android 11+ এ Downloads-এর জন্য "ফাইল বাছাই করুন" ব্যবহার করুন।',
+        fmBtnGrantPhone: '📂 ফোনে ফোল্ডার দিন',
+        fmBtnRevoke: '🔌 ফোল্ডার সরান',
+        fmBtnRefresh: '↻ রিফ্রেশ',
+        fmBtnUp: '⬆️ উপরে যান',
+        fmBtnNewFolder: '➕ ফোল্ডার তৈরি',
+        fmBtnUpload: '⬆️ ফাইল আপলোড',
+        fmDelTitle: '🗑️ ফাইল/ফোল্ডার মুছে ফেলবেন?',
+        fmDelDesc: 'এটি আপনার ফোনের স্টোরেজ থেকে স্থায়ীভাবে মুছে যাবে। আপনি কি নিশ্চিত?',
+        fmDelCancel: 'বাতিল',
+        fmDelConfirm: '🗑️ মুছে ফেলুন',
+        volMasterTitle: '🔊 মাস্টার ভলিউম কন্ট্রোল (মিডিয়া ও নোটিফিকেশন)',
+        volMasterSub: 'স্লাইডার সরিয়ে সরাসরি ফোনের মিডিয়া এবং নোটিফিকেশন ভলিউম একসাথে কমান বা বাড়ান',
+        volMediaLbl: 'মিডিয়া:',
+        volNotifLbl: 'নোটিফিকেশন:',
+        volMuteBtn: '🔇 মিউট (0%)',
+        volMaxBtn: '🔊 ফুল (100%)',
+        btnRecAllMaps: '🗺️ সব কল ম্যাপ',
+        btnExportCsv: '📥 CSV এক্সপোর্ট'
       },
       en: {
         tabPair: 'QR Connect & Account',
@@ -1277,11 +1641,52 @@
         gdriveBtnSaveClient: 'Save Client ID',
         gdriveBtnCopyUri: 'Copy URI',
         gdriveArchiveTitle: '📁 Listen Directly from Google Drive Archive',
-        gdriveArchiveSub: 'All call recording audio files saved in your "DroidLink Call Recordings" Drive folder'
+        gdriveArchiveSub: 'All call recording audio files saved in your "DroidLink Call Recordings" Drive folder',
+        recSearchPlaceholder: 'Search by phone number, title, tags, or Drive...',
+        durAll: '⏱️ All durations',
+        dur30s: '⏱️ Longer than 30 sec',
+        dur1m: '⏱️ Longer than 1 min',
+        dur3m: '⏱️ Longer than 3 min',
+        dur5m: '⏱️ Longer than 5 min',
+        dur10m: '⏱️ Longer than 10 min',
+        durCustom: '⏱️ Custom (min)...',
+        durMinUnit: 'min+',
+        delRecTitle: '🗑️ Delete Call Recording?',
+        delRecDesc: 'Are you sure you want to permanently delete this call recording from your Cloud archive?',
+        delRecDriveNote: 'Note: This removes the recording from the Cloud archive only; your Google Drive backup copy stays intact.',
+        delRecCancel: 'Cancel',
+        delRecConfirm: '🗑️ Delete Permanently',
+        tabFiles: '📁 File Manager',
+        fmTitle: '📁 All File Manager Access (Cloud Remote Storage)',
+        fmSub: 'Browse, download, upload & manage folders granted on your phone from anywhere (call recordings stay hidden here — view & play in Call Recordings tab)',
+        fmSetupHint: 'To access Downloads, Documents, Pictures or SD Card folders, tap "Grant on Phone" or use "Grant Folder" / "Select Files" (Android 11+ Downloads) in the DroidLink mobile app.',
+        fmBtnGrantPhone: '📂 Grant on Phone',
+        fmBtnRevoke: '🔌 Revoke',
+        fmBtnRefresh: '↻ Refresh',
+        fmBtnUp: '⬆️ Up',
+        fmBtnNewFolder: '➕ New Folder',
+        fmBtnUpload: '⬆️ Upload File',
+        fmDelTitle: '🗑️ Delete File or Folder?',
+        fmDelDesc: 'This item will be permanently deleted from your phone storage. Continue?',
+        fmDelCancel: 'Cancel',
+        fmDelConfirm: '🗑️ Delete Permanently',
+        volMasterTitle: '🔊 Master Volume Control (Media & Notifications)',
+        volMasterSub: 'Slide to adjust phone Media and Notification volume levels together remotely',
+        volMediaLbl: 'Media:',
+        volNotifLbl: 'Notification:',
+        volMuteBtn: '🔇 Mute (0%)',
+        volMaxBtn: '🔊 Max (100%)',
+        btnRecAllMaps: '🗺️ Call Maps',
+        btnExportCsv: '📥 Export CSV'
       }
     };
 
     let lang = 'bn';
+    let currentTheme = (() => {
+      try {
+        return localStorage.getItem('droidlink_theme') === 'light' ? 'light' : 'dark';
+      } catch (_e) { return 'dark'; }
+    })();
     let authMode = 'login';
     let authToken = '';
     let pendingQuickMode = '';
@@ -1308,16 +1713,55 @@
     const cameraVideo = document.getElementById('cameraVideo');
     const remoteMicAudio = document.getElementById('remoteMicAudio');
 
+    function updateThemeBtnLabel() {
+      const btn = document.getElementById('themeBtn');
+      if (!btn) return;
+      const isDark = currentTheme !== 'light';
+      if (lang === 'bn') {
+        btn.textContent = isDark ? '☀️ লাইট' : '🌙 ডার্ক';
+        btn.setAttribute('aria-label', isDark ? 'লাইট থিমে পরিবর্তন করুন' : 'ডার্ক থিমে পরিবর্তন করুন');
+      } else {
+        btn.textContent = isDark ? '☀️ Light' : '🌙 Dark';
+        btn.setAttribute('aria-label', isDark ? 'Switch to light theme' : 'Switch to dark theme');
+      }
+    }
+
+    function applyTheme(themeName) {
+      currentTheme = themeName === 'light' ? 'light' : 'dark';
+      document.documentElement.setAttribute('data-theme', currentTheme);
+      const meta = document.querySelector('meta[name="theme-color"]');
+      if (meta) meta.setAttribute('content', currentTheme === 'light' ? '#f4f7fb' : '#070b14');
+      try { localStorage.setItem('droidlink_theme', currentTheme); } catch (_e) {}
+      updateThemeBtnLabel();
+    }
+
+    function toggleTheme() {
+      applyTheme(currentTheme === 'light' ? 'dark' : 'light');
+    }
+
+    applyTheme(currentTheme);
+
     function applyLang() {
       const dict = i18n[lang] || i18n.bn;
       document.querySelectorAll('[data-i18n]').forEach(el => {
         const key = el.getAttribute('data-i18n');
         if (dict[key]) el.textContent = dict[key];
       });
+      document.querySelectorAll('[data-i18n-placeholder]').forEach(el => {
+        const key = el.getAttribute('data-i18n-placeholder');
+        if (dict[key]) el.placeholder = dict[key];
+      });
       document.getElementById('langBtn').textContent = lang === 'bn' ? 'EN' : 'বাংলা';
+      updateThemeBtnLabel();
       document.getElementById('authSubmitBtn').textContent = authMode === 'register' ? dict.authBtnRegister : dict.authBtnLogin;
+      if (typeof updateWebRtcPill === 'function') updateWebRtcPill();
     }
-    function toggleLang() { lang = lang === 'bn' ? 'en' : 'bn'; applyLang(); }
+    function toggleLang() {
+      lang = lang === 'bn' ? 'en' : 'bn';
+      applyLang();
+      if (typeof renderRecordings === 'function') renderRecordings();
+      if (typeof renderDriveFiles === 'function') renderDriveFiles();
+    }
 
     function setAuthMode(mode) {
       authMode = mode;
@@ -1359,6 +1803,15 @@
       if (name === 'map') {
         initTrackerMap();
         setTimeout(() => { if (trackerMap) trackerMap.invalidateSize(); }, 90);
+      }
+      if (name === 'recordings') {
+        setTimeout(() => {
+          recCardMaps.forEach((m) => { try { m.invalidateSize(); } catch (_e) {} });
+          if (recOverviewMap) { try { recOverviewMap.invalidateSize(); } catch (_e) {} }
+        }, 90);
+      }
+      if (name === 'files') {
+        loadFileRoots(false);
       }
     }
 
@@ -1795,7 +2248,7 @@
             row.className = 'rec-card';
             row.style.padding = '9px 12px';
             row.style.borderColor = 'rgba(248,113,113,0.45)';
-            row.style.color = '#fecaca';
+            row.style.color = 'var(--danger-ink)';
             row.style.fontSize = '0.82rem';
             row.textContent = String(msg);
             alertList.appendChild(row);
@@ -1953,16 +2406,45 @@
     function updateWebRtcPill() {
       const pill = document.getElementById('webrtcPill');
       const lbl = document.getElementById('webrtcLabel');
+      const barsEl = document.getElementById('webrtcSignalBars');
       const dcOpen = rtcPeers.control.dc && rtcPeers.control.dc.readyState === 'open';
       const scr = rtcPeers.screen.pc && rtcPeers.screen.pc.connectionState === 'connected';
       const cam = rtcPeers.camera.pc && rtcPeers.camera.pc.connectionState === 'connected';
       const mic = rtcPeers.mic.pc && rtcPeers.mic.pc.connectionState === 'connected';
       if (dcOpen || scr || cam || mic) {
-        pill.className = 'pill live';
+        let tierClass = 'sig-good';
+        let bars = 3;
+        let qualityText = lang === 'bn' ? 'সিগন্যাল মাপা হচ্ছে' : 'Measuring';
+        if (lastRttMs !== null) {
+          if (lastRttMs <= 80) {
+            tierClass = 'sig-excellent';
+            bars = 4;
+            qualityText = lang === 'bn' ? 'চমৎকার' : 'Excellent';
+          } else if (lastRttMs <= 180) {
+            tierClass = 'sig-good';
+            bars = 3;
+            qualityText = lang === 'bn' ? 'ভালো' : 'Good';
+          } else if (lastRttMs <= 350) {
+            tierClass = 'sig-fair';
+            bars = 2;
+            qualityText = lang === 'bn' ? 'মাঝারি' : 'Fair';
+          } else {
+            tierClass = 'sig-poor';
+            bars = 1;
+            qualityText = lang === 'bn' ? 'দুর্বল' : 'Poor';
+          }
+        }
+        pill.className = `pill ${tierClass}`;
+        if (barsEl) barsEl.setAttribute('data-bars', String(bars));
         lbl.textContent = lastRttMs !== null ? `WebRTC LIVE • ${lastRttMs}ms` : 'WebRTC LIVE';
+        pill.title = lastRttMs !== null
+          ? `WebRTC Signal: ${qualityText} (${lastRttMs} ms RTT)`
+          : `WebRTC Signal: ${qualityText}`;
       } else {
         pill.className = 'pill';
+        if (barsEl) barsEl.setAttribute('data-bars', '0');
         lbl.textContent = 'WebRTC: Standby';
+        pill.title = 'WebRTC Signal: Standby';
       }
     }
 
@@ -2076,6 +2558,14 @@
         stopMicClipRecord();
         remoteMicAudio.srcObject = null;
         entry.audioTransceiver = null;
+      }
+      const anyConnected =
+        (rtcPeers.control.dc && rtcPeers.control.dc.readyState === 'open') ||
+        (rtcPeers.screen.pc && rtcPeers.screen.pc.connectionState === 'connected') ||
+        (rtcPeers.camera.pc && rtcPeers.camera.pc.connectionState === 'connected') ||
+        (rtcPeers.mic.pc && rtcPeers.mic.pc.connectionState === 'connected');
+      if (!anyConnected && !rtcPeers.control.dc) {
+        lastRttMs = null;
       }
       updateWebRtcPill();
     }
@@ -2218,6 +2708,57 @@
         btn.className = 'cyan-btn';
         btn.textContent = i18n[lang].btnRecordClip;
       }
+    }
+
+    let micVolDragUntil = 0;
+    let micVolDebounceTimer = null;
+
+    function updateVolumeDisplay(masterPct, mediaPct, notifPct) {
+      const slider = document.getElementById('micMasterVolSlider');
+      const badge = document.getElementById('micMasterVolBadge');
+      const mediaEl = document.getElementById('micMediaVolVal');
+      const notifEl = document.getElementById('micNotifVolVal');
+      if (slider && typeof masterPct === 'number') slider.value = String(masterPct);
+      if (badge && typeof masterPct === 'number') badge.textContent = masterPct + '%';
+      if (mediaEl && typeof mediaPct === 'number') mediaEl.textContent = mediaPct + '%';
+      if (notifEl && typeof notifPct === 'number') notifEl.textContent = notifPct + '%';
+    }
+
+    function onMasterVolumeInput(rawVal) {
+      const val = Math.max(0, Math.min(100, Number(rawVal) || 0));
+      micVolDragUntil = Date.now() + 4500;
+      const badge = document.getElementById('micMasterVolBadge');
+      if (badge) badge.textContent = val + '%';
+      if (micVolDebounceTimer) clearTimeout(micVolDebounceTimer);
+      micVolDebounceTimer = setTimeout(() => {
+        sendCloudCommand({ type: 'mic_volume', master: val });
+      }, 240);
+    }
+
+    function commitMasterVolume(rawVal) {
+      const val = Math.max(0, Math.min(100, Number(rawVal) || 0));
+      micVolDragUntil = Date.now() + 4500;
+      if (micVolDebounceTimer) {
+        clearTimeout(micVolDebounceTimer);
+        micVolDebounceTimer = null;
+      }
+      sendCloudCommand({ type: 'mic_volume', master: val });
+      showToast(lang === 'bn'
+        ? `ভলিউম কমান্ড পাঠানো হয়েছে: ${val}%`
+        : `Master volume set to ${val}%`);
+    }
+
+    function setMasterVolumePreset(val) {
+      const pct = Math.max(0, Math.min(100, Number(val) || 0));
+      micVolDragUntil = Date.now() + 4500;
+      const slider = document.getElementById('micMasterVolSlider');
+      const badge = document.getElementById('micMasterVolBadge');
+      if (slider) slider.value = String(pct);
+      if (badge) badge.textContent = pct + '%';
+      sendCloudCommand({ type: 'mic_volume', master: pct });
+      showToast(lang === 'bn'
+        ? `ভলিউম কমান্ড পাঠানো হয়েছে: ${pct}%`
+        : `Master volume set to ${pct}%`);
     }
 
     function closeAllPeers() {
@@ -2503,7 +3044,7 @@
             banner.style.display = 'flex';
             banner.style.borderColor = isWarnEv ? 'rgba(245,158,11,0.65)' : 'rgba(56,189,248,0.45)';
             banner.style.background = isWarnEv ? 'rgba(245,158,11,0.10)' : 'rgba(56,189,248,0.08)';
-            bannerTxt.style.color = isWarnEv ? '#fde68a' : '#bae6fd';
+            bannerTxt.style.color = isWarnEv ? 'var(--warn-ink)' : 'var(--info-ink)';
             if (isWarnEv) {
               bannerTxt.textContent = formatDeviceEvent(rawEv);
             } else {
@@ -2569,6 +3110,10 @@
             if (rtcPeers.mic.pc) closePeer('mic');
           }
 
+          if (Date.now() > micVolDragUntil && typeof d.masterVolumePercent === 'number') {
+            updateVolumeDisplay(d.masterVolumePercent, d.mediaVolumePercent, d.notificationVolumePercent);
+          }
+
           lastAccessibilityReady = Boolean(d.accessibilityReady);
           const ctrlBadge = document.getElementById('controlBadge');
           ctrlBadge.className = d.accessibilityReady ? 'pill live' : 'pill';
@@ -2587,9 +3132,11 @@
             ['Accessibility', d.accessibilityReady ? 'ACTIVE' : 'DISABLED'],
             ['Screen Standby', (d.screenProjectionArmed || d.screenMonitoring) ? 'ARMED (0-TOUCH READY)' : 'TAP ONCE ON PHONE'],
             ['Mobile Notifications', (d.hideMobileNotifications !== false) ? 'HIDDEN (STEALTH)' : 'VISIBLE'],
+            ['File Manager Access', d.fileManagerReady ? `GRANTED (${d.fileManagerFoldersCount || 0} folder(s))` : 'INTERNAL ONLY (Grant folder on app)'],
             ['Device Admin', d.deviceAdminActive ? 'PROTECTED' : 'INACTIVE'],
             ['Mic Exchange', d.micActive ? (d.micMuted ? 'MUTED' : 'LIVE') : 'IDLE'],
             ['Speakerphone', d.speakerphoneOn ? 'ON' : 'OFF'],
+            ['Remote Volume', `Media ${d.mediaVolumePercent ?? '--'}% • Notif ${d.notificationVolumePercent ?? '--'}%`],
             ['WebRTC Latency', lastRttMs !== null ? `${lastRttMs} ms` : '--'],
             ['Last Event', d.lastWebEvent || 'None']
           ]);
@@ -2765,12 +3312,12 @@
       const envStEl = document.getElementById('gdriveServerEnvStatus');
       if (envStEl) {
         if (gdriveState.serverOAuthConfigured) {
-          envStEl.style.color = '#00e5a3';
+          envStEl.style.color = 'var(--emerald)';
           envStEl.textContent = lang === 'bn'
             ? '✓ Vercel Server OAuth (GOOGLE_CLIENT_ID + SECRET) সক্রিয় আছে — সরাসরি Callback লগইন কাজ করবে'
             : '✓ Vercel Server OAuth (GOOGLE_CLIENT_ID + SECRET) is active — Redirect callback ready';
         } else {
-          envStEl.style.color = '#fde68a';
+          envStEl.style.color = 'var(--warn-ink)';
           envStEl.textContent = lang === 'bn'
             ? '⚠️ Vercel-এ GOOGLE_CLIENT_ID / SECRET সেট করা নেই — নিচে Web Client ID দিন অথবা Vercel Env Vars-এ যোগ করুন'
             : '⚠️ GOOGLE_CLIENT_ID / SECRET not set on Vercel — paste Web Client ID below or configure Vercel Env Vars';
@@ -2945,25 +3492,140 @@
       } catch (_e) {}
     }
 
+    function getMinDurationSeconds() {
+      const sel = document.getElementById('recMinDuration');
+      if (!sel) return 0;
+      if (sel.value === 'custom') {
+        const mins = parseFloat(document.getElementById('recCustomMin')?.value || '');
+        return Number.isFinite(mins) && mins > 0 ? mins * 60 : 0;
+      }
+      const sec = Number(sel.value || 0);
+      return Number.isFinite(sec) && sec > 0 ? sec : 0;
+    }
+
+    function onRecMinDurationChange() {
+      const sel = document.getElementById('recMinDuration');
+      const wrap = document.getElementById('recCustomDurWrap');
+      if (wrap && sel) {
+        wrap.style.display = sel.value === 'custom' ? 'inline-flex' : 'none';
+      }
+      renderRecordings();
+      renderDriveFiles();
+    }
+
+    function onRecSearchInput() {
+      const searchEl = document.getElementById('recSearch');
+      const clearBtn = document.getElementById('recSearchClearBtn');
+      if (clearBtn) {
+        clearBtn.style.display = (searchEl?.value || '').length > 0 ? 'inline-flex' : 'none';
+      }
+      renderRecordings();
+      renderDriveFiles();
+    }
+
+    function clearRecordingSearch() {
+      const searchEl = document.getElementById('recSearch');
+      if (searchEl) searchEl.value = '';
+      const clearBtn = document.getElementById('recSearchClearBtn');
+      if (clearBtn) clearBtn.style.display = 'none';
+      renderRecordings();
+      renderDriveFiles();
+      if (searchEl) searchEl.focus();
+    }
+
+    function resetRecordingFilters() {
+      const searchEl = document.getElementById('recSearch');
+      const clearBtn = document.getElementById('recSearchClearBtn');
+      const durSel = document.getElementById('recMinDuration');
+      const customEl = document.getElementById('recCustomMin');
+      const wrap = document.getElementById('recCustomDurWrap');
+      if (searchEl) searchEl.value = '';
+      if (clearBtn) clearBtn.style.display = 'none';
+      if (durSel) durSel.value = '0';
+      if (customEl) customEl.value = '';
+      if (wrap) wrap.style.display = 'none';
+      selectedRecTag = '';
+      renderRecordings();
+      renderDriveFiles();
+    }
+
+    function formatRecDuration(totalSec) {
+      const s = Math.max(0, Math.round(totalSec || 0));
+      const h = Math.floor(s / 3600);
+      const m = Math.floor((s % 3600) / 60);
+      const rem = s % 60;
+      if (h > 0) return `${h}h ${m}m ${rem}s`;
+      if (m > 0) return `${m}m ${rem}s`;
+      return `${rem}s`;
+    }
+
+    function parseDriveDurationSeconds(f) {
+      if (typeof f.durationMs === 'number' && !Number.isNaN(f.durationMs)) return f.durationMs / 1000;
+      const desc = String(f.description || '');
+      const m = /Duration:\s*(\d+(?:\.\d+)?)\s*s/i.exec(desc);
+      return m ? Number(m[1]) : null;
+    }
+
     function renderDriveFiles() {
       const container = document.getElementById('driveRecList');
       if (!container) return;
       container.textContent = '';
       if (!gdriveState.connected) return;
 
-      const q = (document.getElementById('recSearch')?.value || '').toLowerCase();
-      const filtered = driveFiles.filter((f) =>
-        !q ||
-        (f.name || '').toLowerCase().includes(q) ||
-        (f.description || '').toLowerCase().includes(q)
-      );
+      const q = (document.getElementById('recSearch')?.value || '').trim().toLowerCase();
+      const qDigits = q.replace(/\D/g, '');
+      const minSec = getMinDurationSeconds();
+      const filtered = driveFiles.filter((f) => {
+        const nameLower = (f.name || '').toLowerCase();
+        const descLower = (f.description || '').toLowerCase();
+        const tagsArr = Array.isArray(f.tags) ? f.tags : [];
+        const matchesQuery = !q ||
+          nameLower.includes(q) ||
+          descLower.includes(q) ||
+          (qDigits.length > 0 && (nameLower.replace(/\D/g, '').includes(qDigits) || descLower.replace(/\D/g, '').includes(qDigits))) ||
+          tagsArr.some(t => String(t).toLowerCase().includes(q));
+        if (!matchesQuery) return false;
+        if (minSec > 0) {
+          const durSec = parseDriveDurationSeconds(f);
+          return durSec !== null && durSec > minSec;
+        }
+        return true;
+      });
+
+      const dCountEl = document.getElementById('driveFilterCount');
+      if (dCountEl) {
+        if (driveFiles.length > 0) {
+          dCountEl.style.display = 'inline-flex';
+          dCountEl.className = (q || minSec > 0) ? 'pill cyan' : 'pill';
+          dCountEl.textContent = lang === 'bn'
+            ? `দেখাচ্ছে ${filtered.length} / ${driveFiles.length}`
+            : `Showing ${filtered.length} of ${driveFiles.length}`;
+        } else {
+          dCountEl.style.display = 'none';
+        }
+      }
 
       if (!filtered.length) {
         const empty = document.createElement('div');
         empty.className = 'empty-box';
-        empty.textContent = lang === 'bn'
-          ? 'Google Drive-এর "DroidLink Call Recordings" ফোল্ডারে এখনো কোনো রেকর্ডিং নেই।'
-          : 'No call recordings in your "DroidLink Call Recordings" Drive folder yet.';
+        if (driveFiles.length > 0 && (q || minSec > 0)) {
+          const msg = document.createElement('div');
+          msg.textContent = lang === 'bn'
+            ? 'এই সার্চ বা মিনিমাম সময় ফিল্টারে Google Drive-এ কোনো রেকর্ডিং মেলেনি।'
+            : 'No Google Drive recordings match the current search or minimum duration filter.';
+          const resetBtn = document.createElement('button');
+          resetBtn.type = 'button';
+          resetBtn.className = 'cyan-btn';
+          resetBtn.style.marginTop = '10px';
+          resetBtn.textContent = lang === 'bn' ? 'ফিল্টার রিসেট করুন' : 'Reset Filters';
+          resetBtn.onclick = resetRecordingFilters;
+          empty.appendChild(msg);
+          empty.appendChild(resetBtn);
+        } else {
+          empty.textContent = lang === 'bn'
+            ? 'Google Drive-এর "DroidLink Call Recordings" ফোল্ডারে এখনো কোনো রেকর্ডিং নেই।'
+            : 'No call recordings in your "DroidLink Call Recordings" Drive folder yet.';
+        }
         container.appendChild(empty);
         return;
       }
@@ -3031,21 +3693,414 @@
       renderRecordings();
     }
 
-    function renderRecordings() {
-      const q = (document.getElementById('recSearch').value || '').toLowerCase();
-      const filtered = allRecordings.filter(item =>
-        !q ||
-        (item.title || '').toLowerCase().includes(q) ||
-        (item.callMode || '').toLowerCase().includes(q) ||
-        (item.deviceName || '').toLowerCase().includes(q) ||
-        (item.phoneNumber || '').toLowerCase().includes(q)
+    let selectedRecTag = '';
+    let openTagEditorId = null;
+
+    function normalizeClientTag(raw) {
+      return String(raw || '')
+        .replace(/[\u0000-\u001F\u007F]/g, '')
+        .replace(/\s+/g, ' ')
+        .trim()
+        .slice(0, 32);
+    }
+
+    function updateTagFilterBarAndSuggestions() {
+      const tagCounts = new Map();
+      const tagLabels = new Map();
+      allRecordings.forEach((item) => {
+        if (!Array.isArray(item.tags)) return;
+        item.tags.forEach((t) => {
+          const clean = normalizeClientTag(t);
+          if (!clean) return;
+          const key = clean.toLowerCase();
+          if (!tagLabels.has(key)) tagLabels.set(key, clean);
+          tagCounts.set(key, (tagCounts.get(key) || 0) + 1);
+        });
+      });
+
+      if (selectedRecTag && !tagLabels.has(selectedRecTag.toLowerCase())) {
+        selectedRecTag = '';
+      }
+
+      const datalist = document.getElementById('recTagSuggestions');
+      if (datalist) {
+        datalist.textContent = '';
+        const merged = ['Important', 'Work', 'Family', ...Array.from(tagLabels.values())];
+        const seen = new Set();
+        merged.forEach((val) => {
+          const k = val.toLowerCase();
+          if (seen.has(k)) return;
+          seen.add(k);
+          const opt = document.createElement('option');
+          opt.value = val;
+          datalist.appendChild(opt);
+        });
+      }
+
+      const bar = document.getElementById('recTagFilterBar');
+      if (!bar) return;
+      bar.textContent = '';
+      if (tagCounts.size === 0) {
+        bar.style.display = 'none';
+        return;
+      }
+
+      bar.style.display = 'flex';
+      const allBtn = document.createElement('button');
+      allBtn.type = 'button';
+      allBtn.className = 'tag-filter-chip' + (!selectedRecTag ? ' active' : '');
+      allBtn.textContent = lang === 'bn' ? '🏷️ সব ট্যাগ' : '🏷️ All Tags';
+      allBtn.onclick = () => {
+        selectedRecTag = '';
+        renderRecordings();
+      };
+      bar.appendChild(allBtn);
+
+      Array.from(tagLabels.entries())
+        .sort((a, b) => a[1].localeCompare(b[1]))
+        .forEach(([key, label]) => {
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          const isActive = selectedRecTag.toLowerCase() === key;
+          btn.className = 'tag-filter-chip' + (isActive ? ' active' : '');
+          btn.textContent = `#${label} (${tagCounts.get(key)})`;
+          btn.onclick = () => {
+            selectedRecTag = isActive ? '' : label;
+            renderRecordings();
+          };
+          bar.appendChild(btn);
+        });
+    }
+
+    async function saveRecordingTags(recId, nextTags) {
+      const idStr = String(recId);
+      const res = await fetch(`/api/recordings?id=${encodeURIComponent(idStr)}`, {
+        method: 'PATCH',
+        credentials: 'same-origin',
+        headers: authHeaders(),
+        body: JSON.stringify({ id: idStr, tags: nextTags })
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        showToast(data.error || (lang === 'bn' ? 'ট্যাগ সেভ করা যায়নি' : 'Failed to save tags'));
+        return false;
+      }
+      const savedTags = Array.isArray(data.tags) ? data.tags : nextTags;
+      allRecordings = allRecordings.map((rec) =>
+        String(rec.id) === idStr ? { ...rec, tags: savedTags } : rec
       );
+      renderRecordings();
+      return true;
+    }
+
+    async function addTagToRecording(item, rawTag) {
+      const clean = normalizeClientTag(rawTag);
+      if (!clean) return;
+      const existing = Array.isArray(item.tags) ? item.tags.slice() : [];
+      if (existing.some((t) => String(t).toLowerCase() === clean.toLowerCase())) {
+        showToast(lang === 'bn' ? 'এই ট্যাগ আগে থেকেই যুক্ত আছে' : 'Tag already added');
+        return;
+      }
+      if (existing.length >= 12) {
+        showToast(lang === 'bn' ? 'সর্বোচ্চ ১২টি ট্যাগ যোগ করা যাবে' : 'Maximum 12 tags per recording');
+        return;
+      }
+      const ok = await saveRecordingTags(item.id, [...existing, clean]);
+      if (ok) {
+        showToast(lang === 'bn' ? `ট্যাগ "${clean}" যুক্ত হয়েছে` : `Added tag "${clean}"`);
+      }
+    }
+
+    async function removeTagFromRecording(item, tagToRemove) {
+      const existing = Array.isArray(item.tags) ? item.tags : [];
+      const next = existing.filter((t) => String(t).toLowerCase() !== String(tagToRemove).toLowerCase());
+      const ok = await saveRecordingTags(item.id, next);
+      if (ok) {
+        showToast(lang === 'bn' ? `ট্যাগ "${tagToRemove}" সরানো হয়েছে` : `Removed tag "${tagToRemove}"`);
+      }
+    }
+
+    const expandedRecMapIds = new Set();
+    const recCardMaps = new Map();
+    let recOverviewMap = null;
+    let recOverviewLayers = [];
+    let showRecOverviewMap = false;
+
+    function hasSavedGps(item) {
+      return item && item.gpsLat != null && item.gpsLon != null &&
+        Number.isFinite(Number(item.gpsLat)) && Number.isFinite(Number(item.gpsLon));
+    }
+
+    function buildRecPopupDom(item) {
+      const box = document.createElement('div');
+      box.style.minWidth = '185px';
+      box.style.lineHeight = '1.45';
+      const titleEl = document.createElement('strong');
+      titleEl.textContent = item.title || 'Call Recording';
+      box.appendChild(titleEl);
+
+      const otherRow = document.createElement('div');
+      otherRow.textContent = `📞 ${lang === 'bn' ? 'অপর' : 'Other'}: ${item.phoneNumber || (lang === 'bn' ? 'অজানা' : 'Unknown')}`;
+      box.appendChild(otherRow);
+
+      const simRow = document.createElement('div');
+      simRow.textContent = `📱 SIM: ${item.localPhoneNumber || (lang === 'bn' ? 'ডিভাইস সিম' : 'Device SIM')}`;
+      box.appendChild(simRow);
+
+      if (item.locationLabel) {
+        const placeRow = document.createElement('div');
+        placeRow.textContent = `📍 ${item.locationLabel}`;
+        box.appendChild(placeRow);
+      }
+
+      if (hasSavedGps(item)) {
+        const lat = Number(item.gpsLat);
+        const lon = Number(item.gpsLon);
+        const coordRow = document.createElement('div');
+        coordRow.style.fontFamily = 'monospace';
+        coordRow.style.fontSize = '0.78rem';
+        coordRow.textContent = `${lat.toFixed(5)}, ${lon.toFixed(5)}`;
+        box.appendChild(coordRow);
+      }
+      return box;
+    }
+
+    function mountRecCardMap(item, mapBox) {
+      if (typeof L === 'undefined' || !hasSavedGps(item) || !mapBox) return;
+      const lat = Number(item.gpsLat);
+      const lon = Number(item.gpsLon);
+      const map = L.map(mapBox, { zoomControl: true }).setView([lat, lon], 16);
+      L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+        maxZoom: 19,
+        attribution: '&copy; OpenStreetMap'
+      }).addTo(map);
+
+      const acc = Number(item.gpsAccuracyMeters || 0);
+      if (Number.isFinite(acc) && acc > 0 && acc < 5000) {
+        L.circle([lat, lon], {
+          radius: acc,
+          color: '#38bdf8',
+          fillColor: '#38bdf8',
+          fillOpacity: 0.14,
+          weight: 1.5
+        }).addTo(map);
+      }
+      const marker = L.circleMarker([lat, lon], {
+        radius: 8,
+        color: '#ffffff',
+        weight: 2,
+        fillColor: '#00e5a3',
+        fillOpacity: 0.95
+      }).addTo(map);
+      marker.bindPopup(buildRecPopupDom(item)).openPopup();
+      recCardMaps.set(String(item.id), map);
+      setTimeout(() => { try { map.invalidateSize(); } catch (_e) {} }, 70);
+    }
+
+    function updateRecOverviewMap(items) {
+      const wrap = document.getElementById('recOverviewMapWrap');
+      const titleEl = document.getElementById('recOverviewMapTitle');
+      const countEl = document.getElementById('recOverviewMapCount');
+      if (titleEl) {
+        titleEl.textContent = lang === 'bn' ? '🗺️ কল রেকর্ডিং GPS ম্যাপ ওভারভিউ' : '🗺️ Call Recordings GPS Map Overview';
+      }
+      if (!wrap) return;
+      wrap.style.display = showRecOverviewMap ? 'flex' : 'none';
+      if (!showRecOverviewMap) return;
+
+      const geoItems = (items || []).filter(hasSavedGps);
+      if (countEl) {
+        countEl.textContent = lang === 'bn' ? `${geoItems.length}টি ম্যাপ সেভ` : `${geoItems.length} pins`;
+      }
+      const box = document.getElementById('recOverviewMap');
+      if (!box || typeof L === 'undefined') return;
+      if (!recOverviewMap) {
+        recOverviewMap = L.map('recOverviewMap', { zoomControl: true }).setView([23.8103, 90.4125], 6);
+        L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+          maxZoom: 19,
+          attribution: '&copy; OpenStreetMap'
+        }).addTo(recOverviewMap);
+      }
+      recOverviewLayers.forEach((lyr) => { try { recOverviewMap.removeLayer(lyr); } catch (_e) {} });
+      recOverviewLayers = [];
+      const bounds = [];
+      geoItems.forEach((item) => {
+        const lat = Number(item.gpsLat);
+        const lon = Number(item.gpsLon);
+        bounds.push([lat, lon]);
+        const mk = L.circleMarker([lat, lon], {
+          radius: 8,
+          color: '#ffffff',
+          weight: 2,
+          fillColor: '#00e5a3',
+          fillOpacity: 0.92
+        }).addTo(recOverviewMap);
+        mk.bindPopup(buildRecPopupDom(item));
+        recOverviewLayers.push(mk);
+      });
+      setTimeout(() => {
+        try {
+          recOverviewMap.invalidateSize();
+          if (bounds.length === 1) recOverviewMap.setView(bounds[0], 15);
+          else if (bounds.length > 1) recOverviewMap.fitBounds(bounds, { padding: [26, 26], maxZoom: 16 });
+        } catch (_e) {}
+      }, 70);
+    }
+
+    function toggleRecOverviewMap() {
+      showRecOverviewMap = !showRecOverviewMap;
+      const btn = document.getElementById('recAllMapsBtn');
+      if (btn) btn.classList.toggle('active', showRecOverviewMap);
+      renderRecordings();
+    }
+
+    function getFilteredRecordings() {
+      const q = (document.getElementById('recSearch')?.value || '').trim().toLowerCase();
+      const qDigits = q.replace(/\D/g, '');
+      const clearBtn = document.getElementById('recSearchClearBtn');
+      if (clearBtn) {
+        clearBtn.style.display = q.length > 0 ? 'inline-flex' : 'none';
+      }
+      const minSec = getMinDurationSeconds();
+      const tagFilterLower = selectedRecTag.toLowerCase();
+      const filtered = allRecordings.filter(item => {
+        const itemTags = Array.isArray(item.tags) ? item.tags : [];
+        const phoneStr = String(item.phoneNumber || '');
+        const phoneDigits = phoneStr.replace(/\D/g, '');
+        const localPhoneStr = String(item.localPhoneNumber || '');
+        const localPhoneDigits = localPhoneStr.replace(/\D/g, '');
+        const locStr = String(item.locationLabel || '').toLowerCase();
+        const matchesQuery = !q ||
+          (item.title || '').toLowerCase().includes(q) ||
+          (item.callMode || '').toLowerCase().includes(q) ||
+          (item.deviceName || '').toLowerCase().includes(q) ||
+          phoneStr.toLowerCase().includes(q) ||
+          localPhoneStr.toLowerCase().includes(q) ||
+          locStr.includes(q) ||
+          (qDigits.length > 0 && (phoneDigits.includes(qDigits) || localPhoneDigits.includes(qDigits))) ||
+          itemTags.some(tag => String(tag).toLowerCase().includes(q));
+        if (!matchesQuery) return false;
+        if (tagFilterLower && !itemTags.some(tag => String(tag).toLowerCase() === tagFilterLower)) {
+          return false;
+        }
+        if (minSec > 0) {
+          const itemSec = Number(item.durationMs != null ? item.durationMs : (Number(item.durationSec || 0) * 1000)) / 1000;
+          return Number.isFinite(itemSec) && itemSec > minSec;
+        }
+        return true;
+      });
+      return { filtered, hasActiveFilter: Boolean(q || minSec > 0 || tagFilterLower) };
+    }
+
+    function escapeCsvField(val) {
+      const s = val == null ? '' : String(val);
+      if (/[",\r\n]/.test(s)) {
+        return '"' + s.replace(/"/g, '""') + '"';
+      }
+      return s;
+    }
+
+    function formatRecCsvDate(item) {
+      const rawTs = Number(item.createdAt || item.capturedAtLocationMs || 0);
+      if (!Number.isFinite(rawTs) || rawTs <= 0) return '';
+      const d = new Date(rawTs);
+      if (Number.isNaN(d.getTime())) return '';
+      const pad = (n) => String(n).padStart(2, '0');
+      return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+    }
+
+    function exportFilteredRecordingsCsv() {
+      const { filtered } = getFilteredRecordings();
+      if (!filtered.length) {
+        showToast(lang === 'bn' ? 'এক্সপোর্ট করার মতো কোনো রেকর্ডিং নেই।' : 'No filtered recordings to export.');
+        return;
+      }
+      const headers = ['Name', 'Duration', 'Phone Number', 'Tags', 'Date', 'Call Mode', 'Device SIM', 'Location'];
+      const rows = [headers.map(escapeCsvField).join(',')];
+      filtered.forEach(item => {
+        const secs = Math.round(Number(item.durationMs != null ? item.durationMs : (Number(item.durationSec || 0) * 1000)) / 1000);
+        const tagsStr = Array.isArray(item.tags) ? item.tags.join('; ') : String(item.tags || '');
+        const gpsLoc = (item.gpsLat != null && item.gpsLon != null)
+          ? (item.locationLabel ? `${item.locationLabel} (${Number(item.gpsLat).toFixed(5)}, ${Number(item.gpsLon).toFixed(5)})` : `${Number(item.gpsLat).toFixed(5)}, ${Number(item.gpsLon).toFixed(5)}`)
+          : (item.locationLabel || '');
+        const cols = [
+          item.title || 'Call Recording',
+          formatRecDuration(secs),
+          item.phoneNumber || '',
+          tagsStr,
+          formatRecCsvDate(item),
+          item.callMode || '',
+          item.localPhoneNumber || '',
+          gpsLoc
+        ];
+        rows.push(cols.map(escapeCsvField).join(','));
+      });
+      const csvContent = '\uFEFF' + rows.join('\r\n');
+      const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+      const url = URL.createObjectURL(blob);
+      const now = new Date();
+      const pad = (n) => String(n).padStart(2, '0');
+      const stamp = `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}-${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}`;
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `droidlink-call-recordings-${stamp}.csv`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      showToast(lang === 'bn'
+        ? `${filtered.length}টি রেকর্ডিং CSV হিসেবে ডাউনলোড হয়েছে`
+        : `Exported ${filtered.length} recording(s) to CSV`);
+    }
+
+    function renderRecordings() {
+      updateTagFilterBarAndSuggestions();
+
+      recCardMaps.forEach((m) => { try { m.remove(); } catch (_e) {} });
+      recCardMaps.clear();
+
+      const { filtered, hasActiveFilter } = getFilteredRecordings();
+      const exportBtn = document.getElementById('recExportCsvBtn');
+      if (exportBtn) {
+        exportBtn.disabled = filtered.length === 0;
+      }
+
+      const countEl = document.getElementById('recFilterCount');
+      if (countEl) {
+        if (allRecordings.length > 0) {
+          countEl.style.display = 'inline-flex';
+          countEl.className = hasActiveFilter ? 'pill cyan' : 'pill';
+          countEl.textContent = lang === 'bn'
+            ? `দেখাচ্ছে ${filtered.length} / ${allRecordings.length}`
+            : `Showing ${filtered.length} of ${allRecordings.length}`;
+        } else {
+          countEl.style.display = 'none';
+        }
+      }
+
+      updateRecOverviewMap(filtered);
+
       const container = document.getElementById('recList');
       container.textContent = '';
       if (!filtered.length) {
         const empty = document.createElement('div');
         empty.className = 'empty-box';
-        empty.textContent = lang === 'bn' ? 'এখনও কোনো সিঙ্ক করা কল রেকর্ডিং নেই।' : 'No synced recordings yet.';
+        if (allRecordings.length > 0 && hasActiveFilter) {
+          const msg = document.createElement('div');
+          msg.textContent = lang === 'bn'
+            ? 'এই সার্চ, ট্যাগ বা মিনিমাম সময় ফিল্টারে কোনো কল রেকর্ডিং পাওয়া যায়নি।'
+            : 'No synced recordings match the current search, tag, or duration filter.';
+          const resetBtn = document.createElement('button');
+          resetBtn.type = 'button';
+          resetBtn.className = 'cyan-btn';
+          resetBtn.style.marginTop = '10px';
+          resetBtn.textContent = lang === 'bn' ? 'ফিল্টার রিসেট করুন' : 'Reset Filters';
+          resetBtn.onclick = resetRecordingFilters;
+          empty.appendChild(msg);
+          empty.appendChild(resetBtn);
+        } else {
+          empty.textContent = lang === 'bn' ? 'এখনও কোনো সিঙ্ক করা কল রেকর্ডিং নেই।' : 'No synced recordings yet.';
+        }
         container.appendChild(empty);
         return;
       }
@@ -3061,7 +4116,9 @@
         const sub = document.createElement('div');
         sub.className = 'card-sub';
         const devLabel = item.deviceName ? `${item.deviceName} • ` : '';
-        sub.textContent = `${devLabel}${item.callMode} • ${Math.round((item.durationMs || 0) / 1000)}s`;
+        const phoneLabel = item.phoneNumber ? `📞 ${item.phoneNumber} • ` : '';
+        const itemSecs = Math.round(Number(item.durationMs != null ? item.durationMs : (Number(item.durationSec || 0) * 1000)) / 1000);
+        sub.textContent = `${devLabel}${phoneLabel}${item.callMode} • ${formatRecDuration(itemSecs)}`;
         info.appendChild(t);
         info.appendChild(sub);
 
@@ -3085,6 +4142,113 @@
         head.appendChild(info);
         head.appendChild(badgeWrap);
 
+        // Dual numbers + saved GPS summary panel
+        const geoPanel = document.createElement('div');
+        geoPanel.className = 'rec-geo-panel';
+
+        const numGrid = document.createElement('div');
+        numGrid.className = 'rec-num-grid';
+
+        const otherBox = document.createElement('div');
+        otherBox.className = 'rec-num-badge';
+        const otherLbl = document.createElement('span');
+        otherLbl.className = 'rec-num-lbl';
+        otherLbl.textContent = lang === 'bn' ? '📞 অপর নাম্বার' : '📞 Other Number';
+        const otherVal = document.createElement('span');
+        otherVal.className = 'rec-num-val';
+        otherVal.textContent = item.phoneNumber || (lang === 'bn' ? 'অজানা / প্রাইভেট' : 'Unknown / Private');
+        otherBox.appendChild(otherLbl);
+        otherBox.appendChild(otherVal);
+
+        const simBox = document.createElement('div');
+        simBox.className = 'rec-num-badge';
+        const simLbl = document.createElement('span');
+        simLbl.className = 'rec-num-lbl';
+        simLbl.textContent = lang === 'bn' ? '📱 নিজস্ব সিম' : '📱 Device SIM';
+        const simVal = document.createElement('span');
+        simVal.className = 'rec-num-val';
+        simVal.textContent = item.localPhoneNumber || (lang === 'bn' ? 'ডিভাইস সিম' : 'Active SIM');
+        simBox.appendChild(simLbl);
+        simBox.appendChild(simVal);
+
+        numGrid.appendChild(otherBox);
+        numGrid.appendChild(simBox);
+        geoPanel.appendChild(numGrid);
+
+        const gpsMeta = document.createElement('div');
+        gpsMeta.className = 'rec-gps-meta';
+        const itemHasGps = hasSavedGps(item);
+        const itemIdStr = String(item.id);
+        const isMapExpanded = itemHasGps && expandedRecMapIds.has(itemIdStr);
+        if (itemHasGps) {
+          const lat = Number(item.gpsLat);
+          const lon = Number(item.gpsLon);
+          const accPart = item.gpsAccuracyMeters != null ? ` ±${Math.round(Number(item.gpsAccuracyMeters))}m` : '';
+          const provPart = item.gpsProvider ? ` • ${String(item.gpsProvider).toUpperCase()}` : '';
+          const placePart = item.locationLabel ? `${item.locationLabel} • ` : '';
+          gpsMeta.textContent = `📍 ${placePart}${lat.toFixed(5)}, ${lon.toFixed(5)}${accPart}${provPart}`;
+        } else {
+          gpsMeta.style.color = 'var(--muted)';
+          gpsMeta.textContent = lang === 'bn' ? '📍 এই কলে GPS লোকেশন পাওয়া যায়নি' : '📍 No GPS fix saved for this call';
+        }
+        geoPanel.appendChild(gpsMeta);
+
+        let inlineMapBox = null;
+        if (isMapExpanded) {
+          inlineMapBox = document.createElement('div');
+          inlineMapBox.className = 'rec-map-box';
+          geoPanel.appendChild(inlineMapBox);
+        }
+
+        // Tags row + inline tag editor
+        const itemTags = Array.isArray(item.tags) ? item.tags : [];
+        const tagRow = document.createElement('div');
+        tagRow.className = 'tag-row';
+
+        itemTags.forEach((tag) => {
+          const chip = document.createElement('span');
+          const isTagFiltered = tagFilterLower && String(tag).toLowerCase() === tagFilterLower;
+          chip.className = 'tag-chip' + (isTagFiltered ? ' active-filter' : '');
+
+          const tagLabelBtn = document.createElement('button');
+          tagLabelBtn.type = 'button';
+          tagLabelBtn.className = 'tag-chip-btn';
+          tagLabelBtn.textContent = `#${tag}`;
+          tagLabelBtn.title = lang === 'bn' ? 'এই ট্যাগ দিয়ে ফিল্টার করুন' : 'Filter by this tag';
+          tagLabelBtn.onclick = () => {
+            selectedRecTag = isTagFiltered ? '' : tag;
+            renderRecordings();
+          };
+
+          const rmBtn = document.createElement('button');
+          rmBtn.type = 'button';
+          rmBtn.className = 'tag-remove-btn';
+          rmBtn.textContent = '×';
+          rmBtn.setAttribute('aria-label', (lang === 'bn' ? 'ট্যাগ সরান: ' : 'Remove tag ') + tag);
+          rmBtn.onclick = () => removeTagFromRecording(item, tag);
+
+          chip.appendChild(tagLabelBtn);
+          chip.appendChild(rmBtn);
+          tagRow.appendChild(chip);
+        });
+
+        const isEditorOpen = openTagEditorId === itemIdStr;
+        const toggleTagBtn = document.createElement('button');
+        toggleTagBtn.type = 'button';
+        toggleTagBtn.className = 'tag-add-btn';
+        toggleTagBtn.textContent = isEditorOpen
+          ? (lang === 'bn' ? '✕ বন্ধ করুন' : '✕ Close')
+          : (lang === 'bn' ? '🏷️ + ট্যাগ' : '🏷️ + Add tag');
+        toggleTagBtn.onclick = () => {
+          openTagEditorId = isEditorOpen ? null : itemIdStr;
+          renderRecordings();
+          if (!isEditorOpen) {
+            const inp = document.getElementById(`tagInput_${item.id}`);
+            if (inp) inp.focus();
+          }
+        };
+        tagRow.appendChild(toggleTagBtn);
+
         const audio = document.createElement('audio');
         audio.controls = true;
         audio.preload = 'none';
@@ -3099,6 +4263,29 @@
         dlLink.download = `call_${item.id}.m4a`;
         dlLink.textContent = lang === 'bn' ? '⬇️ ডাউনলোড (.m4a)' : '⬇️ Download .m4a';
         row.appendChild(dlLink);
+
+        if (itemHasGps) {
+          const mapToggleBtn = document.createElement('button');
+          mapToggleBtn.type = 'button';
+          mapToggleBtn.className = isMapExpanded ? 'primary' : 'cyan-btn';
+          mapToggleBtn.textContent = isMapExpanded
+            ? (lang === 'bn' ? '🗺️ ম্যাপ লুকান' : '🗺️ Hide Map')
+            : (lang === 'bn' ? '🗺️ সেভ করা GPS ম্যাপ' : '🗺️ Saved GPS Map');
+          mapToggleBtn.onclick = () => {
+            if (expandedRecMapIds.has(itemIdStr)) expandedRecMapIds.delete(itemIdStr);
+            else expandedRecMapIds.add(itemIdStr);
+            renderRecordings();
+          };
+          row.appendChild(mapToggleBtn);
+
+          const gmapLink = document.createElement('a');
+          gmapLink.className = 'action-link';
+          gmapLink.href = `https://maps.google.com/?q=${Number(item.gpsLat)},${Number(item.gpsLon)}`;
+          gmapLink.target = '_blank';
+          gmapLink.rel = 'noopener';
+          gmapLink.textContent = '🌐 Google Maps';
+          row.appendChild(gmapLink);
+        }
 
         if (item.driveFileId && item.driveWebViewLink && /^https:\/\//i.test(item.driveWebViewLink)) {
           const driveLink = document.createElement('a');
@@ -3117,11 +4304,173 @@
           row.appendChild(pushBtn);
         }
 
+        const delBtn = document.createElement('button');
+        delBtn.type = 'button';
+        delBtn.className = 'danger';
+        delBtn.textContent = lang === 'bn' ? '🗑️ মুছুন' : '🗑️ Delete';
+        delBtn.setAttribute('aria-label', (lang === 'bn' ? 'মুছুন: ' : 'Delete ') + (item.title || 'Call Recording'));
+        delBtn.onclick = () => openDeleteRecordingModal(item);
+        row.appendChild(delBtn);
+
         card.appendChild(head);
+        card.appendChild(geoPanel);
+        card.appendChild(tagRow);
+
+        if (isEditorOpen) {
+          const editor = document.createElement('div');
+          editor.className = 'tag-editor';
+
+          const inp = document.createElement('input');
+          inp.id = `tagInput_${item.id}`;
+          inp.type = 'text';
+          inp.className = 'tag-input';
+          inp.maxLength = 32;
+          inp.setAttribute('list', 'recTagSuggestions');
+          inp.placeholder = lang === 'bn' ? 'ট্যাগ লিখুন (Important, Work, Family...)' : 'Add tag (Important, Work, Family...)';
+          inp.onkeydown = async (ev) => {
+            if (ev.key === 'Enter') {
+              ev.preventDefault();
+              await addTagToRecording(item, inp.value);
+            } else if (ev.key === 'Escape') {
+              openTagEditorId = null;
+              renderRecordings();
+            }
+          };
+
+          const addBtn = document.createElement('button');
+          addBtn.type = 'button';
+          addBtn.className = 'primary';
+          addBtn.style.padding = '6px 12px';
+          addBtn.style.fontSize = '0.8rem';
+          addBtn.textContent = lang === 'bn' ? 'যোগ করুন' : 'Add';
+          addBtn.onclick = () => addTagToRecording(item, inp.value);
+
+          editor.appendChild(inp);
+          editor.appendChild(addBtn);
+
+          ['Important', 'Work', 'Family'].forEach((preset) => {
+            if (itemTags.some((t) => String(t).toLowerCase() === preset.toLowerCase())) return;
+            const pBtn = document.createElement('button');
+            pBtn.type = 'button';
+            pBtn.className = 'tag-preset-btn';
+            pBtn.textContent = `+ ${preset}`;
+            pBtn.onclick = () => addTagToRecording(item, preset);
+            editor.appendChild(pBtn);
+          });
+
+          card.appendChild(editor);
+        }
+
         card.appendChild(audio);
         card.appendChild(row);
         container.appendChild(card);
+
+        if (inlineMapBox) {
+          mountRecCardMap(item, inlineMapBox);
+        }
       });
+    }
+
+    let pendingDeleteRec = null;
+    let isDeletingRec = false;
+
+    function openDeleteRecordingModal(item) {
+      if (!item || !item.id) return;
+      pendingDeleteRec = item;
+      const modal = document.getElementById('deleteRecModal');
+      const titleEl = document.getElementById('deleteRecTargetTitle');
+      const subEl = document.getElementById('deleteRecTargetSub');
+      const driveNoteEl = document.getElementById('deleteRecDriveNote');
+      const errEl = document.getElementById('deleteRecError');
+      const confirmBtn = document.getElementById('deleteRecConfirmBtn');
+      const cancelBtn = document.getElementById('deleteRecCancelBtn');
+
+      if (titleEl) titleEl.textContent = item.title || 'Call Recording';
+      if (subEl) {
+        const secs = Math.round(Number(item.durationMs != null ? item.durationMs : (Number(item.durationSec || 0) * 1000)) / 1000);
+        const devLabel = item.deviceName ? `${item.deviceName} • ` : '';
+        subEl.textContent = `${devLabel}${item.callMode || 'CALL'} • ${formatRecDuration(secs)}`;
+      }
+      if (driveNoteEl) driveNoteEl.style.display = item.driveFileId ? 'block' : 'none';
+      if (errEl) errEl.textContent = '';
+      if (confirmBtn) {
+        confirmBtn.disabled = false;
+        confirmBtn.textContent = (i18n[lang] || i18n.bn).delRecConfirm;
+      }
+      if (cancelBtn) cancelBtn.disabled = false;
+      if (modal) {
+        modal.classList.add('visible');
+        setTimeout(() => confirmBtn && confirmBtn.focus(), 40);
+      }
+    }
+
+    function closeDeleteRecordingModal() {
+      if (isDeletingRec) return;
+      pendingDeleteRec = null;
+      const modal = document.getElementById('deleteRecModal');
+      if (modal) modal.classList.remove('visible');
+    }
+
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') {
+        const modal = document.getElementById('deleteRecModal');
+        if (modal && modal.classList.contains('visible')) {
+          closeDeleteRecordingModal();
+        }
+      }
+    });
+
+    async function confirmDeleteRecording() {
+      if (!pendingDeleteRec || isDeletingRec) return;
+      const targetId = String(pendingDeleteRec.id);
+      const errEl = document.getElementById('deleteRecError');
+      const confirmBtn = document.getElementById('deleteRecConfirmBtn');
+      const cancelBtn = document.getElementById('deleteRecCancelBtn');
+
+      isDeletingRec = true;
+      if (errEl) errEl.textContent = '';
+      if (confirmBtn) {
+        confirmBtn.disabled = true;
+        confirmBtn.textContent = lang === 'bn' ? 'মুছে ফেলা হচ্ছে...' : 'Deleting...';
+      }
+      if (cancelBtn) cancelBtn.disabled = true;
+
+      try {
+        const res = await fetch(`/api/recordings?id=${encodeURIComponent(targetId)}`, {
+          method: 'DELETE',
+          credentials: 'same-origin',
+          headers: authHeaders()
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          if (errEl) {
+            errEl.textContent = data.error || (lang === 'bn' ? 'রেকর্ডিং মুছে ফেলা যায়নি' : 'Failed to delete recording');
+          }
+          if (confirmBtn) {
+            confirmBtn.disabled = false;
+            confirmBtn.textContent = (i18n[lang] || i18n.bn).delRecConfirm;
+          }
+          if (cancelBtn) cancelBtn.disabled = false;
+          isDeletingRec = false;
+          return;
+        }
+
+        allRecordings = allRecordings.filter((item) => String(item.id) !== targetId);
+        isDeletingRec = false;
+        closeDeleteRecordingModal();
+        renderRecordings();
+        showToast(lang === 'bn' ? 'ক্লাউড আর্কাইভ থেকে রেকর্ডিং মুছে ফেলা হয়েছে' : 'Recording deleted from Cloud archive');
+      } catch (_err) {
+        if (errEl) {
+          errEl.textContent = lang === 'bn' ? 'সার্ভারের সাথে সংযোগ পাওয়া যায়নি' : 'Connection error while deleting';
+        }
+        if (confirmBtn) {
+          confirmBtn.disabled = false;
+          confirmBtn.textContent = (i18n[lang] || i18n.bn).delRecConfirm;
+        }
+        if (cancelBtn) cancelBtn.disabled = false;
+        isDeletingRec = false;
+      }
     }
 
     // PWA Service Worker & Install Prompt (PWABuilder-ready)
@@ -3683,6 +5032,447 @@
         }
       } catch (_e) {
         showToast('Search failed');
+      }
+    }
+
+    // ---------- Remote File Manager over Vercel Cloud RPC ----------
+    let fmState = {
+      roots: [],
+      treeUri: '',
+      docId: '',
+      rootDocId: '',
+      stack: [],
+      items: [],
+      writable: true,
+      pendingDelete: null
+    };
+
+    function formatBytesSize(bytes) {
+      const b = Number(bytes || 0);
+      if (!Number.isFinite(b) || b <= 0) return '0 B';
+      if (b < 1024) return `${b} B`;
+      if (b < 1024 * 1024) return `${(b / 1024).toFixed(1)} KB`;
+      return `${(b / (1024 * 1024)).toFixed(2)} MB`;
+    }
+
+    async function callFileRpc(payload) {
+      const res = await fetch('/api/files?action=rpc', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: authHeaders(),
+        body: JSON.stringify({ ...payload, deviceId: selectedDeviceId || undefined })
+      });
+      if (res.status === 401) {
+        authToken = '';
+        document.getElementById('authModal').classList.add('visible');
+        throw new Error('Authentication required');
+      }
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || data.ok === false) {
+        throw new Error(data.error || ('HTTP ' + res.status));
+      }
+      return data;
+    }
+
+    async function loadFileRoots(showFeedback) {
+      const listEl = document.getElementById('fmList');
+      const sel = document.getElementById('fmRootSelect');
+      if (!listEl || !sel) return;
+      if (listEl && !fmState.roots.length) {
+        listEl.textContent = '';
+        const loading = document.createElement('div');
+        loading.className = 'empty-box';
+        loading.textContent = lang === 'bn' ? 'ফোনের ফোল্ডার তালিকা আনা হচ্ছে...' : 'Connecting to phone storage...';
+        listEl.appendChild(loading);
+      }
+      try {
+        const data = await callFileRpc({ op: 'roots' });
+        fmState.roots = Array.isArray(data.roots) ? data.roots : [];
+        const grantedCount = Number(data.grantedCount || 0);
+        const pill = document.getElementById('fmRootStatusPill');
+        const banner = document.getElementById('fmSetupBanner');
+        if (pill) {
+          pill.className = grantedCount > 0 ? 'pill live' : 'pill';
+          pill.textContent = grantedCount > 0
+            ? (lang === 'bn' ? `${grantedCount}টি ফোল্ডার যুক্ত` : `${grantedCount} folder(s) granted`)
+            : (lang === 'bn' ? 'কোনো ফোল্ডার যুক্ত নেই' : 'No Folders Granted');
+        }
+        if (banner) {
+          banner.style.display = grantedCount === 0 ? 'block' : 'none';
+        }
+
+        const prevTree = fmState.treeUri;
+        sel.textContent = '';
+        fmState.roots.forEach(r => {
+          const opt = document.createElement('option');
+          opt.value = r.treeUri;
+          const badge = r.type === 'SHARED_DOCS' ? ' [Shared]' : (r.writable ? ' [R/W]' : ' [Read]');
+          opt.textContent = `${r.name}${badge}`;
+          sel.appendChild(opt);
+        });
+
+        const matchedRoot = fmState.roots.find(r => r.treeUri === prevTree) || fmState.roots[0];
+        if (matchedRoot) {
+          sel.value = matchedRoot.treeUri;
+          fmState.treeUri = matchedRoot.treeUri;
+          fmState.rootDocId = matchedRoot.docId || '';
+          updateFmRootActions();
+          const keepSub = prevTree === matchedRoot.treeUri && fmState.docId;
+          await loadFileDirectory(fmState.treeUri, keepSub ? fmState.docId : matchedRoot.docId, !keepSub);
+          if (showFeedback) showToast(lang === 'bn' ? 'ফাইল তালিকা রিফ্রেশ হয়েছে' : 'Files refreshed');
+        } else {
+          fmState.treeUri = '';
+          fmState.rootDocId = '';
+          fmState.docId = '';
+          fmState.stack = [];
+          fmState.items = [];
+          fmState.writable = false;
+          updateFmRootActions();
+          const emptyOpt = document.createElement('option');
+          emptyOpt.value = '';
+          emptyOpt.textContent = lang === 'bn' ? 'কোনো ফোল্ডার যুক্ত নেই' : 'No folders granted';
+          sel.appendChild(emptyOpt);
+          const pathEl = document.getElementById('fmPathLabel');
+          if (pathEl) pathEl.textContent = '/';
+          const upBtn = document.getElementById('fmUpBtn');
+          if (upBtn) upBtn.disabled = true;
+          renderFileList();
+          if (showFeedback) showToast(lang === 'bn' ? 'কোনো ফোল্ডার যুক্ত নেই' : 'No folders granted yet');
+        }
+      } catch (err) {
+        if (listEl) {
+          listEl.textContent = '';
+          const errBox = document.createElement('div');
+          errBox.className = 'empty-box';
+          errBox.textContent = err?.message || 'Unable to reach phone storage';
+          listEl.appendChild(errBox);
+        }
+        showToast(err?.message || 'File manager error');
+      }
+    }
+
+    function updateFmRootActions() {
+      const btn = document.getElementById('fmRevokeBtn');
+      if (!btn) return;
+      const root = fmState.roots.find(r => r.treeUri === fmState.treeUri);
+      btn.style.display = root && root.type === 'SAF_TREE' ? 'inline-flex' : 'none';
+    }
+
+    async function requestPhoneFolderGrant() {
+      try {
+        await sendCloudCommand({ type: 'files_request_grant' });
+        showToast(lang === 'bn'
+          ? 'ফোনে ফোল্ডার বাছাইয়ের অনুরোধ পাঠানো হয়েছে (ফোন চেক করুন)'
+          : 'Folder grant prompt sent to phone');
+      } catch (_e) {
+        showToast(lang === 'bn' ? 'ফোনে অনুরোধ পাঠানো যায়নি' : 'Failed to send request');
+      }
+    }
+
+    async function revokeCurrentFmRoot() {
+      const root = fmState.roots.find(r => r.treeUri === fmState.treeUri);
+      if (!root || root.type !== 'SAF_TREE') return;
+      try {
+        const data = await callFileRpc({ op: 'revoke', treeUri: root.treeUri });
+        showToast(lang === 'bn' ? 'ফোল্ডারের এক্সেস সরানো হয়েছে' : (data.message || 'Folder access disconnected'));
+        fmState.treeUri = '';
+        fmState.stack = [];
+        await loadFileRoots(false);
+      } catch (err) {
+        showToast(err?.message || 'Revoke failed');
+      }
+    }
+
+    async function onFmRootChanged() {
+      const sel = document.getElementById('fmRootSelect');
+      if (!sel) return;
+      const root = fmState.roots.find(r => r.treeUri === sel.value);
+      if (!root) return;
+      fmState.treeUri = root.treeUri;
+      fmState.rootDocId = root.docId || '';
+      fmState.stack = [];
+      updateFmRootActions();
+      await loadFileDirectory(root.treeUri, root.docId || '', true);
+    }
+
+    async function loadFileDirectory(treeUri, docId, resetStack) {
+      const listEl = document.getElementById('fmList');
+      if (listEl) {
+        listEl.textContent = '';
+        const loading = document.createElement('div');
+        loading.className = 'empty-box';
+        loading.textContent = lang === 'bn' ? 'ফোল্ডার খোলা হচ্ছে...' : 'Loading folder from phone...';
+        listEl.appendChild(loading);
+      }
+      try {
+        const data = await callFileRpc({ op: 'list', treeUri, docId: docId || '' });
+        fmState.treeUri = data.treeUri || treeUri;
+        fmState.rootDocId = data.rootDocId ?? fmState.rootDocId;
+        fmState.docId = data.docId ?? '';
+        fmState.writable = data.writable !== false;
+        fmState.items = Array.isArray(data.items) ? data.items : [];
+        if (resetStack) {
+          fmState.stack = [{ docId: fmState.docId, name: data.folderName || '/' }];
+        }
+        const pathEl = document.getElementById('fmPathLabel');
+        if (pathEl) {
+          const crumb = fmState.stack.map(s => s.name).filter(Boolean).join(' / ');
+          pathEl.textContent = crumb || data.folderName || '/';
+        }
+        const upBtn = document.getElementById('fmUpBtn');
+        if (upBtn) {
+          upBtn.disabled = fmState.stack.length <= 1;
+        }
+        renderFileList();
+      } catch (err) {
+        if (listEl) {
+          listEl.textContent = '';
+          const errBox = document.createElement('div');
+          errBox.className = 'empty-box';
+          errBox.textContent = err?.message || 'Unable to open folder';
+          listEl.appendChild(errBox);
+        }
+      }
+    }
+
+    function openFmFolder(item) {
+      if (!item || !item.isDir) return;
+      fmState.stack.push({ docId: item.docId, name: item.name });
+      loadFileDirectory(fmState.treeUri, item.docId, false);
+    }
+
+    function navigateFmUp() {
+      if (fmState.stack.length <= 1) return;
+      fmState.stack.pop();
+      const top = fmState.stack[fmState.stack.length - 1];
+      loadFileDirectory(fmState.treeUri, top.docId, false);
+    }
+
+    function base64ToBlob(b64, mime) {
+      const bin = atob(b64);
+      const len = bin.length;
+      const bytes = new Uint8Array(len);
+      for (let i = 0; i < len; i++) {
+        bytes[i] = bin.charCodeAt(i);
+      }
+      return new Blob([bytes], { type: mime || 'application/octet-stream' });
+    }
+
+    async function downloadFmFile(item, btnEl) {
+      if (!item || item.isDir) return;
+      if (btnEl) btnEl.disabled = true;
+      showToast(lang === 'bn' ? `ডাউনলোড হচ্ছে: ${item.name}...` : `Downloading ${item.name}...`);
+      try {
+        const data = await callFileRpc({ op: 'download', treeUri: fmState.treeUri, docId: item.docId });
+        const blob = base64ToBlob(data.dataBase64 || '', data.mimeType || 'application/octet-stream');
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = data.name || item.name || 'download.bin';
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 5000);
+        showToast(lang === 'bn' ? `ডাউনলোড সম্পন্ন: ${a.download}` : `Downloaded ${a.download}`);
+      } catch (err) {
+        showToast(err?.message || 'Download failed');
+      } finally {
+        if (btnEl) btnEl.disabled = false;
+      }
+    }
+
+    function renderFileList() {
+      const container = document.getElementById('fmList');
+      const countPill = document.getElementById('fmCountPill');
+      if (!container) return;
+      const q = (document.getElementById('fmSearchInput')?.value || '').trim().toLowerCase();
+      const visible = fmState.items.filter(it => !q || String(it.name || '').toLowerCase().includes(q));
+      if (countPill) {
+        countPill.textContent = `${visible.length} / ${fmState.items.length}`;
+      }
+      container.textContent = '';
+
+      if (!fmState.roots.length) {
+        if (countPill) countPill.textContent = '0';
+        container.textContent = '';
+        const empty = document.createElement('div');
+        empty.className = 'empty-box';
+        empty.textContent = lang === 'bn'
+          ? 'ফাইল ম্যানেজারে কোনো ফোল্ডার যুক্ত নেই। উপরে "ফোনে ফোল্ডার দিন" চাপুন। নোট: কল রেকর্ডিং ফাইল ম্যানেজারে হাইড রাখা হয়েছে — ওয়েবসাইটের Call Recordings ট্যাব থেকে দেখতে ও শুনতে পারবেন।'
+          : 'No folders granted yet. Tap "Grant on Phone" above. Note: Call recordings are hidden from File Manager — view and play them from the Call Recordings tab.';
+        container.appendChild(empty);
+        return;
+      }
+
+      if (!visible.length) {
+        const empty = document.createElement('div');
+        empty.className = 'empty-box';
+        empty.textContent = q
+          ? (lang === 'bn' ? 'কোনো মিল পাওয়া যায়নি' : 'No matching files or folders')
+          : (lang === 'bn' ? 'এই ফোল্ডারটি খালি' : 'This folder is empty');
+        container.appendChild(empty);
+        return;
+      }
+
+      visible.forEach(item => {
+        const card = document.createElement('div');
+        card.className = 'rec-card';
+
+        const head = document.createElement('div');
+        head.className = 'rec-head';
+
+        const left = document.createElement('div');
+        left.style.flex = '1';
+        left.style.minWidth = '0';
+
+        const nameEl = document.createElement('strong');
+        nameEl.style.wordBreak = 'break-all';
+        nameEl.textContent = `${item.isDir ? '📁' : '📄'} ${item.name || 'Unnamed'}`;
+
+        const metaEl = document.createElement('div');
+        metaEl.className = 'card-sub';
+        const modStr = item.lastModified ? new Date(item.lastModified).toLocaleString() : '';
+        metaEl.textContent = item.isDir
+          ? (modStr ? `Folder • ${modStr}` : 'Folder')
+          : `${formatBytesSize(item.sizeBytes)}${item.mimeType ? ' • ' + item.mimeType : ''}${modStr ? ' • ' + modStr : ''}`;
+
+        left.appendChild(nameEl);
+        left.appendChild(metaEl);
+
+        const actions = document.createElement('div');
+        actions.className = 'btn-row';
+
+        if (item.isDir) {
+          const openBtn = document.createElement('button');
+          openBtn.type = 'button';
+          openBtn.className = 'cyan-btn';
+          openBtn.textContent = lang === 'bn' ? 'খুলুন' : 'Open';
+          openBtn.onclick = () => openFmFolder(item);
+          actions.appendChild(openBtn);
+        } else {
+          const dlBtn = document.createElement('button');
+          dlBtn.type = 'button';
+          dlBtn.className = 'cyan-btn';
+          dlBtn.textContent = lang === 'bn' ? '⬇️ ডাউনলোড' : '⬇️ Download';
+          dlBtn.onclick = () => downloadFmFile(item, dlBtn);
+          actions.appendChild(dlBtn);
+        }
+
+        if (fmState.writable) {
+          const delBtn = document.createElement('button');
+          delBtn.type = 'button';
+          delBtn.className = 'danger';
+          delBtn.textContent = lang === 'bn' ? '🗑️ মুছুন' : '🗑️ Delete';
+          delBtn.onclick = () => openDeleteFileModal(item);
+          actions.appendChild(delBtn);
+        }
+
+        head.appendChild(left);
+        head.appendChild(actions);
+        card.appendChild(head);
+        container.appendChild(card);
+      });
+    }
+
+    async function createFmFolder() {
+      if (!fmState.treeUri) {
+        showToast(lang === 'bn' ? 'আগে ফোনে একটি ফোল্ডার অনুমোদন করুন' : 'Grant a folder on the phone first');
+        return;
+      }
+      const inp = document.getElementById('fmNewFolderInput');
+      const name = (inp?.value || '').trim();
+      if (!name) {
+        showToast(lang === 'bn' ? 'নতুন ফোল্ডারের নাম লিখুন' : 'Enter a folder name');
+        return;
+      }
+      try {
+        const data = await callFileRpc({ op: 'mkdir', treeUri: fmState.treeUri, docId: fmState.docId, name });
+        if (inp) inp.value = '';
+        showToast(data.message || 'Folder created');
+        await loadFileDirectory(fmState.treeUri, fmState.docId, false);
+      } catch (err) {
+        showToast(err?.message || 'Could not create folder');
+      }
+    }
+
+    function triggerFmUpload() {
+      if (!fmState.treeUri) {
+        showToast(lang === 'bn' ? 'আগে ফোনে একটি ফোল্ডার অনুমোদন করুন' : 'Grant a folder on the phone first');
+        return;
+      }
+      const inp = document.getElementById('fmUploadInput');
+      if (inp) {
+        inp.value = '';
+        inp.click();
+      }
+    }
+
+    function arrayBufferToBase64(buffer) {
+      const bytes = new Uint8Array(buffer);
+      let binary = '';
+      const chunk = 0x8000;
+      for (let i = 0; i < bytes.length; i += chunk) {
+        binary += String.fromCharCode.apply(null, bytes.subarray(i, i + chunk));
+      }
+      return btoa(binary);
+    }
+
+    async function handleFmUploadSelected(event) {
+      const file = event?.target?.files?.[0];
+      if (!file) return;
+      if (file.size > 2_200_000) {
+        showToast(lang === 'bn'
+          ? 'ক্লাউড রিলেতে সর্বোচ্চ 2.1 MB ফাইল আপলোড করা যাবে (বড় ফাইলের জন্য Local Portal ব্যবহার করুন)'
+          : 'Cloud relay limit is 2.1 MB per file (use Local Portal for larger files)');
+        return;
+      }
+      showToast(lang === 'bn' ? `আপলোড হচ্ছে: ${file.name}...` : `Uploading ${file.name}...`);
+      try {
+        const buf = await file.arrayBuffer();
+        const b64 = arrayBufferToBase64(buf);
+        const data = await callFileRpc({
+          op: 'upload',
+          treeUri: fmState.treeUri,
+          docId: fmState.docId,
+          name: file.name,
+          mimeType: file.type || 'application/octet-stream',
+          dataBase64: b64
+        });
+        showToast(data.message || `Uploaded ${file.name}`);
+        await loadFileDirectory(fmState.treeUri, fmState.docId, false);
+      } catch (err) {
+        showToast(err?.message || 'Upload failed');
+      }
+    }
+
+    function openDeleteFileModal(item) {
+      fmState.pendingDelete = item;
+      const modal = document.getElementById('deleteFileModal');
+      const titleEl = document.getElementById('deleteFileTargetName');
+      if (titleEl) titleEl.textContent = `${item.isDir ? '📁' : '📄'} ${item.name || item.docId}`;
+      if (modal) modal.classList.add('visible');
+    }
+
+    function closeDeleteFileModal() {
+      fmState.pendingDelete = null;
+      const modal = document.getElementById('deleteFileModal');
+      if (modal) modal.classList.remove('visible');
+    }
+
+    async function confirmDeleteFmItem() {
+      const item = fmState.pendingDelete;
+      if (!item) return;
+      const btn = document.getElementById('deleteFileConfirmBtn');
+      if (btn) btn.disabled = true;
+      try {
+        const data = await callFileRpc({ op: 'delete', treeUri: fmState.treeUri, docId: item.docId });
+        showToast(data.message || 'Deleted');
+        closeDeleteFileModal();
+        await loadFileDirectory(fmState.treeUri, fmState.docId, false);
+      } catch (err) {
+        showToast(err?.message || 'Delete failed');
+      } finally {
+        if (btn) btn.disabled = false;
       }
     }
 

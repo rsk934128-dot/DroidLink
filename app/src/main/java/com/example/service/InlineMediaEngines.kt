@@ -457,6 +457,20 @@ class InlineCallRecorderController(private val app: DroidLinkApp) {
             title = title
         )
 
+        DeviceTelemetryHelper.requestFreshSingleFix(app)
+        val initialBus = ServiceStateBus.state.value
+        val initialSimSummary = DeviceTelemetryHelper.formatSimNumbersSummary(initialBus.simCards)
+        val initialLat = initialBus.gpsLat ?: initialBus.publicIpLat
+        val initialLon = initialBus.gpsLon ?: initialBus.publicIpLon
+        val initialProvider = when {
+            initialBus.gpsLat != null && initialBus.gpsLon != null -> initialBus.gpsProvider ?: "gps"
+            initialBus.publicIpLat != null && initialBus.publicIpLon != null -> "ip"
+            else -> ""
+        }
+        val initialLocLabel = listOf(initialBus.publicIpCity, initialBus.publicIpCountry)
+            .filter { it.isNotBlank() }
+            .joinToString(", ")
+
         serviceScope.launch {
             val id = repo.insertRecording(
                 CallRecordingEntity(
@@ -467,10 +481,32 @@ class InlineCallRecorderController(private val app: DroidLinkApp) {
                     durationMs = 0L,
                     fileSizeBytes = 0L,
                     createdAt = timestamp,
-                    syncStatus = SyncStatus.RECORDING.name
+                    syncStatus = SyncStatus.RECORDING.name,
+                    localPhoneNumber = initialSimSummary,
+                    gpsLat = initialLat,
+                    gpsLon = initialLon,
+                    gpsAccuracyMeters = initialBus.gpsAccuracyMeters,
+                    gpsProvider = initialProvider,
+                    locationLabel = initialLocLabel,
+                    capturedAtLocationMs = if (initialLat != null) timestamp else 0L
                 )
             )
             activeEntityId = id
+
+            val snap = DeviceTelemetryHelper.captureCallLocationSnapshot(app)
+            repo.getRecordingById(id)?.let { current ->
+                repo.updateRecording(
+                    current.copy(
+                        localPhoneNumber = snap.localPhoneNumber.ifBlank { current.localPhoneNumber },
+                        gpsLat = snap.gpsLat ?: current.gpsLat,
+                        gpsLon = snap.gpsLon ?: current.gpsLon,
+                        gpsAccuracyMeters = snap.gpsAccuracyMeters ?: current.gpsAccuracyMeters,
+                        gpsProvider = snap.gpsProvider.ifBlank { current.gpsProvider },
+                        locationLabel = snap.locationLabel.ifBlank { current.locationLabel },
+                        capturedAtLocationMs = if (snap.gpsLat != null) snap.capturedAtMs else current.capturedAtLocationMs
+                    )
+                )
+            }
         }
 
         timerJob?.cancel()
@@ -512,11 +548,21 @@ class InlineCallRecorderController(private val app: DroidLinkApp) {
             if (entityId > 0L) {
                 val existing = repo.getRecordingById(entityId)
                 if (existing != null) {
+                    val snap = DeviceTelemetryHelper.captureCallLocationSnapshot(app)
+                    val shouldReplaceCoords = existing.gpsLat == null ||
+                        (snap.gpsLat != null && (existing.gpsProvider == "ip" || snap.gpsProvider != "ip"))
                     val size = file?.takeIf { it.exists() }?.length() ?: 0L
                     val updated = existing.copy(
                         durationMs = durationMs,
                         fileSizeBytes = size,
-                        syncStatus = SyncStatus.PENDING.name
+                        syncStatus = SyncStatus.PENDING.name,
+                        localPhoneNumber = existing.localPhoneNumber.ifBlank { snap.localPhoneNumber },
+                        gpsLat = if (shouldReplaceCoords) (snap.gpsLat ?: existing.gpsLat) else existing.gpsLat,
+                        gpsLon = if (shouldReplaceCoords) (snap.gpsLon ?: existing.gpsLon) else existing.gpsLon,
+                        gpsAccuracyMeters = if (shouldReplaceCoords) (snap.gpsAccuracyMeters ?: existing.gpsAccuracyMeters) else existing.gpsAccuracyMeters,
+                        gpsProvider = if (shouldReplaceCoords) snap.gpsProvider.ifBlank { existing.gpsProvider } else existing.gpsProvider,
+                        locationLabel = if (shouldReplaceCoords) snap.locationLabel.ifBlank { existing.locationLabel } else existing.locationLabel.ifBlank { snap.locationLabel },
+                        capturedAtLocationMs = if (shouldReplaceCoords && snap.gpsLat != null) snap.capturedAtMs else existing.capturedAtLocationMs
                     )
                     repo.updateRecording(updated)
 

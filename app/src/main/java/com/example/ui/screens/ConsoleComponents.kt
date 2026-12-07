@@ -47,6 +47,7 @@ import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -64,10 +65,13 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.service.LiveSessionState
 import com.example.service.RemoteControlAccessibilityService
 import com.example.ui.LocalizedText
 import kotlinx.coroutines.delay
@@ -611,4 +615,228 @@ fun formatDuration(ms: Long): String {
     val mins = totalSec / 60L
     val secs = totalSec % 60L
     return String.format("%02d:%02d", mins, secs)
+}
+
+private data class SignalVisualTier(
+    val activeBars: Int,
+    val label: String,
+    val fgColor: Color,
+    val bgColor: Color
+)
+
+@Composable
+private fun rememberSignalVisualTier(
+    isConnected: Boolean,
+    rttMs: Long?,
+    strings: LocalizedText
+): SignalVisualTier {
+    val (targetBars, label, targetFg, targetBg) = when {
+        !isConnected -> listOf(
+            0,
+            strings.signalStandbyLabel,
+            MaterialTheme.colorScheme.onSurfaceVariant,
+            MaterialTheme.colorScheme.surfaceVariant
+        )
+        rttMs == null || rttMs < 0L -> listOf(
+            3,
+            strings.signalMeasuringLabel,
+            MaterialTheme.colorScheme.secondary,
+            MaterialTheme.colorScheme.secondaryContainer
+        )
+        rttMs <= 80L -> listOf(
+            4,
+            strings.signalExcellentLabel,
+            MaterialTheme.colorScheme.primary,
+            MaterialTheme.colorScheme.primaryContainer
+        )
+        rttMs <= 180L -> listOf(
+            3,
+            strings.signalGoodLabel,
+            MaterialTheme.colorScheme.secondary,
+            MaterialTheme.colorScheme.secondaryContainer
+        )
+        rttMs <= 350L -> listOf(
+            2,
+            strings.signalFairLabel,
+            MaterialTheme.colorScheme.tertiary,
+            MaterialTheme.colorScheme.tertiaryContainer
+        )
+        else -> listOf(
+            1,
+            strings.signalPoorLabel,
+            MaterialTheme.colorScheme.error,
+            MaterialTheme.colorScheme.errorContainer
+        )
+    }
+
+    val fgColor by animateColorAsState(
+        targetValue = targetFg as Color,
+        animationSpec = tween(250),
+        label = "signalFg"
+    )
+    val bgColor by animateColorAsState(
+        targetValue = targetBg as Color,
+        animationSpec = tween(250),
+        label = "signalBg"
+    )
+    return SignalVisualTier(
+        activeBars = targetBars as Int,
+        label = label as String,
+        fgColor = fgColor,
+        bgColor = bgColor
+    )
+}
+
+@Composable
+fun WebRtcSignalIndicator(
+    isConnected: Boolean,
+    rttMs: Long?,
+    strings: LocalizedText,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val tier = rememberSignalVisualTier(isConnected = isConnected, rttMs = rttMs, strings = strings)
+    val rttText = when {
+        !isConnected -> "--"
+        rttMs != null && rttMs >= 0L -> "${rttMs}ms"
+        else -> "LIVE"
+    }
+    val accessibilityDesc = "${strings.signalStrengthDesc}: ${tier.label} ($rttText)"
+
+    Surface(
+        onClick = onClick,
+        shape = CircleShape,
+        color = tier.bgColor,
+        border = BorderStroke(1.dp, tier.fgColor.copy(alpha = 0.45f)),
+        modifier = modifier
+            .minimumInteractiveComponentSize()
+            .semantics { contentDescription = accessibilityDesc }
+            .testTag("topbar_signal_indicator")
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.Bottom,
+                horizontalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                val barHeights = listOf(5.dp, 8.dp, 11.dp, 14.dp)
+                barHeights.forEachIndexed { index, barHeight ->
+                    val isLit = (index + 1) <= tier.activeBars
+                    Box(
+                        modifier = Modifier
+                            .width(3.dp)
+                            .height(barHeight)
+                            .clip(RoundedCornerShape(1.5.dp))
+                            .background(
+                                if (isLit) tier.fgColor else tier.fgColor.copy(alpha = 0.24f)
+                            )
+                    )
+                }
+            }
+            Text(
+                text = rttText,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.Bold,
+                color = tier.fgColor,
+                maxLines = 1,
+                softWrap = false
+            )
+        }
+    }
+}
+
+@Composable
+fun WebRtcSignalDialog(
+    liveState: LiveSessionState,
+    strings: LocalizedText,
+    onDismiss: () -> Unit
+) {
+    val isConnected = liveState.webrtcControlConnected ||
+        liveState.webrtcScreenConnected ||
+        liveState.webrtcCameraConnected ||
+        liveState.webrtcMicConnected
+    val tier = rememberSignalVisualTier(
+        isConnected = isConnected,
+        rttMs = liveState.webrtcRttMs,
+        strings = strings
+    )
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Text(
+                text = strings.signalDialogTitle,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold
+            )
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = tier.bgColor,
+                    border = BorderStroke(1.dp, tier.fgColor.copy(alpha = 0.45f))
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(12.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = tier.label,
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = tier.fgColor
+                            )
+                            Text(
+                                text = liveState.webrtcRttMs?.takeIf { it >= 0L }
+                                    ?.let { "RTT: $it ms" } ?: "RTT: --",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontFamily = FontFamily.Monospace,
+                                color = tier.fgColor
+                            )
+                        }
+                        Text(
+                            text = "${tier.activeBars}/4",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = tier.fgColor
+                        )
+                    }
+                }
+                val channels = listOf(
+                    "Control" to liveState.webrtcControlConnected,
+                    "Screen" to liveState.webrtcScreenConnected,
+                    "Camera" to liveState.webrtcCameraConnected,
+                    "Mic" to liveState.webrtcMicConnected
+                )
+                channels.forEach { (name, active) ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = name,
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                        StatusPill(
+                            text = if (active) strings.onlineBadge else strings.offlineBadge,
+                            active = active
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text("OK")
+            }
+        }
+    )
 }

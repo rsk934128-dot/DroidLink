@@ -30,6 +30,12 @@ class DroidLinkRepository(
 
     suspend fun getRecordingById(id: Long): CallRecordingEntity? = dao.getById(id)
 
+    suspend fun updateRecordingTags(id: Long, tags: List<String>): List<String> {
+        val clean = CallRecordingEntity.normalizeTags(tags)
+        dao.updateTags(id, CallRecordingEntity.encodeTags(clean))
+        return clean
+    }
+
     suspend fun deleteRecording(recording: CallRecordingEntity) {
         runCatching { File(recording.filePath).delete() }
         dao.deleteById(recording.id)
@@ -86,6 +92,7 @@ class DroidLinkRepository(
     suspend fun updateAutoRecordPhoneCalls(enabled: Boolean) = prefs.setAutoRecordPhoneCalls(enabled)
     suspend fun updateAutoUploadAfterCall(enabled: Boolean) = prefs.setAutoUploadAfterCall(enabled)
     suspend fun updateUseBengaliUi(useBengali: Boolean) = prefs.setUseBengaliUi(useBengali)
+    suspend fun updateUseDarkTheme(darkTheme: Boolean) = prefs.setUseDarkTheme(darkTheme)
     suspend fun updateRequirePinForWebControl(required: Boolean) = prefs.setRequirePinForWebControl(required)
     suspend fun updateKeepAlwaysOn(enabled: Boolean) = prefs.setKeepAlwaysOn(enabled)
     suspend fun updatePairedAccountEmail(email: String) = prefs.setPairedAccountEmail(email)
@@ -140,6 +147,12 @@ class DroidLinkRepository(
         prefs.setPermissionsGrantedOnce(granted)
 
     fun recordingsDir(): File {
-        return File(context.filesDir, "call_recordings").apply { mkdirs() }
+        return File(context.filesDir, "call_recordings").apply {
+            mkdirs()
+            runCatching {
+                val noMedia = File(this, ".nomedia")
+                if (!noMedia.exists()) noMedia.createNewFile()
+            }
+        }
     }
 }

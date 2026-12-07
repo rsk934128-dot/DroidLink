@@ -20,12 +20,15 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.CloudUpload
+import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Translate
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -73,6 +76,7 @@ fun SettingsScreen(
     onToggleRequirePin: (Boolean) -> Unit,
     onToggleAlwaysOn: (Boolean) -> Unit,
     onToggleHideNotifications: (Boolean) -> Unit = {},
+    onToggleTheme: () -> Unit = {},
     onToggleLanguage: () -> Unit,
     onRequestPermissions: () -> Unit,
     modifier: Modifier = Modifier
@@ -453,9 +457,47 @@ fun SettingsScreen(
                 }
             }
 
-            // Language Preference
+            // Appearance & Language Preference
             item {
                 ConsoleCard {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(
+                                imageVector = if (settings.useDarkTheme) Icons.Filled.DarkMode else Icons.Filled.LightMode,
+                                contentDescription = strings.themeModeLabel,
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                            Text(
+                                text = strings.themeModeLabel,
+                                style = MaterialTheme.typography.bodyLarge
+                            )
+                        }
+                        FilledTonalButton(
+                            onClick = onToggleTheme,
+                            modifier = Modifier
+                                .height(48.dp)
+                                .testTag("settings_theme_button")
+                        ) {
+                            Text(
+                                if (settings.useDarkTheme) {
+                                    "${strings.themeDarkLabel} → ${strings.themeLightLabel}"
+                                } else {
+                                    "${strings.themeLightLabel} → ${strings.themeDarkLabel}"
+                                }
+                            )
+                        }
+                    }
+
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f))
+
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,

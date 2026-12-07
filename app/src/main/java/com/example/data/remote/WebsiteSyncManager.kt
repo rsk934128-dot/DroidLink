@@ -104,10 +104,25 @@ class WebsiteSyncManager(
                 put("id", recording.id)
                 put("title", recording.title)
                 put("phoneNumber", recording.phoneNumber)
+                put("localPhoneNumber", recording.localPhoneNumber)
+                if (recording.gpsLat != null && recording.gpsLon != null) {
+                    put("gpsLat", recording.gpsLat)
+                    put("gpsLon", recording.gpsLon)
+                }
+                if (recording.gpsAccuracyMeters != null) {
+                    put("gpsAccuracyMeters", recording.gpsAccuracyMeters.toDouble())
+                }
+                if (recording.gpsProvider.isNotBlank()) put("gpsProvider", recording.gpsProvider)
+                if (recording.locationLabel.isNotBlank()) put("locationLabel", recording.locationLabel)
+                if (recording.capturedAtLocationMs > 0L) put("capturedAtLocationMs", recording.capturedAtLocationMs)
                 put("callMode", recording.callMode)
                 put("durationMs", recording.durationMs)
                 put("fileSizeBytes", audioFile.length())
                 put("createdAt", recording.createdAt)
+                val tagList = recording.tagList()
+                if (tagList.isNotEmpty()) {
+                    put("tags", org.json.JSONArray(tagList))
+                }
                 if (deviceId.isNotBlank()) put("deviceId", deviceId)
                 if (deviceName.isNotBlank()) put("deviceName", deviceName)
             }.toString()

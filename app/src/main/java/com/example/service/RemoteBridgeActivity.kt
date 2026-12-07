@@ -20,6 +20,7 @@ class RemoteBridgeActivity : ComponentActivity() {
         const val ACTION_SCREEN = "screen"
         const val ACTION_ACCESSIBILITY = "accessibility"
         const val ACTION_ADMIN = "admin"
+        const val ACTION_FILES = "files"
 
         private const val EXTRA_TARGET_ACTION = "extra_target_action"
         private const val EXTRA_CALL_MODE = "extra_call_mode"
@@ -104,6 +105,39 @@ class RemoteBridgeActivity : ComponentActivity() {
                     title = "Activate DroidLink Device Admin",
                     text = "Tap here to turn ON Device Admin uninstall protection",
                     event = "Tap DroidLink notification on phone to activate Device Admin"
+                )
+                return
+            }
+
+            if (action == ACTION_FILES) {
+                val intent = Intent(Intent.ACTION_VIEW, android.net.Uri.parse("droidlink://action/files")).apply {
+                    setPackage(appContext.packageName)
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                }
+                val canOpenDirectly = ServiceStateBus.state.value.isAppInForeground ||
+                    DroidLinkDeviceAdminReceiver.isDeviceOwner(appContext) ||
+                    Settings.canDrawOverlays(appContext) ||
+                    RemoteControlAccessibilityService.instance != null
+                if (canOpenDirectly) {
+                    val opened = runCatching {
+                        val a11y = RemoteControlAccessibilityService.instance
+                        if (!ServiceStateBus.state.value.isAppInForeground && a11y != null) {
+                            a11y.startActivity(intent)
+                        } else {
+                            appContext.startActivity(intent)
+                        }
+                    }.isSuccess
+                    if (opened) {
+                        ServiceStateBus.setLastWebEvent("Folder access picker opened on phone")
+                        return
+                    }
+                }
+                onBackgroundBlocked(
+                    context = appContext,
+                    action = ACTION_FILES,
+                    title = "Grant File Manager Folder",
+                    text = "Tap here to select phone folders for DroidLink File Manager",
+                    event = "Tap DroidLink notification on phone to grant folder access"
                 )
                 return
             }
@@ -314,6 +348,19 @@ class RemoteBridgeActivity : ComponentActivity() {
                 startActivity(
                     DroidLinkDeviceAdminReceiver.buildActivateIntent(this).apply {
                         addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                )
+            }
+            window.decorView.postDelayed({ finishSilently() }, 300L)
+            return
+        }
+
+        if (targetAction == ACTION_FILES) {
+            runCatching {
+                startActivity(
+                    Intent(Intent.ACTION_VIEW, android.net.Uri.parse("droidlink://action/files")).apply {
+                        setPackage(packageName)
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
                     }
                 )
             }

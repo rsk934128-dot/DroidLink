@@ -34,6 +34,7 @@ import com.example.service.ScreenMonitorService
 import com.example.service.ServiceStateBus
 import com.example.service.SimCardInfo
 import com.example.service.SimChangeMonitor
+import com.example.service.StorageFileManager
 import com.example.service.WebPortalService
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -59,6 +60,15 @@ enum class RecordingFilter {
     SYNCED
 }
 
+enum class MinDurationFilter(val minDurationMs: Long) {
+    ALL(0L),
+    OVER_30S(30_000L),
+    OVER_1M(60_000L),
+    OVER_3M(180_000L),
+    OVER_5M(300_000L),
+    OVER_10M(600_000L)
+}
+
 data class PermissionSnapshot(
     val camera: Boolean = false,
     val microphone: Boolean = false,
@@ -67,8 +77,11 @@ data class PermissionSnapshot(
     val notifications: Boolean = true,
     val accessibility: Boolean = false,
     val batteryUnrestricted: Boolean = false,
-    val autoRevokeExempt: Boolean = true
-)
+    val autoRevokeExempt: Boolean = true,
+    val fileManagerFoldersCount: Int = 0
+) {
+    val fileManagerGranted: Boolean get() = fileManagerFoldersCount > 0
+}
 
 data class NetworkSearchState(
     val isRefreshingTelemetry: Boolean = false,
@@ -85,7 +98,9 @@ data class UiFeedback(
     val playingRecordingId: Long? = null,
     val isTestingConnection: Boolean = false,
     val testConnectionResult: String? = null,
-    val selectedFilter: RecordingFilter = RecordingFilter.ALL
+    val selectedFilter: RecordingFilter = RecordingFilter.ALL,
+    val selectedMinDuration: MinDurationFilter = MinDurationFilter.ALL,
+    val recordingsSearchQuery: String = ""
 )
 
 class AuthFlowException(message: String, val errorCode: String = "") : IllegalStateException(message)
@@ -175,6 +190,7 @@ class DroidLinkViewModel(application: Application) : AndroidViewModel(applicatio
         }
         DroidLinkDeviceAdminReceiver.refreshBusStatus(app)
         ServiceStateBus.setOnlineState(repo.syncManager.isNetworkAvailable())
+        val grantedFolders = StorageFileManager.refreshBusFileManagerCount(app)
         _permissions.value = PermissionSnapshot(
             camera = cam,
             microphone = mic,
@@ -183,7 +199,8 @@ class DroidLinkViewModel(application: Application) : AndroidViewModel(applicatio
             notifications = notif,
             accessibility = access,
             batteryUnrestricted = batteryOk,
-            autoRevokeExempt = autoRevokeOk
+            autoRevokeExempt = autoRevokeOk,
+            fileManagerFoldersCount = grantedFolders
         )
         if (ServiceStateBus.state.value.isAppInForeground && ServiceStateBus.state.value.isPortalRunning) {
             WebPortalService.refreshPrivilegedCapabilities(app)
@@ -203,6 +220,12 @@ class DroidLinkViewModel(application: Application) : AndroidViewModel(applicatio
     fun toggleLanguage() {
         viewModelScope.launch {
             repo.updateUseBengaliUi(!settings.value.useBengaliUi)
+        }
+    }
+
+    fun toggleTheme() {
+        viewModelScope.launch {
+            repo.updateUseDarkTheme(!settings.value.useDarkTheme)
         }
     }
 
@@ -978,6 +1001,39 @@ class DroidLinkViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun setFilter(filter: RecordingFilter) {
         _feedback.update { it.copy(selectedFilter = filter) }
+    }
+
+    fun setMinDurationFilter(minDuration: MinDurationFilter) {
+        _feedback.update { it.copy(selectedMinDuration = minDuration) }
+    }
+
+    fun setRecordingsSearchQuery(query: String) {
+        _feedback.update { it.copy(recordingsSearchQuery = query) }
+    }
+
+    fun addRecordingTag(recordingId: Long, rawTag: String) {
+        val clean = CallRecordingEntity.normalizeTags(listOf(rawTag)).firstOrNull() ?: return
+        viewModelScope.launch {
+            val rec = repo.getRecordingById(recordingId) ?: return@launch
+            val current = rec.tagList()
+            if (current.any { it.equals(clean, ignoreCase = true) }) {
+                showMessage("Tag \"$clean\" already added")
+                return@launch
+            }
+            if (current.size >= 12) {
+                showMessage("Maximum 12 tags per recording")
+                return@launch
+            }
+            repo.updateRecordingTags(recordingId, current + clean)
+        }
+    }
+
+    fun removeRecordingTag(recordingId: Long, tagToRemove: String) {
+        viewModelScope.launch {
+            val rec = repo.getRecordingById(recordingId) ?: return@launch
+            val next = rec.tagList().filterNot { it.equals(tagToRemove, ignoreCase = true) }
+            repo.updateRecordingTags(recordingId, next)
+        }
     }
 
     fun showMessage(msg: String) {

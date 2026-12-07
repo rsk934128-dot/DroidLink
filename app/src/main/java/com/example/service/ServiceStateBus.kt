@@ -98,7 +98,11 @@ data class LiveSessionState(
     val simChangeAlerts: List<String> = emptyList(),
     val sirenActive: Boolean = false,
     val sirenStartedAt: Long = 0L,
-    val hideMobileNotifications: Boolean = true
+    val hideMobileNotifications: Boolean = true,
+    val fileManagerFoldersCount: Int = 0,
+    val masterVolumePercent: Int = 50,
+    val mediaVolumePercent: Int = 50,
+    val notificationVolumePercent: Int = 50
 )
 
 object ServiceStateBus {
@@ -479,5 +483,19 @@ object ServiceStateBus {
 
     fun setHideMobileNotifications(hidden: Boolean) {
         _state.update { it.copy(hideMobileNotifications = hidden) }
+    }
+
+    fun updateFileManagerFoldersCount(count: Int) {
+        _state.update { it.copy(fileManagerFoldersCount = count) }
+    }
+
+    fun updateVolumeState(masterPercent: Int, mediaPercent: Int, notificationPercent: Int) {
+        _state.update {
+            it.copy(
+                masterVolumePercent = masterPercent.coerceIn(0, 100),
+                mediaVolumePercent = mediaPercent.coerceIn(0, 100),
+                notificationVolumePercent = notificationPercent.coerceIn(0, 100)
+            )
+        }
     }
 }

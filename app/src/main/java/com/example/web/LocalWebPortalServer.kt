@@ -10,6 +10,7 @@ import android.os.BatteryManager
 import android.os.Build
 import android.os.Environment
 import android.os.StatFs
+import android.util.Base64
 import androidx.core.content.ContextCompat
 import com.example.data.auth.AuthResult
 import com.example.data.auth.AuthSession
@@ -26,10 +27,12 @@ import com.example.service.RemoteBridgeActivity
 import com.example.service.RemoteCameraService
 import com.example.service.RemoteControlAccessibilityService
 import com.example.service.RemoteMicService
+import com.example.service.RemoteVolumeManager
 import com.example.service.ScreenConsentActivity
 import com.example.service.ScreenMonitorService
 import com.example.service.ServiceStateBus
 import com.example.service.SimChangeMonitor
+import com.example.service.StorageFileManager
 import com.example.service.WebPortalService
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -161,7 +164,12 @@ class LocalWebPortalServer(
                 }
 
                 val contentLength = headers["content-length"]?.toIntOrNull() ?: 0
-                val bodyBytes = if (contentLength in 1..65536) {
+                val maxBodyBytes = if (path == "/api/files/upload") 6 * 1024 * 1024 else 65536
+                if (contentLength > maxBodyBytes) {
+                    sendJson(output, 400, JSONObject().put("error", "Payload too large (max ${maxBodyBytes / 1024} KB)"))
+                    return
+                }
+                val bodyBytes = if (contentLength in 1..maxBodyBytes) {
                     val buf = ByteArray(contentLength)
                     var read = 0
                     while (read < contentLength) {
@@ -451,6 +459,13 @@ class LocalWebPortalServer(
                             put("sirenActive", simBus.sirenActive)
                             put("sirenStartedAt", simBus.sirenStartedAt)
                             put("hideMobileNotifications", settings.hideMobileNotifications)
+                            val fileFoldersCount = StorageFileManager.refreshBusFileManagerCount(context)
+                            put("fileManagerFoldersCount", fileFoldersCount)
+                            put("fileManagerReady", fileFoldersCount > 0)
+                            val volSnap = RemoteVolumeManager.refreshBusVolume(context)
+                            put("masterVolumePercent", volSnap.masterPercent)
+                            put("mediaVolumePercent", volSnap.mediaPercent)
+                            put("notificationVolumePercent", volSnap.notificationPercent)
                             put("vercelUrl", settings.vercelRelayUrl)
                         }
                         sendJson(output, 200, json)
@@ -706,11 +721,13 @@ class LocalWebPortalServer(
                             }.getOrNull()
                             val modeStr = json?.optString("mode") ?: CallMode.ONLINE_VOIP.name
                             val mode = runCatching { CallMode.valueOf(modeStr) }.getOrDefault(CallMode.ONLINE_VOIP)
+                            val phoneNumber = json?.optString("phoneNumber").orEmpty().trim()
                             ServiceStateBus.setLastWebEvent("Starting Call Recording...")
                             RemoteBridgeActivity.launchViaBridgeOrDirect(
                                 context = context,
                                 action = RemoteBridgeActivity.ACTION_RECORDING,
-                                callMode = mode.name
+                                callMode = mode.name,
+                                phoneNumber = phoneNumber
                             )
                             val ready = awaitServiceCondition(1300L) {
                                 ServiceStateBus.state.value.isCallRecording
@@ -806,6 +823,28 @@ class LocalWebPortalServer(
                             RemoteMicService.toggleSpeaker(context)
                             sendJson(output, 200, JSONObject().put("message", "Speakerphone toggled"))
                         }
+                    }
+
+                    method == "POST" && path == "/api/mic/volume" -> {
+                        val json = runCatching {
+                            JSONObject(String(bodyBytes, StandardCharsets.UTF_8))
+                        }.getOrNull() ?: JSONObject()
+                        val res = RemoteVolumeManager.applyVolumeCommand(context, json)
+                        val snap = res.snapshot
+                        sendJson(
+                            output,
+                            200,
+                            JSONObject()
+                                .put("ok", true)
+                                .put("masterVolumePercent", snap.masterPercent)
+                                .put("mediaVolumePercent", snap.mediaPercent)
+                                .put("notificationVolumePercent", snap.notificationPercent)
+                                .put("notificationPolicyRestricted", res.notificationPolicyRestricted)
+                                .put(
+                                    "message",
+                                    "Master ${snap.masterPercent}% (Media ${snap.mediaPercent}%, Notification ${snap.notificationPercent}%)"
+                                )
+                        )
                     }
 
                     method == "GET" && path == "/api/screen/stream" -> {
@@ -932,12 +971,20 @@ class LocalWebPortalServer(
                                     put("id", rec.id)
                                     put("title", rec.title)
                                     put("phoneNumber", rec.phoneNumber)
+                                    put("localPhoneNumber", rec.localPhoneNumber)
+                                    put("gpsLat", rec.gpsLat ?: JSONObject.NULL)
+                                    put("gpsLon", rec.gpsLon ?: JSONObject.NULL)
+                                    put("gpsAccuracyMeters", rec.gpsAccuracyMeters?.toDouble() ?: JSONObject.NULL)
+                                    put("gpsProvider", rec.gpsProvider)
+                                    put("locationLabel", rec.locationLabel)
+                                    put("capturedAtLocationMs", rec.capturedAtLocationMs)
                                     put("callMode", rec.callMode)
                                     put("durationMs", rec.durationMs)
                                     put("fileSizeBytes", rec.fileSizeBytes)
                                     put("createdAt", rec.createdAt)
                                     put("syncStatus", rec.syncStatus)
                                     put("remoteUrl", rec.remoteUrl ?: "")
+                                    put("tags", JSONArray(rec.tagList()))
                                 }
                             )
                         }
@@ -947,6 +994,40 @@ class LocalWebPortalServer(
                             "application/json; charset=utf-8",
                             arr.toString().toByteArray(StandardCharsets.UTF_8)
                         )
+                    }
+
+                    (method == "PATCH" || method == "POST") && path.startsWith("/api/recordings/") && path.endsWith("/tags") -> {
+                        val id = path.removePrefix("/api/recordings/")
+                            .removeSuffix("/tags")
+                            .toLongOrNull()
+                        val rec = id?.let { runBlocking { repository.getRecordingById(it) } }
+                        if (rec == null) {
+                            sendJson(output, 404, JSONObject().put("error", "Recording not found"))
+                        } else {
+                            val json = runCatching {
+                                JSONObject(String(bodyBytes, StandardCharsets.UTF_8))
+                            }.getOrNull() ?: JSONObject()
+                            val arr = json.optJSONArray("tags")
+                            if (arr == null) {
+                                sendJson(output, 400, JSONObject().put("error", "Invalid tags array"))
+                            } else {
+                                val rawList = buildList {
+                                    for (i in 0 until arr.length()) {
+                                        val s = arr.optString(i, "")
+                                        if (s.isNotBlank()) add(s)
+                                    }
+                                }
+                                val saved = runBlocking { repository.updateRecordingTags(rec.id, rawList) }
+                                sendJson(
+                                    output,
+                                    200,
+                                    JSONObject()
+                                        .put("ok", true)
+                                        .put("id", rec.id)
+                                        .put("tags", JSONArray(saved))
+                                )
+                            }
+                        }
                     }
 
                     method == "GET" && path.startsWith("/api/recordings/") && path.endsWith("/audio") -> {
@@ -1324,6 +1405,150 @@ class LocalWebPortalServer(
                                     else "Mobile notifications enabled"
                                 )
                         )
+                    }
+
+                    method == "GET" && path == "/api/files/roots" -> {
+                        val result = runCatching { StorageFileManager.getRootsJson(context) }
+                        result.fold(
+                            onSuccess = { sendJson(output, 200, it) },
+                            onFailure = { sendJson(output, 400, JSONObject().put("error", it.localizedMessage ?: "Failed to list storage roots")) }
+                        )
+                    }
+
+                    method == "GET" && path == "/api/files/list" -> {
+                        val params = parseQueryParams(query)
+                        val treeUri = params["treeUri"].orEmpty()
+                        val docId = params["docId"]
+                        val result = runCatching { StorageFileManager.listChildren(context, treeUri, docId) }
+                        result.fold(
+                            onSuccess = { sendJson(output, 200, it) },
+                            onFailure = { err ->
+                                val code = if (err is SecurityException) 403 else 400
+                                sendJson(output, code, JSONObject().put("error", err.localizedMessage ?: "Failed to open folder"))
+                            }
+                        )
+                    }
+
+                    method == "GET" && path == "/api/files/download" -> {
+                        val params = parseQueryParams(query)
+                        val treeUri = params["treeUri"].orEmpty()
+                        val docId = params["docId"].orEmpty()
+                        val result = runCatching { StorageFileManager.readFileBytes(context, treeUri, docId) }
+                        result.fold(
+                            onSuccess = { file ->
+                                val safeName = StorageFileManager.sanitizeDownloadFilename(file.name)
+                                sendResponse(
+                                    output = output,
+                                    code = 200,
+                                    contentType = "application/octet-stream",
+                                    bytes = file.bytes,
+                                    extraHeaders = listOf(
+                                        "Content-Disposition: attachment; filename=\"$safeName\"",
+                                        "X-Content-Type-Options: nosniff"
+                                    )
+                                )
+                            },
+                            onFailure = { err ->
+                                val code = if (err is SecurityException) 403 else 404
+                                sendJson(output, code, JSONObject().put("error", err.localizedMessage ?: "Download failed"))
+                            }
+                        )
+                    }
+
+                    method == "POST" && path == "/api/files/mkdir" -> {
+                        val json = runCatching {
+                            JSONObject(String(bodyBytes, StandardCharsets.UTF_8))
+                        }.getOrNull() ?: JSONObject()
+                        val treeUri = json.optString("treeUri", "")
+                        val docId = json.optString("docId", "")
+                        val name = json.optString("name", "")
+                        val result = runCatching { StorageFileManager.createFolder(context, treeUri, docId, name) }
+                        result.fold(
+                            onSuccess = { sendJson(output, 200, it) },
+                            onFailure = { err ->
+                                val code = if (err is SecurityException) 403 else 400
+                                sendJson(output, code, JSONObject().put("error", err.localizedMessage ?: "Failed to create folder"))
+                            }
+                        )
+                    }
+
+                    method == "POST" && path == "/api/files/upload" -> {
+                        val json = runCatching {
+                            JSONObject(String(bodyBytes, StandardCharsets.UTF_8))
+                        }.getOrNull() ?: JSONObject()
+                        val treeUri = json.optString("treeUri", "")
+                        val docId = json.optString("docId", "")
+                        val name = json.optString("name", "")
+                        val mimeType = json.optString("mimeType", "")
+                        val b64 = json.optString("dataBase64", "")
+                        val result = runCatching {
+                            if (b64.isBlank()) throw IllegalArgumentException("Missing upload data")
+                            val bytes = Base64.decode(b64, Base64.DEFAULT)
+                            StorageFileManager.writeFileBytes(context, treeUri, docId, name, mimeType, bytes)
+                        }
+                        result.fold(
+                            onSuccess = { sendJson(output, 200, it) },
+                            onFailure = { err ->
+                                val code = if (err is SecurityException) 403 else 400
+                                sendJson(output, code, JSONObject().put("error", err.localizedMessage ?: "Upload failed"))
+                            }
+                        )
+                    }
+
+                    (method == "POST" && path == "/api/files/delete") || (method == "DELETE" && path == "/api/files") -> {
+                        val params = parseQueryParams(query)
+                        val json = runCatching {
+                            JSONObject(String(bodyBytes, StandardCharsets.UTF_8))
+                        }.getOrNull() ?: JSONObject()
+                        val treeUri = json.optString("treeUri", params["treeUri"].orEmpty())
+                        val docId = json.optString("docId", params["docId"].orEmpty())
+                        val result = runCatching { StorageFileManager.deleteDocument(context, treeUri, docId) }
+                        result.fold(
+                            onSuccess = { sendJson(output, 200, it) },
+                            onFailure = { err ->
+                                val code = if (err is SecurityException) 403 else 400
+                                sendJson(output, code, JSONObject().put("error", err.localizedMessage ?: "Delete failed"))
+                            }
+                        )
+                    }
+
+                    method == "POST" && path == "/api/files/request-grant" -> {
+                        RemoteBridgeActivity.launchViaBridgeOrDirect(
+                            context = context,
+                            action = RemoteBridgeActivity.ACTION_FILES
+                        )
+                        val eventMsg = ServiceStateBus.state.value.lastWebEvent
+                            ?: "Folder grant prompt triggered on phone"
+                        sendJson(
+                            output,
+                            200,
+                            JSONObject()
+                                .put("ok", true)
+                                .put("message", eventMsg)
+                        )
+                    }
+
+                    method == "POST" && path == "/api/files/revoke" -> {
+                        val json = runCatching {
+                            JSONObject(String(bodyBytes, StandardCharsets.UTF_8))
+                        }.getOrNull() ?: JSONObject()
+                        val treeUri = json.optString("treeUri", "")
+                        val ok = StorageFileManager.revokeFolderGrant(context, treeUri)
+                        if (ok) {
+                            sendJson(
+                                output,
+                                200,
+                                JSONObject()
+                                    .put("ok", true)
+                                    .put("message", "Folder access disconnected")
+                            )
+                        } else {
+                            sendJson(
+                                output,
+                                404,
+                                JSONObject().put("error", "Granted folder not found")
+                            )
+                        }
                     }
 
                     else -> sendJson(output, 404, JSONObject().put("error", "Not found"))

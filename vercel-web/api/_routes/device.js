@@ -180,6 +180,11 @@ module.exports = async function handler(req, res) {
       simChangeAlerts: Array.isArray(body.simChangeAlerts) ? body.simChangeAlerts.slice(0, 25) : [],
       sirenActive: Boolean(body.sirenActive),
       sirenStartedAt: Number(body.sirenStartedAt || 0),
+      fileManagerFoldersCount: Number(body.fileManagerFoldersCount || 0),
+      fileManagerReady: Boolean(body.fileManagerReady),
+      masterVolumePercent: Number(body.masterVolumePercent ?? 50),
+      mediaVolumePercent: Number(body.mediaVolumePercent ?? 50),
+      notificationVolumePercent: Number(body.notificationVolumePercent ?? 50),
       updatedAt: now
     };
     const existing = (await getJson(`devices:${email}`)) || [];

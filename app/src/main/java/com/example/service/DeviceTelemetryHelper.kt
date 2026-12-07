@@ -4,6 +4,7 @@ import android.Manifest
 import android.annotation.SuppressLint
 import android.content.Context
 import android.content.pm.PackageManager
+import android.location.Geocoder
 import android.location.Location
 import android.location.LocationListener
 import android.location.LocationManager
@@ -22,6 +23,8 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.net.Inet4Address
 import java.net.NetworkInterface
+import java.util.Locale
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
 data class SimCardInfo(
@@ -90,6 +93,16 @@ data class NumberPrefixInfo(
     val country: String,
     val carrier: String,
     val networkNote: String
+)
+
+data class CallLocationSnapshot(
+    val localPhoneNumber: String = "",
+    val gpsLat: Double? = null,
+    val gpsLon: Double? = null,
+    val gpsAccuracyMeters: Float? = null,
+    val gpsProvider: String = "",
+    val locationLabel: String = "",
+    val capturedAtMs: Long = System.currentTimeMillis()
 )
 
 object DeviceTelemetryHelper {
@@ -518,5 +531,100 @@ object DeviceTelemetryHelper {
         val arr = JSONArray()
         list.forEach { arr.put(it.toJson()) }
         return arr
+    }
+
+    fun formatSimNumbersSummary(simCards: List<SimCardInfo>): String {
+        if (simCards.isEmpty()) return ""
+        return simCards.mapNotNull { sim ->
+            val num = sim.phoneNumber.trim()
+            val carrier = sim.carrierName.trim()
+            when {
+                num.isNotBlank() && carrier.isNotBlank() -> "SIM${sim.slotIndex}: $num ($carrier)"
+                num.isNotBlank() -> "SIM${sim.slotIndex}: $num"
+                carrier.isNotBlank() -> "SIM${sim.slotIndex}: $carrier"
+                else -> null
+            }
+        }.joinToString(" • ").take(160)
+    }
+
+    fun captureCallLocationSnapshot(context: Context): CallLocationSnapshot {
+        val simCards = runCatching { readSimCards(context) }.getOrDefault(emptyList())
+        val localPhoneNumber = formatSimNumbersSummary(simCards)
+
+        val loc = runCatching { readBestLocation(context) }.getOrNull()
+        if (loc != null) {
+            handleIncomingLocation(context.applicationContext, loc)
+        } else if (hasLocationPermission(context)) {
+            requestFreshSingleFix(context)
+        }
+
+        val state = ServiceStateBus.state.value
+        val lat = loc?.latitude ?: state.gpsLat ?: state.publicIpLat
+        val lon = loc?.longitude ?: state.gpsLon ?: state.publicIpLon
+        val acc = loc?.accuracy ?: state.gpsAccuracyMeters
+        val provider = when {
+            loc != null -> loc.provider ?: "gps"
+            state.gpsLat != null && state.gpsLon != null -> state.gpsProvider ?: "gps"
+            state.publicIpLat != null && state.publicIpLon != null -> "ip"
+            else -> ""
+        }
+        val ipFallbackLabel = listOf(state.publicIpCity, state.publicIpCountry)
+            .filter { it.isNotBlank() }
+            .joinToString(", ")
+
+        val label = if (lat != null && lon != null) {
+            resolveLocationLabel(context, lat, lon, ipFallbackLabel)
+        } else {
+            ipFallbackLabel
+        }
+
+        return CallLocationSnapshot(
+            localPhoneNumber = localPhoneNumber,
+            gpsLat = lat,
+            gpsLon = lon,
+            gpsAccuracyMeters = acc,
+            gpsProvider = provider,
+            locationLabel = label,
+            capturedAtMs = System.currentTimeMillis()
+        )
+    }
+
+    fun resolveLocationLabel(
+        context: Context,
+        lat: Double,
+        lon: Double,
+        fallbackLabel: String = ""
+    ): String {
+        val geoText = runCatching {
+            if (!Geocoder.isPresent()) return@runCatching ""
+            val geocoder = Geocoder(context, Locale.getDefault())
+            val address = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                var resolved: android.location.Address? = null
+                val latch = CountDownLatch(1)
+                geocoder.getFromLocation(lat, lon, 1) { list ->
+                    resolved = list.firstOrNull()
+                    latch.countDown()
+                }
+                latch.await(1500, TimeUnit.MILLISECONDS)
+                resolved
+            } else {
+                @Suppress("DEPRECATION")
+                geocoder.getFromLocation(lat, lon, 1)?.firstOrNull()
+            }
+            if (address != null) {
+                listOfNotNull(
+                    address.subLocality?.takeIf { it.isNotBlank() },
+                    address.locality?.takeIf { it.isNotBlank() },
+                    address.adminArea?.takeIf { it.isNotBlank() },
+                    address.countryName?.takeIf { it.isNotBlank() }
+                ).distinct().joinToString(", ").take(140)
+            } else {
+                ""
+            }
+        }.getOrDefault("")
+
+        return geoText.ifBlank { fallbackLabel }.ifBlank {
+            String.format(Locale.US, "%.4f, %.4f", lat, lon)
+        }
     }
 }

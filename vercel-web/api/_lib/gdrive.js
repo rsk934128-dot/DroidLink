@@ -238,7 +238,11 @@ async function uploadRecordingBufferToDrive(email, entry, audioBuffer, req = nul
     description: [
       'DroidLink Call Recording',
       entry.deviceName ? `Device: ${entry.deviceName}` : '',
-      entry.phoneNumber ? `Phone: ${entry.phoneNumber}` : '',
+      entry.phoneNumber ? `Other Number: ${entry.phoneNumber}` : '',
+      entry.localPhoneNumber ? `Device SIM: ${entry.localPhoneNumber}` : '',
+      (typeof entry.gpsLat === 'number' && typeof entry.gpsLon === 'number')
+        ? `GPS: ${entry.gpsLat.toFixed(5)},${entry.gpsLon.toFixed(5)}${entry.locationLabel ? ' (' + entry.locationLabel + ')' : ''}`
+        : '',
       entry.callMode ? `Mode: ${entry.callMode}` : '',
       `Duration: ${Math.round(Number(entry.durationMs || 0) / 1000)}s`
     ].filter(Boolean).join(' | ')

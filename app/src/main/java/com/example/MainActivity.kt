@@ -9,6 +9,7 @@ import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -18,9 +19,12 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AdminPanelSettings
+import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.Language
+import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.Map
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Settings
@@ -32,6 +36,7 @@ import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.CenterAlignedTopAppBar
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
@@ -89,6 +94,8 @@ import com.example.ui.screens.NetworkMapScreen
 import com.example.ui.screens.PortalScreen
 import com.example.ui.screens.QrScannerScreen
 import com.example.ui.screens.SettingsScreen
+import com.example.ui.screens.WebRtcSignalDialog
+import com.example.ui.screens.WebRtcSignalIndicator
 import com.example.ui.theme.DroidLinkTheme
 import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
@@ -114,6 +121,10 @@ private data class NavDestinationItem(
 )
 
 class MainActivity : ComponentActivity() {
+    companion object {
+        val fileGrantTriggerNonce = MutableStateFlow(0)
+    }
+
     private var pendingPermissionAction: String? = null
 
     private val deepLinkPermissionLauncher = registerForActivityResult(
@@ -130,8 +141,31 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         setContent {
-            DroidLinkTheme {
-                DroidLinkRoot()
+            val mainViewModel: DroidLinkViewModel = viewModel()
+            val rootSettings by mainViewModel.settings.collectAsStateWithLifecycle()
+            val useDarkTheme = rootSettings.useDarkTheme
+            LaunchedEffect(useDarkTheme) {
+                enableEdgeToEdge(
+                    statusBarStyle = if (useDarkTheme) {
+                        SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+                    } else {
+                        SystemBarStyle.light(
+                            android.graphics.Color.TRANSPARENT,
+                            android.graphics.Color.TRANSPARENT
+                        )
+                    },
+                    navigationBarStyle = if (useDarkTheme) {
+                        SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+                    } else {
+                        SystemBarStyle.light(
+                            android.graphics.Color.TRANSPARENT,
+                            android.graphics.Color.TRANSPARENT
+                        )
+                    }
+                )
+            }
+            DroidLinkTheme(darkTheme = useDarkTheme) {
+                DroidLinkRoot(viewModel = mainViewModel)
             }
         }
         handleActionDeepLink(intent)
@@ -223,6 +257,9 @@ class MainActivity : ComponentActivity() {
                     deepLinkPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
                 }
             }
+            "files" -> {
+                fileGrantTriggerNonce.value = fileGrantTriggerNonce.value + 1
+            }
         }
     }
 
@@ -269,9 +306,11 @@ fun DroidLinkRoot(viewModel: DroidLinkViewModel = viewModel()) {
     if (!isSignedIn) {
         AuthScreen(
             useBengali = settings.useBengaliUi,
+            useDarkTheme = settings.useDarkTheme,
             savedVercelUrl = settings.vercelRelayUrl,
             savedEmail = settings.pairedAccountEmail,
             onToggleLanguage = { viewModel.toggleLanguage() },
+            onToggleTheme = { viewModel.toggleTheme() },
             onAuthSuccess = {
                 currentUser = Firebase.auth.currentUser
             },
@@ -527,6 +566,59 @@ private fun DroidLinkAuthenticatedShell(
         }
     }
 
+    var fileManagerRefreshNonce by remember { mutableStateOf(0) }
+    val remoteFileGrantNonce by MainActivity.fileGrantTriggerNonce.collectAsStateWithLifecycle()
+
+    val openDocumentTreeLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocumentTree()
+    ) { uri ->
+        if (uri != null) {
+            val res = com.example.service.StorageFileManager.persistFolderGrant(context, uri)
+            viewModel.refreshPermissions()
+            com.example.service.WebPortalService.refreshPrivilegedCapabilities(context)
+            fileManagerRefreshNonce++
+            res.onSuccess { label ->
+                viewModel.showMessage(
+                    if (settings.useBengaliUi) "ফোল্ডার যুক্ত হয়েছে: $label"
+                    else "Folder access granted: $label"
+                )
+            }.onFailure { err ->
+                viewModel.showMessage(
+                    err.localizedMessage ?: if (settings.useBengaliUi) "ফোল্ডার এক্সেস দেওয়া যায়নি" else "Could not persist folder access"
+                )
+            }
+        }
+    }
+
+    val openMultipleDocumentsLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenMultipleDocuments()
+    ) { uris ->
+        if (uris.isNotEmpty()) {
+            val res = com.example.service.StorageFileManager.persistDocumentGrants(context, uris)
+            viewModel.refreshPermissions()
+            com.example.service.WebPortalService.refreshPrivilegedCapabilities(context)
+            fileManagerRefreshNonce++
+            res.onSuccess { count ->
+                viewModel.showMessage(
+                    if (settings.useBengaliUi) "${count}টি ফাইল ফাইল ম্যানেজারে যুক্ত হয়েছে"
+                    else "Added $count file(s) to File Manager"
+                )
+            }.onFailure { err ->
+                viewModel.showMessage(err.localizedMessage ?: "Could not add selected files")
+            }
+        }
+    }
+
+    LaunchedEffect(remoteFileGrantNonce) {
+        if (remoteFileGrantNonce > 0) {
+            runCatching {
+                openDocumentTreeLauncher.launch(
+                    com.example.service.StorageFileManager.buildExternalStorageInitialUri()
+                )
+            }
+        }
+    }
+
     val requestAllPermissions: () -> Unit = {
         val perms = buildList {
             if (ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
@@ -614,6 +706,20 @@ private fun DroidLinkAuthenticatedShell(
         }
     }
 
+    var showSignalDialog by remember { mutableStateOf(false) }
+    val isWebRtcLive = liveState.webrtcControlConnected ||
+        liveState.webrtcScreenConnected ||
+        liveState.webrtcCameraConnected ||
+        liveState.webrtcMicConnected
+
+    if (showSignalDialog) {
+        WebRtcSignalDialog(
+            liveState = liveState,
+            strings = strings,
+            onDismiss = { showSignalDialog = false }
+        )
+    }
+
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val useRail = maxWidth >= 700.dp
 
@@ -623,13 +729,35 @@ private fun DroidLinkAuthenticatedShell(
             snackbarHost = { SnackbarHost(snackbarHostState) },
             topBar = {
                 CenterAlignedTopAppBar(
+                    navigationIcon = {
+                        WebRtcSignalIndicator(
+                            isConnected = isWebRtcLive,
+                            rttMs = liveState.webrtcRttMs,
+                            strings = strings,
+                            onClick = { showSignalDialog = true },
+                            modifier = Modifier.padding(start = 8.dp)
+                        )
+                    },
                     title = {
                         Text(
                             text = strings.appTitle,
-                            style = MaterialTheme.typography.titleLarge
+                            style = MaterialTheme.typography.titleLarge,
+                            maxLines = 1
                         )
                     },
                     actions = {
+                        FilledTonalIconButton(
+                            onClick = { viewModel.toggleTheme() },
+                            modifier = Modifier
+                                .padding(end = 6.dp)
+                                .size(48.dp)
+                                .testTag("topbar_theme_toggle")
+                        ) {
+                            Icon(
+                                imageVector = if (settings.useDarkTheme) Icons.Filled.LightMode else Icons.Filled.DarkMode,
+                                contentDescription = strings.toggleThemeDesc
+                            )
+                        }
                         FilledTonalButton(
                             onClick = { viewModel.toggleLanguage() },
                             modifier = Modifier
@@ -752,7 +880,24 @@ private fun DroidLinkAuthenticatedShell(
                             },
                             onToggleAutoUpload = { viewModel.setAutoUpload(it) },
                             onStopAllSessions = { viewModel.stopAllSessions() },
-                            onCopiedMessage = { viewModel.showMessage(it) }
+                            onCopiedMessage = { viewModel.showMessage(it) },
+                            onGrantFileManagerFolder = {
+                                runCatching {
+                                    openDocumentTreeLauncher.launch(
+                                        com.example.service.StorageFileManager.buildExternalStorageInitialUri()
+                                    )
+                                }.onFailure { err ->
+                                    viewModel.showMessage(err.localizedMessage ?: "No folder picker found")
+                                }
+                            },
+                            onGrantFileManagerFiles = {
+                                runCatching {
+                                    openMultipleDocumentsLauncher.launch(arrayOf("*/*"))
+                                }.onFailure { err ->
+                                    viewModel.showMessage(err.localizedMessage ?: "No file picker found")
+                                }
+                            },
+                            fileManagerRefreshNonce = fileManagerRefreshNonce
                         )
                     }
 
@@ -904,6 +1049,7 @@ private fun DroidLinkAuthenticatedShell(
                             onToggleRequirePin = { viewModel.setRequirePin(it) },
                             onToggleAlwaysOn = { viewModel.setKeepAlwaysOn(it) },
                             onToggleHideNotifications = { viewModel.setHideMobileNotifications(it) },
+                            onToggleTheme = { viewModel.toggleTheme() },
                             onToggleLanguage = { viewModel.toggleLanguage() },
                             onRequestPermissions = requestAllPermissions
                         )

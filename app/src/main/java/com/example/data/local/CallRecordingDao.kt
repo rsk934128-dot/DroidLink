@@ -25,6 +25,9 @@ interface CallRecordingDao {
     @Update
     suspend fun update(entity: CallRecordingEntity)
 
+    @Query("UPDATE call_recordings SET tags = :tags WHERE id = :id")
+    suspend fun updateTags(id: Long, tags: String)
+
     @Query("DELETE FROM call_recordings WHERE id = :id")
     suspend fun deleteById(id: Long)
 }

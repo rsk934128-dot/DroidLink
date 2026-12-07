@@ -1,12 +1,12 @@
 package com.example.ui.theme
 
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Shapes
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 
 private val DarkColorScheme = darkColorScheme(
@@ -35,22 +35,28 @@ private val DarkColorScheme = darkColorScheme(
 
 private val LightColorScheme = lightColorScheme(
     primary = EmeraldPrimaryLight,
-    onPrimary = LightSurface,
-    primaryContainer = EmeraldPrimary.copy(alpha = 0.16f),
+    onPrimary = Color.White,
+    primaryContainer = EmeraldContainerLight,
     onPrimaryContainer = EmeraldPrimaryLight,
     secondary = CyanSecondaryLight,
-    onSecondary = LightSurface,
-    secondaryContainer = CyanSecondary.copy(alpha = 0.16f),
+    onSecondary = Color.White,
+    secondaryContainer = CyanContainerLight,
     onSecondaryContainer = CyanSecondaryLight,
-    tertiary = AmberTertiary,
-    error = CoralError,
+    tertiary = AmberTertiaryLight,
+    onTertiary = Color.White,
+    tertiaryContainer = AmberContainerLight,
+    onTertiaryContainer = Color(0xFF92400E),
+    error = CoralErrorLight,
+    onError = Color.White,
+    errorContainer = CoralContainerLight,
+    onErrorContainer = Color(0xFF9F1239),
     background = LightCanvas,
     onBackground = TextPrimaryLight,
     surface = LightSurface,
     onSurface = TextPrimaryLight,
     surfaceVariant = LightCard,
     onSurfaceVariant = TextSecondaryLight,
-    outline = BorderSlate.copy(alpha = 0.25f)
+    outline = BorderLightSlate
 )
 
 private val AppShapes = Shapes(
@@ -64,7 +70,7 @@ fun DroidLinkTheme(
     darkTheme: Boolean = true, // Tactical Midnight Console defaults to dark theme
     content: @Composable () -> Unit
 ) {
-    val scheme = if (darkTheme || isSystemInDarkTheme()) DarkColorScheme else LightColorScheme
+    val scheme = if (darkTheme) DarkColorScheme else LightColorScheme
     MaterialTheme(
         colorScheme = scheme,
         typography = Typography,

@@ -22,10 +22,12 @@ import com.example.service.RemoteBridgeActivity
 import com.example.service.RemoteCameraService
 import com.example.service.RemoteControlAccessibilityService
 import com.example.service.RemoteMicService
+import com.example.service.RemoteVolumeManager
 import com.example.service.ScreenConsentActivity
 import com.example.service.ScreenMonitorService
 import com.example.service.ServiceStateBus
 import com.example.service.SimChangeMonitor
+import com.example.service.StorageFileManager
 import com.example.service.WebPortalService
 import com.example.webrtc.WebRtcHostManager
 import kotlinx.coroutines.CoroutineScope
@@ -197,6 +199,13 @@ class VercelRelayClient(
                         put("sirenActive", simBus.sirenActive)
                         put("sirenStartedAt", simBus.sirenStartedAt)
                         put("hideMobileNotifications", settings.hideMobileNotifications)
+                        val fileFoldersCount = StorageFileManager.refreshBusFileManagerCount(context)
+                        put("fileManagerFoldersCount", fileFoldersCount)
+                        put("fileManagerReady", fileFoldersCount > 0)
+                        val volSnap = RemoteVolumeManager.refreshBusVolume(context)
+                        put("masterVolumePercent", volSnap.masterPercent)
+                        put("mediaVolumePercent", volSnap.mediaPercent)
+                        put("notificationVolumePercent", volSnap.notificationPercent)
                     }
 
                     val req = Request.Builder()
@@ -388,6 +397,11 @@ class VercelRelayClient(
                 if (ServiceStateBus.state.value.isMicExchangeActive) {
                     RemoteMicService.toggleSpeaker(context)
                 }
+            }
+
+            "mic_volume" -> {
+                RemoteVolumeManager.applyVolumeCommand(context, cmd)
+                wakeNow()
             }
 
             "tap" -> {
@@ -666,6 +680,36 @@ class VercelRelayClient(
                     wakeNow()
                 }
             }
+
+            "file_op" -> {
+                scope.launch {
+                    val result = StorageFileManager.executeRpcCommand(context, cmd)
+                    postFileResponse(baseUrl, email, pin, deviceId, result)
+                    wakeNow()
+                }
+            }
+
+            "files_request_grant" -> {
+                RemoteBridgeActivity.launchViaBridgeOrDirect(
+                    context = context,
+                    action = RemoteBridgeActivity.ACTION_FILES
+                )
+                wakeNow()
+            }
+        }
+    }
+
+    private fun postFileResponse(baseUrl: String, email: String, pin: String, deviceId: String, body: JSONObject) {
+        runCatching {
+            body.put("deviceId", deviceId)
+            val req = Request.Builder()
+                .url("$baseUrl/api/files?action=respond")
+                .header("Authorization", "Bearer $pin")
+                .header("X-DroidLink-Email", email)
+                .header("X-DroidLink-Device-Id", deviceId)
+                .post(body.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
+                .build()
+            client.newCall(req).execute().close()
         }
     }
 
