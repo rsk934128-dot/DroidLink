@@ -15,6 +15,7 @@ import com.example.data.auth.AuthResult
 import com.example.data.model.CallMode
 import com.example.data.model.CallRecordingEntity
 import com.example.data.prefs.AppSettings
+import com.example.data.remote.CloudHttpClient
 import com.example.data.remote.UploadResult
 import com.example.service.AntiTheftSirenManager
 import com.example.service.CallRecorderService
@@ -45,11 +46,10 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
-import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONObject
-import java.util.concurrent.TimeUnit
+import java.net.UnknownHostException
 
 enum class RecordingFilter {
     ALL,
@@ -241,11 +241,46 @@ class DroidLinkViewModel(application: Application) : AndroidViewModel(applicatio
 
     private fun normalizeOriginUrl(raw: String): String {
         val trimmed = raw.trim().trimEnd('/')
-        if (!trimmed.startsWith("http://") && !trimmed.startsWith("https://")) return trimmed
-        val uri = runCatching { android.net.Uri.parse(trimmed) }.getOrNull() ?: return trimmed
-        val scheme = uri.scheme ?: return trimmed
-        val authority = uri.authority ?: return trimmed
+        if (trimmed.isBlank()) return ""
+        val withScheme = if (trimmed.startsWith("http://", ignoreCase = true) ||
+            trimmed.startsWith("https://", ignoreCase = true)
+        ) {
+            trimmed
+        } else if (trimmed.contains('.')) {
+            "https://$trimmed"
+        } else {
+            return trimmed
+        }
+        val uri = runCatching { android.net.Uri.parse(withScheme) }.getOrNull() ?: return withScheme
+        val scheme = uri.scheme?.lowercase() ?: return withScheme
+        val authority = uri.authority ?: return withScheme
         return "$scheme://$authority"
+    }
+
+    private fun mapNetworkAuthError(
+        error: Throwable,
+        vercelOrigin: String,
+        useBn: Boolean
+    ): AuthFlowException {
+        val host = runCatching { android.net.Uri.parse(vercelOrigin).host }
+            .getOrNull()
+            ?.takeIf { it.isNotBlank() }
+            ?: vercelOrigin
+        val isDnsFailure = error is UnknownHostException
+        val message = if (useBn) {
+            if (isDnsFailure) {
+                "$host ঠিকানাটি খুঁজে পাওয়া যায়নি — URL বানান অথবা ইন্টারনেট সংযোগ পরীক্ষা করুন। চাইলে নিচে থেকে অফলাইনেই প্রবেশ করতে পারেন।"
+            } else {
+                "$host সার্ভারে সংযোগ করা যায়নি (নেটওয়ার্ক বা সার্ভার রেসপন্স ধীর)। আবার চেষ্টা করুন অথবা এই URL সংরক্ষণ করেই অ্যাপে প্রবেশ করুন — নেটওয়ার্ক পেলে স্বয়ংক্রিয়ভাবে সিঙ্ক হবে।"
+            }
+        } else {
+            if (isDnsFailure) {
+                "Could not resolve $host — verify the URL or internet connection, or continue offline below."
+            } else {
+                "Could not connect to $host right now (timeout or network block). Retry or continue into the app with this URL saved — cloud sync will connect automatically."
+            }
+        }
+        return AuthFlowException(message, "NETWORK_UNREACHABLE")
     }
 
     private fun mapAuthErrorMessage(
@@ -298,6 +333,7 @@ class DroidLinkViewModel(application: Application) : AndroidViewModel(applicatio
         isRegister: Boolean,
         vercelUrl: String = "",
         displayName: String = "",
+        skipWebsiteCheck: Boolean = false,
         onResult: (Result<String>) -> Unit
     ) {
         val cleanEmail = email.trim().lowercase()
@@ -329,11 +365,8 @@ class DroidLinkViewModel(application: Application) : AndroidViewModel(applicatio
             val outcome = withContext(Dispatchers.IO) {
                 runCatching {
                     repo.ensureDeviceIdentity()
-                    if (cleanVercel.startsWith("https://") || cleanVercel.startsWith("http://")) {
-                        val client = OkHttpClient.Builder()
-                            .connectTimeout(12, TimeUnit.SECONDS)
-                            .readTimeout(15, TimeUnit.SECONDS)
-                            .build()
+                    val hasWebsiteUrl = cleanVercel.startsWith("https://") || cleanVercel.startsWith("http://")
+                    if (hasWebsiteUrl && !skipWebsiteCheck) {
                         val action = if (isRegister) "register" else "login"
                         val bodyJson = JSONObject().apply {
                             put("email", cleanEmail)
@@ -346,49 +379,71 @@ class DroidLinkViewModel(application: Application) : AndroidViewModel(applicatio
                             .url("$cleanVercel/api/auth?action=$action")
                             .post(bodyJson.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
                             .build()
-                        client.newCall(req).execute().use { resp ->
-                            val raw = resp.body?.string().orEmpty()
-                            val json = runCatching { JSONObject(raw) }.getOrNull()
-                            if (!resp.isSuccessful) {
-                                val errorCode = json?.optString("errorCode", "").orEmpty()
-                                val serverErr = json?.optString("error").orEmpty().ifBlank {
-                                    "HTTP ${resp.code}"
-                                }
-                                val msg = mapAuthErrorMessage(
-                                    errorCode = errorCode,
-                                    rawMessage = serverErr,
-                                    isRegister = isRegister,
-                                    useBn = useBn,
-                                    isWebsite = true
-                                )
-                                throw AuthFlowException(msg, errorCode.ifBlank {
-                                    if (!isRegister && serverErr.contains("Invalid", ignoreCase = true)) "ACCOUNT_NOT_FOUND" else ""
-                                })
-                            }
-                            val resolvedEmail = json?.optString("email", cleanEmail)?.ifBlank { cleanEmail } ?: cleanEmail
-                            val resolvedName = json?.optString("displayName", "")?.ifBlank {
-                                resolvedEmail.substringBefore('@')
-                            } ?: resolvedEmail.substringBefore('@')
-                            val pairCode = json?.optString("pairCode", "").orEmpty().trim()
+                        try {
+                            CloudHttpClient.executeWithFallback { client ->
+                                client.newCall(req).execute().use { resp ->
+                                    val raw = resp.body?.string().orEmpty()
+                                    val json = runCatching { JSONObject(raw) }.getOrNull()
+                                    if (!resp.isSuccessful) {
+                                        val errorCode = json?.optString("errorCode", "").orEmpty()
+                                        val serverErr = json?.optString("error").orEmpty().ifBlank {
+                                            "HTTP ${resp.code}"
+                                        }
+                                        val msg = mapAuthErrorMessage(
+                                            errorCode = errorCode,
+                                            rawMessage = serverErr,
+                                            isRegister = isRegister,
+                                            useBn = useBn,
+                                            isWebsite = true
+                                        )
+                                        throw AuthFlowException(msg, errorCode.ifBlank {
+                                            if (!isRegister && serverErr.contains("Invalid", ignoreCase = true)) "ACCOUNT_NOT_FOUND" else ""
+                                        })
+                                    }
+                                    val resolvedEmail = json?.optString("email", cleanEmail)?.ifBlank { cleanEmail } ?: cleanEmail
+                                    val resolvedName = json?.optString("displayName", "")?.ifBlank {
+                                        resolvedEmail.substringBefore('@')
+                                    } ?: resolvedEmail.substringBefore('@')
+                                    val pairCode = json?.optString("pairCode", "").orEmpty().trim()
 
-                            repo.updateVercelRelayUrl(cleanVercel)
-                            repo.updateWebsiteUrl("$cleanVercel/api/recordings")
-                            if (pairCode.isNotBlank()) repo.updatePin(pairCode)
-                            repo.updatePairedAccountEmail(resolvedEmail)
-                            repo.updateLoggedInAccount(resolvedEmail, resolvedName)
-                            runCatching {
-                                repo.authManager.register(resolvedEmail, password, resolvedName)
+                                    repo.updateVercelRelayUrl(cleanVercel)
+                                    repo.updateWebsiteUrl("$cleanVercel/api/recordings")
+                                    if (pairCode.isNotBlank()) repo.updatePin(pairCode)
+                                    repo.updatePairedAccountEmail(resolvedEmail)
+                                    repo.updateLoggedInAccount(resolvedEmail, resolvedName)
+                                    runCatching {
+                                        repo.authManager.register(resolvedEmail, password, resolvedName)
+                                    }
+                                    resolvedEmail
+                                }
                             }
-                            resolvedEmail
+                        } catch (authEx: AuthFlowException) {
+                            throw authEx
+                        } catch (netEx: Throwable) {
+                            throw mapNetworkAuthError(netEx, cleanVercel, useBn)
                         }
                     } else {
                         val res = if (isRegister) {
-                            repo.authManager.register(cleanEmail, password, displayName)
+                            val reg = repo.authManager.register(cleanEmail, password, displayName)
+                            if (skipWebsiteCheck && reg is AuthResult.Error && reg.errorCode == "ACCOUNT_EXISTS") {
+                                repo.authManager.login(cleanEmail, password)
+                            } else {
+                                reg
+                            }
                         } else {
-                            repo.authManager.login(cleanEmail, password)
+                            val loginRes = repo.authManager.login(cleanEmail, password)
+                            if (skipWebsiteCheck && loginRes is AuthResult.Error && loginRes.errorCode == "ACCOUNT_NOT_FOUND") {
+                                repo.authManager.register(cleanEmail, password, displayName)
+                            } else {
+                                loginRes
+                            }
                         }
                         when (res) {
                             is AuthResult.Success -> {
+                                if (hasWebsiteUrl) {
+                                    repo.updateVercelRelayUrl(cleanVercel)
+                                    repo.updateWebsiteUrl("$cleanVercel/api/recordings")
+                                }
                                 repo.updatePairedAccountEmail(res.session.email)
                                 repo.updateLoggedInAccount(res.session.email, res.session.displayName)
                                 res.session.email

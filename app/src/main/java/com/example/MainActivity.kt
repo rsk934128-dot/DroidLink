@@ -343,13 +343,14 @@ fun DroidLinkRoot(viewModel: DroidLinkViewModel = viewModel()) {
             onAuthSuccess = {
                 currentUser = Firebase.auth.currentUser
             },
-            onGmailPasswordSubmit = { email, password, isRegister, vercelUrl, name, onResult ->
+            onGmailPasswordSubmit = { email, password, isRegister, vercelUrl, name, skipWebsiteCheck, onResult ->
                 viewModel.authenticateWithGmailPassword(
                     email = email,
                     password = password,
                     isRegister = isRegister,
                     vercelUrl = vercelUrl,
                     displayName = name,
+                    skipWebsiteCheck = skipWebsiteCheck,
                     onResult = onResult
                 )
             }

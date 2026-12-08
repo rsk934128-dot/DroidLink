@@ -53,11 +53,8 @@ class VercelRelayClient(
     private val webRtcHost: WebRtcHostManager
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private val client = OkHttpClient.Builder()
-        .connectTimeout(12, TimeUnit.SECONDS)
-        .readTimeout(15, TimeUnit.SECONDS)
-        .writeTimeout(15, TimeUnit.SECONDS)
-        .build()
+    private val client: OkHttpClient
+        get() = CloudHttpClient.fallbackDohClient
 
     private var loopJob: Job? = null
     private val wakeSignal = Channel<Unit>(Channel.CONFLATED)

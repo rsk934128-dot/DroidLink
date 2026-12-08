@@ -1,15 +1,25 @@
 package com.example.ui.screens
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -21,22 +31,26 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CloudDone
+import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.Email
+import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Login
+import androidx.compose.material.icons.filled.OfflineBolt
 import androidx.compose.material.icons.filled.PersonAdd
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Translate
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -46,6 +60,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -58,6 +73,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
@@ -69,11 +85,14 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.credentials.CredentialManager
 import com.example.R
 import com.example.data.auth.attemptAutoSignIn
 import com.example.data.auth.onGoogleSignInClicked
+import com.example.ui.AuthFlowException
 
 @Composable
 fun AuthScreen(
@@ -90,6 +109,7 @@ fun AuthScreen(
         isRegister: Boolean,
         vercelUrl: String,
         displayName: String,
+        skipWebsiteCheck: Boolean,
         onResult: (Result<String>) -> Unit
     ) -> Unit,
     modifier: Modifier = Modifier
@@ -108,7 +128,7 @@ fun AuthScreen(
     var isSubmittingCreds by remember { mutableStateOf(false) }
     var isGoogleLoading by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
-    var quickCreateSuggested by remember { mutableStateOf(false) }
+    var errorCode by remember { mutableStateOf("") }
 
     LaunchedEffect(savedEmail) {
         if (emailInput.isBlank() && savedEmail.isNotBlank()) {
@@ -132,25 +152,26 @@ fun AuthScreen(
         )
     }
 
-    val submitGmailPassword: () -> Unit = {
+    fun executeCredSubmit(registerOverride: Boolean = isRegisterMode, skipWebsiteCheck: Boolean = false) {
         focusManager.clearFocus()
         errorMessage = null
-        quickCreateSuggested = false
+        errorCode = ""
         isSubmittingCreds = true
         onGmailPasswordSubmit(
             emailInput,
             passwordInput,
-            isRegisterMode,
+            registerOverride,
             vercelUrlInput,
-            ""
+            "",
+            skipWebsiteCheck
         ) { result ->
             isSubmittingCreds = false
             result.onSuccess {
                 onAuthSuccess()
             }.onFailure { err ->
-                val code = (err as? com.example.ui.AuthFlowException)?.errorCode.orEmpty()
-                quickCreateSuggested = !isRegisterMode && code == "ACCOUNT_NOT_FOUND"
-                errorMessage = err.localizedMessage ?: if (useBengali) {
+                val flowEx = err as? AuthFlowException
+                errorCode = flowEx?.errorCode.orEmpty()
+                errorMessage = err.localizedMessage?.takeIf { it.isNotBlank() } ?: if (useBengali) {
                     "লগইন ব্যর্থ হয়েছে"
                 } else {
                     "Authentication failed"
@@ -172,46 +193,14 @@ fun AuthScreen(
                     .fillMaxWidth()
                     .widthIn(max = 480.dp)
                     .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 20.dp, vertical = 16.dp),
+                    .padding(horizontal = 18.dp, vertical = 14.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    FilledTonalIconButton(
-                        onClick = onToggleTheme,
-                        modifier = Modifier
-                            .size(48.dp)
-                            .testTag("auth_theme_toggle")
-                    ) {
-                        Icon(
-                            imageVector = if (useDarkTheme) Icons.Filled.LightMode else Icons.Filled.DarkMode,
-                            contentDescription = if (useBengali) "লাইট বা ডার্ক থিম পরিবর্তন করুন" else "Toggle Light / Dark theme"
-                        )
-                    }
-                    FilledTonalButton(
-                        onClick = onToggleLanguage,
-                        modifier = Modifier
-                            .height(48.dp)
-                            .testTag("auth_language_toggle")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.Translate,
-                            contentDescription = "Language",
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(if (useBengali) "EN" else "বাংলা")
-                    }
-                }
-
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(136.dp)
+                        .height(132.dp)
                         .clip(RoundedCornerShape(22.dp))
                 ) {
                     Image(
@@ -226,16 +215,74 @@ fun AuthScreen(
                             .background(
                                 Brush.verticalGradient(
                                     colors = listOf(
-                                        Color(0x660B101B),
-                                        Color(0xE60B101B)
+                                        Color(0x550B101B),
+                                        Color(0xEB0B101B)
                                     )
                                 )
                             )
                     )
+
+                    Row(
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Surface(
+                            onClick = onToggleTheme,
+                            shape = RoundedCornerShape(12.dp),
+                            color = Color(0x990F172A),
+                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.18f)),
+                            modifier = Modifier
+                                .size(48.dp)
+                                .testTag("auth_theme_toggle")
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = if (useDarkTheme) Icons.Filled.LightMode else Icons.Filled.DarkMode,
+                                    contentDescription = if (useBengali) "লাইট বা ডার্ক থিম পরিবর্তন করুন" else "Toggle Light / Dark theme",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                        }
+
+                        Surface(
+                            onClick = onToggleLanguage,
+                            shape = RoundedCornerShape(12.dp),
+                            color = Color(0x990F172A),
+                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.18f)),
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("auth_language_toggle")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Translate,
+                                    contentDescription = "Language",
+                                    tint = Color(0xFF34D399),
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Text(
+                                    text = if (useBengali) "EN" else "বাংলা",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = Color.White,
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                    }
+
                     Column(
                         modifier = Modifier
                             .align(Alignment.BottomStart)
-                            .padding(16.dp)
+                            .padding(horizontal = 16.dp, vertical = 14.dp)
                     ) {
                         Text(
                             text = if (useBengali) "ড্রয়েডলিংক" else "DroidLink",
@@ -249,8 +296,10 @@ fun AuthScreen(
                             } else {
                                 "Permissions Hub, Web Portal & Cloud Remote Host"
                             },
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = Color(0xFFCBD5E1)
+                            style = MaterialTheme.typography.bodySmall,
+                            color = Color(0xFFCBD5E1),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 }
@@ -260,21 +309,31 @@ fun AuthScreen(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Icon(
-                            imageVector = Icons.Filled.CloudDone,
-                            contentDescription = "Account Sign In",
-                            tint = MaterialTheme.colorScheme.primary
-                        )
-                        Column {
+                        Box(
+                            modifier = Modifier
+                                .size(38.dp)
+                                .clip(RoundedCornerShape(11.dp))
+                                .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.CloudDone,
+                                contentDescription = "Account Sign In",
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                        Column(modifier = Modifier.weight(1f)) {
                             Text(
                                 text = if (useBengali) "Gmail ও পাসওয়ার্ড দিয়ে প্রবেশ করুন" else "Sign In with Gmail & Password",
-                                style = MaterialTheme.typography.titleMedium
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.SemiBold
                             )
                             Text(
                                 text = if (useBengali) {
-                                    "ওয়েবসাইটের Gmail ও পাসওয়ার্ড ব্যবহার করে সরাসরি অ্যাপে লগইন বা নতুন অ্যাকাউন্ট তৈরি করুন।"
+                                    "ওয়েবসাইটের অ্যাকাউন্ট দিয়ে সরাসরি লগইন অথবা নতুন অ্যাকাউন্ট তৈরি করুন।"
                                 } else {
-                                    "Log in or create an account with your Gmail & password to enter DroidLink."
+                                    "Log in or create an account with your Gmail & password."
                                 },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -282,54 +341,45 @@ fun AuthScreen(
                         }
                     }
 
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)),
+                        modifier = Modifier.fillMaxWidth()
                     ) {
-                        FilterChip(
-                            selected = !isRegisterMode,
-                            onClick = {
-                                isRegisterMode = false
-                                errorMessage = null
-                                quickCreateSuggested = false
-                            },
-                            label = {
-                                Text(if (useBengali) "লগইন" else "Login")
-                            },
-                            leadingIcon = {
-                                Icon(
-                                    imageVector = Icons.Filled.Login,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                            },
+                        Row(
                             modifier = Modifier
-                                .weight(1f)
-                                .height(48.dp)
-                                .testTag("auth_mode_login")
-                        )
-                        FilterChip(
-                            selected = isRegisterMode,
-                            onClick = {
-                                isRegisterMode = true
-                                errorMessage = null
-                                quickCreateSuggested = false
-                            },
-                            label = {
-                                Text(if (useBengali) "নতুন অ্যাকাউন্ট" else "Create Account")
-                            },
-                            leadingIcon = {
-                                Icon(
-                                    imageVector = Icons.Filled.PersonAdd,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                            },
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(48.dp)
-                                .testTag("auth_mode_register")
-                        )
+                                .fillMaxWidth()
+                                .padding(4.dp),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            AuthModeTab(
+                                selected = !isRegisterMode,
+                                icon = Icons.Filled.Login,
+                                label = if (useBengali) "লগইন" else "Login",
+                                onClick = {
+                                    isRegisterMode = false
+                                    errorMessage = null
+                                    errorCode = ""
+                                },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("auth_mode_login")
+                            )
+                            AuthModeTab(
+                                selected = isRegisterMode,
+                                icon = Icons.Filled.PersonAdd,
+                                label = if (useBengali) "নতুন অ্যাকাউন্ট" else "Create Account",
+                                onClick = {
+                                    isRegisterMode = true
+                                    errorMessage = null
+                                    errorCode = ""
+                                },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("auth_mode_register")
+                            )
+                        }
                     }
 
                     OutlinedTextField(
@@ -340,6 +390,7 @@ fun AuthScreen(
                         leadingIcon = {
                             Icon(imageVector = Icons.Filled.Email, contentDescription = null)
                         },
+                        shape = RoundedCornerShape(14.dp),
                         keyboardOptions = KeyboardOptions(
                             keyboardType = KeyboardType.Email,
                             imeAction = ImeAction.Next
@@ -376,6 +427,7 @@ fun AuthScreen(
                                 )
                             }
                         },
+                        shape = RoundedCornerShape(14.dp),
                         visualTransformation = if (showPassword) {
                             VisualTransformation.None
                         } else {
@@ -388,7 +440,7 @@ fun AuthScreen(
                         keyboardActions = KeyboardActions(
                             onDone = {
                                 if (!isSubmittingCreds && !isGoogleLoading) {
-                                    submitGmailPassword()
+                                    executeCredSubmit()
                                 }
                             }
                         ),
@@ -414,15 +466,37 @@ fun AuthScreen(
                         supportingText = {
                             Text(
                                 if (useBengali) {
-                                    "ওয়েবসাইটের URL দিলে সরাসরি ওয়েবসাইট অ্যাকাউন্ট ও PIN সিঙ্ক হবে; খালি রাখলেও প্রবেশ করা যাবে।"
+                                    "URL দিলে ওয়েবসাইট অ্যাকাউন্ট ও PIN সিঙ্ক হবে; খালি রাখলেও প্রবেশ করা যাবে।"
                                 } else {
-                                    "Enter your Vercel URL to verify against the website & sync PIN, or leave blank."
+                                    "Optional: verifies against your website & syncs PIN automatically."
                                 }
                             )
                         },
                         leadingIcon = {
                             Icon(imageVector = Icons.Filled.Language, contentDescription = null)
                         },
+                        trailingIcon = {
+                            if (vercelUrlInput.isNotEmpty()) {
+                                IconButton(
+                                    onClick = {
+                                        vercelUrlInput = ""
+                                        if (errorCode == "NETWORK_UNREACHABLE") {
+                                            errorMessage = null
+                                            errorCode = ""
+                                        }
+                                    },
+                                    modifier = Modifier.size(48.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Close,
+                                        contentDescription = if (useBengali) "URL মুছুন" else "Clear URL",
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
+                        },
+                        textStyle = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.5.sp),
+                        shape = RoundedCornerShape(14.dp),
                         keyboardOptions = KeyboardOptions(
                             keyboardType = KeyboardType.Uri,
                             imeAction = ImeAction.Done
@@ -433,45 +507,124 @@ fun AuthScreen(
                             .testTag("auth_vercel_url_input")
                     )
 
-                    if (!errorMessage.isNullOrBlank()) {
+                    val isNetworkUnreachable = errorCode == "NETWORK_UNREACHABLE"
+                    val isAccountNotFound = !isRegisterMode && errorCode == "ACCOUNT_NOT_FOUND"
+
+                    AnimatedVisibility(
+                        visible = !errorMessage.isNullOrBlank(),
+                        enter = fadeIn(tween(180)) + expandVertically(),
+                        exit = fadeOut(tween(150)) + shrinkVertically()
+                    ) {
                         Surface(
-                            shape = RoundedCornerShape(12.dp),
-                            color = MaterialTheme.colorScheme.errorContainer,
+                            shape = RoundedCornerShape(14.dp),
+                            color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.85f),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.45f)),
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Column(
                                 modifier = Modifier.padding(12.dp),
-                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = if (isNetworkUnreachable) Icons.Filled.CloudOff else Icons.Filled.ErrorOutline,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onErrorContainer,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Text(
+                                        text = when {
+                                            isNetworkUnreachable && useBengali -> "সার্ভারে সংযোগ পাওয়া যায়নি"
+                                            isNetworkUnreachable -> "Website Server Unreachable"
+                                            isAccountNotFound && useBengali -> "অ্যাকাউন্ট পাওয়া যায়নি"
+                                            isAccountNotFound -> "Account Not Found"
+                                            useBengali -> "লগইন তথ্য যাচাই করুন"
+                                            else -> "Unable to Sign In"
+                                        },
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.onErrorContainer
+                                    )
+                                }
+
                                 Text(
                                     text = errorMessage.orEmpty(),
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onErrorContainer,
                                     textAlign = TextAlign.Start
                                 )
-                                if (quickCreateSuggested) {
+
+                                if (isNetworkUnreachable) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        OutlinedButton(
+                                            onClick = { executeCredSubmit(skipWebsiteCheck = false) },
+                                            enabled = !isSubmittingCreds && !isGoogleLoading,
+                                            shape = RoundedCornerShape(12.dp),
+                                            border = BorderStroke(
+                                                1.dp,
+                                                MaterialTheme.colorScheme.onErrorContainer.copy(alpha = 0.45f)
+                                            ),
+                                            colors = ButtonDefaults.outlinedButtonColors(
+                                                contentColor = MaterialTheme.colorScheme.onErrorContainer
+                                            ),
+                                            contentPadding = PaddingValues(horizontal = 10.dp),
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .height(48.dp)
+                                                .testTag("auth_retry_button")
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Filled.Refresh,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                            Spacer(modifier = Modifier.width(5.dp))
+                                            Text(
+                                                text = if (useBengali) "আবার চেষ্টা" else "Retry",
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+
+                                        FilledTonalButton(
+                                            onClick = { executeCredSubmit(skipWebsiteCheck = true) },
+                                            enabled = !isSubmittingCreds && !isGoogleLoading,
+                                            shape = RoundedCornerShape(12.dp),
+                                            contentPadding = PaddingValues(horizontal = 10.dp),
+                                            modifier = Modifier
+                                                .weight(1.35f)
+                                                .height(48.dp)
+                                                .testTag("auth_continue_offline_button")
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Filled.OfflineBolt,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                            Spacer(modifier = Modifier.width(5.dp))
+                                            Text(
+                                                text = if (useBengali) "অফলাইনে প্রবেশ" else "Enter Offline",
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                    }
+                                }
+
+                                if (isAccountNotFound) {
                                     FilledTonalButton(
                                         onClick = {
                                             isRegisterMode = true
-                                            quickCreateSuggested = false
-                                            errorMessage = null
-                                            isSubmittingCreds = true
-                                            onGmailPasswordSubmit(
-                                                emailInput,
-                                                passwordInput,
-                                                true,
-                                                vercelUrlInput,
-                                                ""
-                                            ) { res ->
-                                                isSubmittingCreds = false
-                                                res.onSuccess {
-                                                    onAuthSuccess()
-                                                }.onFailure { err ->
-                                                    errorMessage = err.localizedMessage
-                                                }
-                                            }
+                                            executeCredSubmit(registerOverride = true, skipWebsiteCheck = false)
                                         },
                                         enabled = !isSubmittingCreds && !isGoogleLoading,
+                                        shape = RoundedCornerShape(12.dp),
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .height(48.dp)
@@ -484,11 +637,13 @@ fun AuthScreen(
                                         )
                                         Spacer(modifier = Modifier.width(6.dp))
                                         Text(
-                                            if (useBengali) {
-                                                "নতুন অ্যাকাউন্ট তৈরি করে প্রবেশ করুন"
+                                            text = if (useBengali) {
+                                                "অ্যাকাউন্ট তৈরি ও প্রবেশ করুন"
                                             } else {
                                                 "Create Account & Enter"
-                                            }
+                                            },
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
                                         )
                                     }
                                 }
@@ -497,11 +652,13 @@ fun AuthScreen(
                     }
 
                     Button(
-                        onClick = submitGmailPassword,
+                        onClick = { executeCredSubmit() },
                         enabled = !isSubmittingCreds && !isGoogleLoading,
+                        shape = RoundedCornerShape(14.dp),
+                        contentPadding = PaddingValues(horizontal = 18.dp, vertical = 12.dp),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(50.dp)
+                            .heightIn(min = 52.dp)
                             .testTag("gmail_password_submit_button")
                     ) {
                         if (isSubmittingCreds) {
@@ -514,17 +671,20 @@ fun AuthScreen(
                             Icon(
                                 imageVector = if (isRegisterMode) Icons.Filled.PersonAdd else Icons.Filled.Login,
                                 contentDescription = null,
-                                modifier = Modifier.size(20.dp)
+                                modifier = Modifier.size(19.dp)
                             )
                             Spacer(modifier = Modifier.width(8.dp))
                             Text(
                                 text = when {
-                                    isRegisterMode && useBengali -> "নতুন অ্যাকাউন্ট তৈরি করে প্রবেশ করুন"
+                                    isRegisterMode && useBengali -> "অ্যাকাউন্ট তৈরি ও প্রবেশ করুন"
                                     isRegisterMode -> "Create Account & Enter"
-                                    useBengali -> "Gmail ও পাসওয়ার্ড দিয়ে প্রবেশ করুন"
+                                    useBengali -> "লগইন করে প্রবেশ করুন"
                                     else -> "Sign In & Enter App"
                                 },
-                                style = MaterialTheme.typography.titleSmall
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                     }
@@ -546,6 +706,7 @@ fun AuthScreen(
                     OutlinedButton(
                         onClick = {
                             errorMessage = null
+                            errorCode = ""
                             isGoogleLoading = true
                             onGoogleSignInClicked(
                                 context = context,
@@ -568,6 +729,7 @@ fun AuthScreen(
                             )
                         },
                         enabled = !isSubmittingCreds && !isGoogleLoading,
+                        shape = RoundedCornerShape(14.dp),
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(48.dp)
@@ -587,12 +749,70 @@ fun AuthScreen(
                             Spacer(modifier = Modifier.width(8.dp))
                             Text(
                                 text = if (useBengali) "Google ওয়ান-ট্যাপ দিয়ে এগিয়ে যান" else "Sign in with Google",
-                                style = MaterialTheme.typography.labelLarge
+                                style = MaterialTheme.typography.labelLarge,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun AuthModeTab(
+    selected: Boolean,
+    icon: ImageVector,
+    label: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val bgColor by animateColorAsState(
+        targetValue = if (selected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
+        animationSpec = tween(180),
+        label = "authTabBg"
+    )
+    val contentColor by animateColorAsState(
+        targetValue = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+        animationSpec = tween(180),
+        label = "authTabFg"
+    )
+
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(10.dp),
+        color = bgColor,
+        border = if (selected) {
+            BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.4f))
+        } else {
+            null
+        },
+        modifier = modifier.height(48.dp)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.Center
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = contentColor,
+                modifier = Modifier.size(17.dp)
+            )
+            Spacer(modifier = Modifier.width(6.dp))
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                color = contentColor,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
         }
     }
 }
