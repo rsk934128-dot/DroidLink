@@ -32,6 +32,7 @@ data class LiveSessionState(
     val recordingElapsedMs: Long = 0L,
     val activeRecordingTitle: String? = null,
     val isAccessibilityEnabled: Boolean = false,
+    val isRemoteControlEnabled: Boolean = true,
     val remoteControlCommandCount: Int = 0,
     val lastWebEvent: String? = null,
     val isOnline: Boolean = true,
@@ -200,6 +201,10 @@ object ServiceStateBus {
 
     fun setAccessibilityEnabled(enabled: Boolean) {
         _state.update { it.copy(isAccessibilityEnabled = enabled) }
+    }
+
+    fun setRemoteControlEnabled(enabled: Boolean) {
+        _state.update { it.copy(isRemoteControlEnabled = enabled) }
     }
 
     fun recordRemoteCommand(description: String) {

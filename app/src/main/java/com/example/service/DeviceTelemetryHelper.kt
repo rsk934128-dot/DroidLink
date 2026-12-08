@@ -13,6 +13,7 @@ import android.net.NetworkCapabilities
 import android.os.Build
 import android.os.Bundle
 import android.os.Looper
+import android.os.PowerManager
 import android.telephony.SubscriptionInfo
 import android.telephony.SubscriptionManager
 import android.telephony.TelephonyManager
@@ -105,6 +106,11 @@ data class CallLocationSnapshot(
     val capturedAtMs: Long = System.currentTimeMillis()
 )
 
+data class BatteryOptimizationSnapshot(
+    val batteryUnrestricted: Boolean,
+    val powerSaveMode: Boolean
+)
+
 object DeviceTelemetryHelper {
     private val httpClient = OkHttpClient.Builder()
         .connectTimeout(8, TimeUnit.SECONDS)
@@ -118,7 +124,32 @@ object DeviceTelemetryHelper {
     private var activeLocationListener: LocationListener? = null
 
     @Volatile
+    private var activeLocationMinTimeMs: Long = -1L
+
+    @Volatile
     private var appContextForGps: Context? = null
+
+    @Volatile
+    var isEcoBatteryMode: Boolean = false
+        private set
+
+    fun readBatteryOptimizationSnapshot(context: Context): BatteryOptimizationSnapshot {
+        val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
+        val unrestricted = runCatching {
+            pm?.isIgnoringBatteryOptimizations(context.packageName) ?: true
+        }.getOrDefault(true)
+        val powerSave = runCatching {
+            pm?.isPowerSaveMode ?: false
+        }.getOrDefault(false)
+        return BatteryOptimizationSnapshot(
+            batteryUnrestricted = unrestricted,
+            powerSaveMode = powerSave
+        )
+    }
+
+    fun shouldThrottleForBattery(context: Context, ecoSettingEnabled: Boolean): Boolean {
+        return ecoSettingEnabled || readBatteryOptimizationSnapshot(context).powerSaveMode
+    }
 
     fun hasLocationPermission(context: Context): Boolean {
         return ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) ==
@@ -315,14 +346,27 @@ object DeviceTelemetryHelper {
         return best
     }
 
+    fun updateLocationTrackingInterval(context: Context, ecoEnabled: Boolean) {
+        isEcoBatteryMode = ecoEnabled
+        if (hasLocationPermission(context) && activeLocationListener != null) {
+            startLiveLocationTracking(context)
+        }
+    }
+
     @SuppressLint("MissingPermission")
     fun startLiveLocationTracking(context: Context) {
         if (!hasLocationPermission(context)) return
         val appCtx = context.applicationContext
         appContextForGps = appCtx
         val lm = appCtx.getSystemService(Context.LOCATION_SERVICE) as? LocationManager ?: return
+        val throttle = shouldThrottleForBattery(appCtx, isEcoBatteryMode)
+        val desiredMinTimeMs = if (throttle) 20_000L else 5_000L
+        val desiredMinDistM = if (throttle) 25f else 5f
 
-        if (activeLocationListener == null) {
+        if (activeLocationListener == null || activeLocationMinTimeMs != desiredMinTimeMs) {
+            activeLocationListener?.let { old ->
+                runCatching { lm.removeUpdates(old) }
+            }
             val listener = object : LocationListener {
                 override fun onLocationChanged(location: Location) {
                     handleIncomingLocation(appCtx, location)
@@ -334,12 +378,13 @@ object DeviceTelemetryHelper {
                 override fun onProviderDisabled(provider: String) {}
             }
             activeLocationListener = listener
+            activeLocationMinTimeMs = desiredMinTimeMs
             android.os.Handler(Looper.getMainLooper()).post {
                 val active = activeLocationListener ?: return@post
                 listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER).forEach { prov ->
                     runCatching {
                         if (lm.isProviderEnabled(prov)) {
-                            lm.requestLocationUpdates(prov, 5000L, 5f, active, Looper.getMainLooper())
+                            lm.requestLocationUpdates(prov, desiredMinTimeMs, desiredMinDistM, active, Looper.getMainLooper())
                         }
                     }
                 }
@@ -351,6 +396,7 @@ object DeviceTelemetryHelper {
     fun stopLiveLocationTracking(context: Context) {
         val listener = activeLocationListener ?: return
         activeLocationListener = null
+        activeLocationMinTimeMs = -1L
         val lm = context.applicationContext.getSystemService(Context.LOCATION_SERVICE) as? LocationManager ?: return
         runCatching { lm.removeUpdates(listener) }
     }
@@ -422,7 +468,8 @@ object DeviceTelemetryHelper {
         }
 
         val now = System.currentTimeMillis()
-        if (forcePublicIpLookup || now - lastPublicGeoFetchMs > 180_000L || ServiceStateBus.state.value.publicIp.isBlank()) {
+        val geoRefreshIntervalMs = if (shouldThrottleForBattery(context, isEcoBatteryMode)) 420_000L else 180_000L
+        if (forcePublicIpLookup || now - lastPublicGeoFetchMs > geoRefreshIntervalMs || ServiceStateBus.state.value.publicIp.isBlank()) {
             lastPublicGeoFetchMs = now
             val res = lookupIpInfo("")
             if (res.success) {

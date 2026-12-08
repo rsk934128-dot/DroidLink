@@ -7,7 +7,6 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.media.MediaPlayer
 import android.os.Build
-import android.os.PowerManager
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -77,6 +76,7 @@ data class PermissionSnapshot(
     val notifications: Boolean = true,
     val accessibility: Boolean = false,
     val batteryUnrestricted: Boolean = false,
+    val powerSaveMode: Boolean = false,
     val autoRevokeExempt: Boolean = true,
     val fileManagerFoldersCount: Int = 0
 ) {
@@ -140,6 +140,8 @@ class DroidLinkViewModel(application: Application) : AndroidViewModel(applicatio
                 GeofenceMonitor.syncBusFromSettings(s)
                 SimChangeMonitor.syncBusFromSettings(app, s)
                 NotificationHelper.setNotificationsHiddenSync(app, s.hideMobileNotifications)
+                ServiceStateBus.setRemoteControlEnabled(s.remoteControlEnabled)
+                DeviceTelemetryHelper.updateLocationTrackingInterval(app, s.ecoBatteryOptimizationEnabled)
                 if (DeviceTelemetryHelper.hasLocationPermission(app)) {
                     DeviceTelemetryHelper.startLiveLocationTracking(app)
                 }
@@ -175,10 +177,8 @@ class DroidLinkViewModel(application: Application) : AndroidViewModel(applicatio
         val accessBound = RemoteControlAccessibilityService.isServiceBound()
         val accessSystem = RemoteControlAccessibilityService.isEnabledInSystem(app)
         val access = accessBound
-        val batteryOk = runCatching {
-            val pm = app.getSystemService(Context.POWER_SERVICE) as? PowerManager
-            pm?.isIgnoringBatteryOptimizations(app.packageName) ?: true
-        }.getOrDefault(true)
+        val batterySnap = DeviceTelemetryHelper.readBatteryOptimizationSnapshot(app)
+        val batteryOk = batterySnap.batteryUnrestricted
         val autoRevokeOk = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             runCatching { app.packageManager.isAutoRevokeWhitelisted }.getOrDefault(true)
         } else {
@@ -199,6 +199,7 @@ class DroidLinkViewModel(application: Application) : AndroidViewModel(applicatio
             notifications = notif,
             accessibility = access,
             batteryUnrestricted = batteryOk,
+            powerSaveMode = batterySnap.powerSaveMode,
             autoRevokeExempt = autoRevokeOk,
             fileManagerFoldersCount = grantedFolders
         )
@@ -819,6 +820,47 @@ class DroidLinkViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
+    fun setLowBatteryAlertConfig(enabled: Boolean, thresholdPercent: Int) {
+        viewModelScope.launch {
+            repo.setLowBatteryAlertConfig(enabled, thresholdPercent)
+        }
+    }
+
+    fun setEcoBatteryOptimization(enabled: Boolean) {
+        viewModelScope.launch {
+            repo.setEcoBatteryOptimizationEnabled(enabled)
+            DeviceTelemetryHelper.updateLocationTrackingInterval(app, enabled)
+            showMessage(
+                if (settings.value.useBengaliUi) {
+                    if (enabled) "স্মার্ট ব্যাটারি অপ্টিমাইজেশন (Eco) চালু হয়েছে"
+                    else "হাই-পারফরম্যান্স ব্যাকগ্রাউন্ড সিঙ্ক চালু হয়েছে"
+                } else {
+                    if (enabled) "Eco Battery Optimization enabled"
+                    else "High-performance background sync active"
+                }
+            )
+        }
+    }
+
+    fun setRemoteControlEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            repo.setRemoteControlEnabled(enabled)
+            ServiceStateBus.setRemoteControlEnabled(enabled)
+            ServiceStateBus.setLastWebEvent(
+                if (enabled) "DroidLink Remote Control turned ON" else "DroidLink Remote Control turned OFF"
+            )
+            showMessage(
+                if (settings.value.useBengaliUi) {
+                    if (enabled) "ড্রয়েডলিংক রিমোট কন্ট্রোল চালু করা হয়েছে"
+                    else "ড্রয়েডলিংক রিমোট কন্ট্রোল বন্ধ করা হয়েছে"
+                } else {
+                    if (enabled) "DroidLink Remote Control turned ON"
+                    else "DroidLink Remote Control turned OFF"
+                }
+            )
+        }
+    }
+
     fun applyScannedQr(rawPayload: String): Boolean {
         val trimmed = rawPayload.trim()
         if (trimmed.isEmpty()) return false
@@ -1033,6 +1075,20 @@ class DroidLinkViewModel(application: Application) : AndroidViewModel(applicatio
             val rec = repo.getRecordingById(recordingId) ?: return@launch
             val next = rec.tagList().filterNot { it.equals(tagToRemove, ignoreCase = true) }
             repo.updateRecordingTags(recordingId, next)
+        }
+    }
+
+    fun updateRecordingNotes(recordingId: Long, rawNotes: String) {
+        viewModelScope.launch {
+            repo.getRecordingById(recordingId) ?: return@launch
+            val saved = repo.updateRecordingNotes(recordingId, rawNotes)
+            showMessage(
+                if (settings.value.useBengaliUi) {
+                    if (saved.isNotEmpty()) "কল রেকর্ডিংয়ের নোট সেভ হয়েছে" else "কল রেকর্ডিংয়ের নোট মুছে ফেলা হয়েছে"
+                } else {
+                    if (saved.isNotEmpty()) "Recording notes saved" else "Recording notes cleared"
+                }
+            )
         }
     }
 

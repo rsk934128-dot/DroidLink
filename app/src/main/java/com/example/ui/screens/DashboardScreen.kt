@@ -97,6 +97,7 @@ fun DashboardScreen(
     onGrantFileManagerFolder: () -> Unit = {},
     onGrantFileManagerFiles: () -> Unit = {},
     fileManagerRefreshNonce: Int = 0,
+    onToggleRemoteControl: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -446,10 +447,45 @@ fun DashboardScreen(
                                     }
                                 }
                                 StatusPill(
-                                    text = if (permissions.accessibility) strings.granted else strings.missing,
-                                    active = permissions.accessibility,
-                                    accentColor = if (permissions.accessibility) MaterialTheme.colorScheme.primary
-                                    else MaterialTheme.colorScheme.tertiary
+                                    text = when {
+                                        !permissions.accessibility -> strings.missing
+                                        !settings.remoteControlEnabled -> strings.remoteControlOffBadge
+                                        else -> strings.remoteControlOnBadge
+                                    },
+                                    active = permissions.accessibility && settings.remoteControlEnabled,
+                                    accentColor = when {
+                                        !permissions.accessibility -> MaterialTheme.colorScheme.tertiary
+                                        !settings.remoteControlEnabled -> MaterialTheme.colorScheme.error
+                                        else -> MaterialTheme.colorScheme.primary
+                                    }
+                                )
+                            }
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .padding(end = 10.dp)
+                                ) {
+                                    Text(
+                                        text = strings.remoteControlToggleLabel,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                    Text(
+                                        text = strings.remoteControlToggleDesc,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                Switch(
+                                    checked = settings.remoteControlEnabled,
+                                    onCheckedChange = onToggleRemoteControl,
+                                    modifier = Modifier.testTag("dashboard_remote_control_switch")
                                 )
                             }
 
@@ -463,7 +499,8 @@ fun DashboardScreen(
                                     Text(
                                         text = "Last Web Command (#${liveState.remoteControlCommandCount}): ${liveState.lastWebEvent}",
                                         style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.primary
+                                        color = if (settings.remoteControlEnabled) MaterialTheme.colorScheme.primary
+                                        else MaterialTheme.colorScheme.error
                                     )
                                 }
                                 Row(
@@ -472,12 +509,19 @@ fun DashboardScreen(
                                 ) {
                                     OutlinedButton(
                                         onClick = {
-                                            val ok = com.example.service.RemoteControlAccessibilityService.instance
-                                                ?.performGlobalNav("RECENTS") == true
-                                            onCopiedMessage(
-                                                if (ok) "Accessibility working!"
-                                                else "Accessibility not responding — toggle OFF & ON"
-                                            )
+                                            if (!settings.remoteControlEnabled) {
+                                                onCopiedMessage(
+                                                    if (settings.useBengaliUi) "ড্রয়েডলিংক রিমোট কন্ট্রোল বন্ধ আছে — আগে সুইচ ON করুন"
+                                                    else "DroidLink Remote Control is turned OFF — switch it ON first"
+                                                )
+                                            } else {
+                                                val ok = com.example.service.RemoteControlAccessibilityService.instance
+                                                    ?.performGlobalNav("RECENTS") == true
+                                                onCopiedMessage(
+                                                    if (ok) "Accessibility working!"
+                                                    else "Accessibility not responding — toggle OFF & ON"
+                                                )
+                                            }
                                         },
                                         modifier = Modifier
                                             .weight(1f)
@@ -498,7 +542,7 @@ fun DashboardScreen(
                                             .testTag("dashboard_open_accessibility_active_button")
                                     ) {
                                         Text(
-                                            text = "Settings",
+                                            text = strings.openAccessibilityOnOffBtn,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
                                         )
@@ -617,15 +661,7 @@ fun DashboardScreen(
                             }
                         }
                         OutlinedButton(
-                            onClick = {
-                                runCatching {
-                                    context.startActivity(
-                                        Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS).apply {
-                                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                                        }
-                                    )
-                                }
-                            },
+                            onClick = { openBatteryOptimizationSettings(context) },
                             modifier = Modifier
                                 .weight(1f)
                                 .height(48.dp)
@@ -645,6 +681,88 @@ fun DashboardScreen(
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
+                        }
+                    }
+
+                    // Battery Optimization Status Card (Unrestricted vs Doze + Power Saver + App Battery Usage)
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = if (permissions.batteryUnrestricted) {
+                            MaterialTheme.colorScheme.surfaceVariant
+                        } else {
+                            MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.45f)
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.BatteryChargingFull,
+                                        contentDescription = strings.permBatteryLabel,
+                                        tint = if (permissions.batteryUnrestricted) MaterialTheme.colorScheme.primary
+                                        else MaterialTheme.colorScheme.tertiary
+                                    )
+                                    Column {
+                                        Text(
+                                            text = strings.permBatteryLabel,
+                                            style = MaterialTheme.typography.titleSmall
+                                        )
+                                        if (permissions.powerSaveMode) {
+                                            Text(
+                                                text = strings.batteryOptPowerSaveOnBadge,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.tertiary
+                                            )
+                                        }
+                                    }
+                                }
+                                Spacer(modifier = Modifier.width(8.dp))
+                                StatusPill(
+                                    text = if (permissions.batteryUnrestricted) strings.batteryOptUnrestrictedBadge
+                                    else strings.batteryOptRestrictedBadge,
+                                    active = permissions.batteryUnrestricted,
+                                    accentColor = if (permissions.batteryUnrestricted) MaterialTheme.colorScheme.primary
+                                    else MaterialTheme.colorScheme.tertiary
+                                )
+                            }
+
+                            Text(
+                                text = strings.batteryOptTip,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+
+                            OutlinedButton(
+                                onClick = { openAppInfoSettings(context) },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(48.dp)
+                                    .testTag("dashboard_app_battery_usage_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.BatteryChargingFull,
+                                    contentDescription = strings.batteryOptAppUsageBtn,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = strings.batteryOptAppUsageBtn,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
                         }
                     }
 

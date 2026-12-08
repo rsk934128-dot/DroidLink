@@ -2,6 +2,19 @@ package com.example.ui.screens
 
 import android.content.Intent
 import android.net.Uri
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -43,9 +56,19 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
@@ -54,6 +77,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.prefs.AppSettings
+import com.example.service.GpsTrailPoint
 import com.example.service.LiveSessionState
 import com.example.ui.LocalizedText
 import com.example.ui.NetworkSearchState
@@ -89,6 +113,7 @@ fun NetworkMapScreen(
     var geoRadiusText by remember(settings.geofenceRadiusMeters) {
         mutableStateOf(settings.geofenceRadiusMeters.toString())
     }
+    var showGpsTrail by rememberSaveable { mutableStateOf(true) }
 
     val deviceLat = liveState.gpsLat ?: liveState.publicIpLat
     val deviceLon = liveState.gpsLon ?: liveState.publicIpLon
@@ -169,6 +194,33 @@ fun NetworkMapScreen(
                             )
                             TelemetryRow(strings.gpsTrailPointsLbl, "${liveState.gpsTrail.size} pts")
                         }
+                    }
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 2.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = strings.showGpsTrailLbl,
+                            style = MaterialTheme.typography.titleSmall,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Switch(
+                            checked = showGpsTrail,
+                            onCheckedChange = { showGpsTrail = it },
+                            modifier = Modifier.testTag("live_map_gps_trail_switch")
+                        )
+                    }
+
+                    AnimatedVisibility(visible = showGpsTrail) {
+                        GpsTrailPolylinePreview(
+                            trail = liveState.gpsTrail,
+                            title = strings.gpsTrailPreviewTitle,
+                            emptyHint = strings.gpsTrailEmptyHint
+                        )
                     }
 
                     Row(
@@ -262,11 +314,38 @@ fun NetworkMapScreen(
                         accentColor = geofenceAccent
                     )
 
-                    if (liveState.geofenceBreached && liveState.geofenceLastAlertMessage.isNotBlank()) {
+                    AnimatedVisibility(
+                        visible = liveState.geofenceBreached && liveState.geofenceLastAlertMessage.isNotBlank(),
+                        enter = fadeIn(animationSpec = tween(240)) + expandVertically(animationSpec = tween(260)),
+                        exit = fadeOut(animationSpec = tween(180)) + shrinkVertically(animationSpec = tween(200))
+                    ) {
+                        val geoPulseTransition = rememberInfiniteTransition(label = "geofenceBannerPulse")
+                        val geoPulseProgress by geoPulseTransition.animateFloat(
+                            initialValue = 0f,
+                            targetValue = 1f,
+                            animationSpec = infiniteRepeatable(
+                                animation = tween(durationMillis = 1100, easing = FastOutSlowInEasing),
+                                repeatMode = RepeatMode.Reverse
+                            ),
+                            label = "geofencePulseProgress"
+                        )
+                        val bannerColor = lerp(
+                            MaterialTheme.colorScheme.errorContainer,
+                            MaterialTheme.colorScheme.error.copy(alpha = 0.26f),
+                            geoPulseProgress * 0.6f
+                        )
+                        val bannerBorder = BorderStroke(
+                            width = (1.2f + 0.8f * geoPulseProgress).dp,
+                            color = MaterialTheme.colorScheme.error.copy(alpha = 0.45f + 0.50f * geoPulseProgress)
+                        )
+
                         Surface(
                             shape = RoundedCornerShape(12.dp),
-                            color = MaterialTheme.colorScheme.errorContainer,
-                            modifier = Modifier.fillMaxWidth()
+                            color = bannerColor,
+                            border = bannerBorder,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("geofence_breach_banner")
                         ) {
                             Row(
                                 modifier = Modifier.padding(12.dp),
@@ -276,7 +355,13 @@ fun NetworkMapScreen(
                                 Icon(
                                     imageVector = Icons.Filled.NotificationsActive,
                                     contentDescription = strings.geofenceBreachBadge,
-                                    tint = MaterialTheme.colorScheme.onErrorContainer
+                                    tint = MaterialTheme.colorScheme.error,
+                                    modifier = Modifier.graphicsLayer {
+                                        val s = 1f + 0.14f * geoPulseProgress
+                                        scaleX = s
+                                        scaleY = s
+                                        alpha = 0.70f + 0.30f * geoPulseProgress
+                                    }
                                 )
                                 Text(
                                     text = liveState.geofenceLastAlertMessage,
@@ -759,5 +844,115 @@ private fun TelemetryRow(label: String, value: String) {
             maxLines = 2,
             overflow = TextOverflow.Ellipsis
         )
+    }
+}
+
+@Composable
+private fun GpsTrailPolylinePreview(
+    trail: List<GpsTrailPoint>,
+    title: String,
+    emptyHint: String
+) {
+    val lineColor = MaterialTheme.colorScheme.primary
+    val waypointColor = MaterialTheme.colorScheme.secondary
+    val gridColor = MaterialTheme.colorScheme.outlineVariant
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant,
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("live_map_gps_trail_preview")
+    ) {
+        Column(
+            modifier = Modifier.padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.SemiBold
+                )
+                Text(
+                    text = "${trail.size} pts",
+                    style = MaterialTheme.typography.labelMedium,
+                    fontFamily = FontFamily.Monospace,
+                    color = MaterialTheme.colorScheme.primary
+                )
+            }
+            if (trail.size < 2) {
+                Text(
+                    text = emptyHint,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            } else {
+                Canvas(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(132.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                ) {
+                    val pad = 18.dp.toPx()
+                    val plotW = (size.width - pad * 2f).coerceAtLeast(1f)
+                    val plotH = (size.height - pad * 2f).coerceAtLeast(1f)
+
+                    for (i in 1..3) {
+                        val y = pad + plotH * (i / 4f)
+                        drawLine(
+                            color = gridColor.copy(alpha = 0.4f),
+                            start = Offset(pad, y),
+                            end = Offset(size.width - pad, y),
+                            strokeWidth = 1.dp.toPx()
+                        )
+                    }
+
+                    val minLat = trail.minOf { it.lat }
+                    val maxLat = trail.maxOf { it.lat }
+                    val minLon = trail.minOf { it.lon }
+                    val maxLon = trail.maxOf { it.lon }
+                    val latSpan = (maxLat - minLat).takeIf { it > 1e-6 } ?: 0.001
+                    val lonSpan = (maxLon - minLon).takeIf { it > 1e-6 } ?: 0.001
+
+                    val points = trail.map { pt ->
+                        val nx = ((pt.lon - minLon) / lonSpan).toFloat().coerceIn(0f, 1f)
+                        val ny = (1f - ((pt.lat - minLat) / latSpan).toFloat()).coerceIn(0f, 1f)
+                        Offset(pad + nx * plotW, pad + ny * plotH)
+                    }
+
+                    val path = Path().apply {
+                        points.forEachIndexed { idx, offset ->
+                            if (idx == 0) moveTo(offset.x, offset.y) else lineTo(offset.x, offset.y)
+                        }
+                    }
+
+                    drawPath(
+                        path = path,
+                        color = lineColor,
+                        style = Stroke(
+                            width = 3.dp.toPx(),
+                            cap = StrokeCap.Round,
+                            join = StrokeJoin.Round,
+                            pathEffect = PathEffect.dashPathEffect(floatArrayOf(12f, 10f), 0f)
+                        )
+                    )
+
+                    points.forEachIndexed { idx, pt ->
+                        when (idx) {
+                            0 -> drawCircle(color = waypointColor, radius = 4.5.dp.toPx(), center = pt)
+                            points.lastIndex -> {
+                                drawCircle(color = lineColor.copy(alpha = 0.25f), radius = 10.dp.toPx(), center = pt)
+                                drawCircle(color = lineColor, radius = 5.5.dp.toPx(), center = pt)
+                            }
+                            else -> drawCircle(color = lineColor.copy(alpha = 0.7f), radius = 2.5.dp.toPx(), center = pt)
+                        }
+                    }
+                }
+            }
+        }
     }
 }

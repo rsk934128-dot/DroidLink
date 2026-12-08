@@ -486,7 +486,12 @@ class WebRtcHostManager(private val context: Context) {
             }
             "tap" -> {
                 val service = RemoteControlAccessibilityService.instance
-                if (service == null) {
+                if (!ServiceStateBus.state.value.isRemoteControlEnabled) {
+                    sendDataChannelJson(
+                        dc,
+                        JSONObject().put("type", "error").put("error", "DroidLink Remote Control is turned OFF")
+                    )
+                } else if (service == null) {
                     sendDataChannelJson(
                         dc,
                         JSONObject().put("type", "error").put("error", "Enable Accessibility Service on device")
@@ -500,7 +505,12 @@ class WebRtcHostManager(private val context: Context) {
             }
             "swipe" -> {
                 val service = RemoteControlAccessibilityService.instance
-                if (service == null) {
+                if (!ServiceStateBus.state.value.isRemoteControlEnabled) {
+                    sendDataChannelJson(
+                        dc,
+                        JSONObject().put("type", "error").put("error", "DroidLink Remote Control is turned OFF")
+                    )
+                } else if (service == null) {
                     sendDataChannelJson(
                         dc,
                         JSONObject().put("type", "error").put("error", "Enable Accessibility Service on device")
@@ -518,7 +528,12 @@ class WebRtcHostManager(private val context: Context) {
             }
             "action" -> {
                 val service = RemoteControlAccessibilityService.instance
-                if (service == null) {
+                if (!ServiceStateBus.state.value.isRemoteControlEnabled) {
+                    sendDataChannelJson(
+                        dc,
+                        JSONObject().put("type", "error").put("error", "DroidLink Remote Control is turned OFF")
+                    )
+                } else if (service == null) {
                     sendDataChannelJson(
                         dc,
                         JSONObject().put("type", "error").put("error", "Enable Accessibility Service on device")

@@ -123,6 +123,9 @@ class WebsiteSyncManager(
                 if (tagList.isNotEmpty()) {
                     put("tags", org.json.JSONArray(tagList))
                 }
+                if (recording.notes.isNotBlank()) {
+                    put("notes", recording.notes)
+                }
                 if (deviceId.isNotBlank()) put("deviceId", deviceId)
                 if (deviceName.isNotBlank()) put("deviceName", deviceName)
             }.toString()

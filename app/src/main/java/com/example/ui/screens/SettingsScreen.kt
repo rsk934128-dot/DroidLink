@@ -18,6 +18,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Logout
+import androidx.compose.material.icons.filled.BatteryAlert
+import androidx.compose.material.icons.filled.BatteryChargingFull
 import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.DarkMode
@@ -28,12 +30,14 @@ import androidx.compose.material.icons.filled.Translate
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -78,6 +82,8 @@ fun SettingsScreen(
     onToggleHideNotifications: (Boolean) -> Unit = {},
     onToggleTheme: () -> Unit = {},
     onToggleLanguage: () -> Unit,
+    onUpdateLowBatteryAlert: (Boolean, Int) -> Unit = { _, _ -> },
+    onToggleEcoBatteryOpt: (Boolean) -> Unit = {},
     onRequestPermissions: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -525,6 +531,192 @@ fun SettingsScreen(
                                 .testTag("settings_language_button")
                         ) {
                             Text(if (settings.useBengaliUi) "বাংলা → EN" else "English → বাংলা")
+                        }
+                    }
+                }
+            }
+
+            // Low Battery Threshold Alert Config
+            item {
+                var sliderThreshold by remember(settings.lowBatteryThresholdPercent) {
+                    mutableStateOf(settings.lowBatteryThresholdPercent.toFloat())
+                }
+                val displayedPct = sliderThreshold.toInt().coerceIn(5, 95)
+
+                ConsoleCard(
+                    isActive = settings.lowBatteryAlertEnabled,
+                    accentColor = MaterialTheme.colorScheme.tertiary
+                ) {
+                    CardSectionHeader(
+                        icon = Icons.Filled.BatteryAlert,
+                        title = strings.lowBatAlertTitle,
+                        subtitle = strings.lowBatAlertSub,
+                        isActive = settings.lowBatteryAlertEnabled,
+                        activeLabel = "< $displayedPct%",
+                        inactiveLabel = "OFF",
+                        accentColor = MaterialTheme.colorScheme.tertiary
+                    )
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = strings.lowBatAlertEnableLbl,
+                            style = MaterialTheme.typography.bodyLarge,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Switch(
+                            checked = settings.lowBatteryAlertEnabled,
+                            onCheckedChange = { enabled ->
+                                onUpdateLowBatteryAlert(enabled, displayedPct)
+                            },
+                            modifier = Modifier.testTag("settings_low_battery_switch")
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = strings.lowBatThresholdLbl,
+                            style = MaterialTheme.typography.labelLarge
+                        )
+                        Text(
+                            text = "$displayedPct%",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.tertiary
+                        )
+                    }
+
+                    Slider(
+                        value = sliderThreshold,
+                        onValueChange = { sliderThreshold = it },
+                        onValueChangeFinished = {
+                            onUpdateLowBatteryAlert(settings.lowBatteryAlertEnabled, sliderThreshold.toInt())
+                        },
+                        valueRange = 5f..95f,
+                        enabled = settings.lowBatteryAlertEnabled,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("settings_low_battery_slider")
+                    )
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        listOf(10, 15, 20, 30, 50).forEach { preset ->
+                            FilterChip(
+                                selected = displayedPct == preset,
+                                onClick = {
+                                    sliderThreshold = preset.toFloat()
+                                    onUpdateLowBatteryAlert(settings.lowBatteryAlertEnabled, preset)
+                                },
+                                label = { Text("${preset}%") },
+                                enabled = settings.lowBatteryAlertEnabled,
+                                modifier = Modifier.testTag("settings_low_battery_preset_$preset")
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Battery Optimisation & Power Management
+            item {
+                ConsoleCard(
+                    isActive = permissions.batteryUnrestricted || settings.ecoBatteryOptimizationEnabled,
+                    accentColor = if (permissions.batteryUnrestricted) MaterialTheme.colorScheme.primary
+                    else MaterialTheme.colorScheme.tertiary
+                ) {
+                    CardSectionHeader(
+                        icon = Icons.Filled.BatteryChargingFull,
+                        title = strings.batteryOptCardTitle,
+                        subtitle = strings.batteryOptCardSub,
+                        isActive = permissions.batteryUnrestricted,
+                        activeLabel = strings.batteryOptUnrestrictedBadge,
+                        inactiveLabel = strings.batteryOptRestrictedBadge,
+                        accentColor = if (permissions.batteryUnrestricted) MaterialTheme.colorScheme.primary
+                        else MaterialTheme.colorScheme.tertiary
+                    )
+
+                    if (permissions.powerSaveMode) {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.55f),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = strings.batteryOptPowerSaveOnBadge,
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.onTertiaryContainer,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                            )
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = strings.batteryOptEcoSwitchTitle,
+                                style = MaterialTheme.typography.bodyLarge
+                            )
+                            Text(
+                                text = strings.batteryOptEcoSwitchDesc,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Switch(
+                            checked = settings.ecoBatteryOptimizationEnabled,
+                            onCheckedChange = onToggleEcoBatteryOpt,
+                            modifier = Modifier.testTag("settings_eco_battery_switch")
+                        )
+                    }
+
+                    Text(
+                        text = strings.batteryOptTip,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        FilledTonalButton(
+                            onClick = { openBatteryOptimizationSettings(context) },
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .testTag("settings_battery_opt_list_button")
+                        ) {
+                            Text(
+                                text = strings.batteryOptListBtn,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        OutlinedButton(
+                            onClick = { openAppInfoSettings(context) },
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .testTag("settings_app_battery_usage_button")
+                        ) {
+                            Text(
+                                text = strings.batteryOptAppUsageBtn,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
                         }
                     }
                 }

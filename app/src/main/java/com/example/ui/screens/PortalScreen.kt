@@ -30,7 +30,9 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
@@ -54,6 +56,7 @@ fun PortalScreen(
     onRegeneratePin: () -> Unit,
     onOpenQrScanner: () -> Unit,
     onCopiedMessage: (String) -> Unit,
+    onToggleRemoteControl: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -285,25 +288,70 @@ fun PortalScreen(
                 }
             }
 
-            // Remote Control Telemetry
+            // Remote Control Telemetry & ON/OFF Switch
             item {
+                val remoteControlReady = liveState.isAccessibilityEnabled && settings.remoteControlEnabled
                 ConsoleCard(
-                    isActive = liveState.isAccessibilityEnabled,
-                    accentColor = MaterialTheme.colorScheme.primary
+                    isActive = remoteControlReady,
+                    accentColor = if (!settings.remoteControlEnabled) MaterialTheme.colorScheme.error
+                    else MaterialTheme.colorScheme.primary
                 ) {
                     CardSectionHeader(
                         icon = Icons.Filled.TouchApp,
                         title = strings.remoteControlTitle,
                         subtitle = buildString {
-                            append(liveState.lastWebEvent ?: "Commands executed: ${liveState.remoteControlCommandCount}")
-                            if (liveState.webrtcControlConnected) {
-                                append(" • DataChannel Connected")
+                            if (!settings.remoteControlEnabled) {
+                                append(strings.remoteControlToggleDesc)
+                            } else {
+                                append(liveState.lastWebEvent ?: "Commands executed: ${liveState.remoteControlCommandCount}")
+                                if (liveState.webrtcControlConnected) {
+                                    append(" • DataChannel Connected")
+                                }
                             }
                         },
-                        isActive = liveState.isAccessibilityEnabled,
-                        activeLabel = "${liveState.remoteControlCommandCount} CMD",
-                        inactiveLabel = "DISABLED"
+                        isActive = remoteControlReady,
+                        activeLabel = "${strings.remoteControlOnBadge} • ${liveState.remoteControlCommandCount} CMD",
+                        inactiveLabel = if (!liveState.isAccessibilityEnabled) "DISABLED" else strings.remoteControlOffBadge,
+                        accentColor = if (!settings.remoteControlEnabled) MaterialTheme.colorScheme.error
+                        else MaterialTheme.colorScheme.primary
                     )
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(end = 10.dp)
+                        ) {
+                            Text(
+                                text = strings.remoteControlToggleLabel,
+                                style = MaterialTheme.typography.bodyMedium
+                            )
+                            Text(
+                                text = strings.remoteControlToggleDesc,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Switch(
+                            checked = settings.remoteControlEnabled,
+                            onCheckedChange = onToggleRemoteControl,
+                            modifier = Modifier.testTag("portal_remote_control_switch")
+                        )
+                    }
+
+                    OutlinedButton(
+                        onClick = { openAccessibilitySettings(context) },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("portal_accessibility_on_off_button")
+                    ) {
+                        Text(strings.openAccessibilityOnOffBtn)
+                    }
                 }
             }
 

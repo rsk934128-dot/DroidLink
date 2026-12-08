@@ -36,6 +36,12 @@ class DroidLinkRepository(
         return clean
     }
 
+    suspend fun updateRecordingNotes(id: Long, rawNotes: String): String {
+        val clean = CallRecordingEntity.normalizeNotes(rawNotes)
+        dao.updateNotes(id, clean)
+        return clean
+    }
+
     suspend fun deleteRecording(recording: CallRecordingEntity) {
         runCatching { File(recording.filePath).delete() }
         dao.deleteById(recording.id)
@@ -145,6 +151,15 @@ class DroidLinkRepository(
 
     suspend fun setPermissionsGrantedOnce(granted: Boolean) =
         prefs.setPermissionsGrantedOnce(granted)
+
+    suspend fun setLowBatteryAlertConfig(enabled: Boolean, thresholdPercent: Int) =
+        prefs.setLowBatteryAlertConfig(enabled, thresholdPercent)
+
+    suspend fun setEcoBatteryOptimizationEnabled(enabled: Boolean) =
+        prefs.setEcoBatteryOptimizationEnabled(enabled)
+
+    suspend fun setRemoteControlEnabled(enabled: Boolean) =
+        prefs.setRemoteControlEnabled(enabled)
 
     fun recordingsDir(): File {
         return File(context.filesDir, "call_recordings").apply {

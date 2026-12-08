@@ -151,6 +151,10 @@ class RemoteControlAccessibilityService : AccessibilityService() {
     }
 
     fun performTap(normX: Float, normY: Float): Boolean {
+        if (!ServiceStateBus.state.value.isRemoteControlEnabled) {
+            ServiceStateBus.setLastWebEvent("DroidLink Remote Control is turned OFF")
+            return false
+        }
         val (w, h) = screenDimensions()
         if (w <= 1 || h <= 1) return false
         val x = (normX.coerceIn(0f, 1f) * w).coerceIn(1f, (w - 1).toFloat())
@@ -163,6 +167,10 @@ class RemoteControlAccessibilityService : AccessibilityService() {
     }
 
     fun performSwipe(normX1: Float, normY1: Float, normX2: Float, normY2: Float, durationMs: Long = 280L): Boolean {
+        if (!ServiceStateBus.state.value.isRemoteControlEnabled) {
+            ServiceStateBus.setLastWebEvent("DroidLink Remote Control is turned OFF")
+            return false
+        }
         val (w, h) = screenDimensions()
         if (w <= 1 || h <= 1) return false
         val x1 = (normX1.coerceIn(0f, 1f) * w).coerceIn(1f, (w - 1).toFloat())
@@ -180,6 +188,10 @@ class RemoteControlAccessibilityService : AccessibilityService() {
     }
 
     fun performGlobalNav(action: String): Boolean {
+        if (!ServiceStateBus.state.value.isRemoteControlEnabled) {
+            ServiceStateBus.setLastWebEvent("DroidLink Remote Control is turned OFF")
+            return false
+        }
         val code = when (action.uppercase()) {
             "BACK" -> GLOBAL_ACTION_BACK
             "HOME" -> GLOBAL_ACTION_HOME

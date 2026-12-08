@@ -349,8 +349,12 @@ class LocalWebPortalServer(
                             put("pairedEmail", settings.pairedAccountEmail)
                             put("pairCode", settings.pairingPin)
                             put("portalUrl", buildPortalUrl(settings.portalPort))
+                            val batteryOpt = DeviceTelemetryHelper.readBatteryOptimizationSnapshot(context)
                             put("batteryPercent", batteryPct)
                             put("isCharging", charging)
+                            put("batteryUnrestricted", batteryOpt.batteryUnrestricted)
+                            put("powerSaveMode", batteryOpt.powerSaveMode)
+                            put("ecoBatteryOptimization", settings.ecoBatteryOptimizationEnabled)
                             put("freeStorageMb", freeMb)
                             put("cameraStreaming", s.isCameraStreaming)
                             put("cameraLens", if (s.cameraLensFacing == 0) "FRONT" else "BACK")
@@ -366,6 +370,7 @@ class LocalWebPortalServer(
                             ServiceStateBus.setAccessibilityEnabled(a11yBound)
                             put("accessibilityReady", a11yBound)
                             put("accessibilityNeedsRebind", !a11yBound && a11yInSettings)
+                            put("remoteControlEnabled", settings.remoteControlEnabled)
                             put("callRecording", s.isCallRecording)
                             put("recordingElapsedMs", s.recordingElapsedMs)
                             put("recordingsCount", count)
@@ -675,6 +680,47 @@ class LocalWebPortalServer(
                         )
                     }
 
+                    method == "POST" && path == "/api/device/open-battery-settings" -> {
+                        RemoteBridgeActivity.launchViaBridgeOrDirect(
+                            context = context,
+                            action = RemoteBridgeActivity.ACTION_BATTERY_OPTIMIZATION
+                        )
+                        sendJson(
+                            output,
+                            200,
+                            JSONObject().put(
+                                "message",
+                                "Opening Battery Optimization Settings on phone (check notification bar if backgrounded)"
+                            )
+                        )
+                    }
+
+                    method == "POST" && path == "/api/device/battery-optimization" -> {
+                        val json = runCatching {
+                            JSONObject(String(bodyBytes, StandardCharsets.UTF_8))
+                        }.getOrNull() ?: JSONObject()
+                        val enabled = json.optBoolean("enabled", false)
+                        runBlocking {
+                            repository.setEcoBatteryOptimizationEnabled(enabled)
+                        }
+                        DeviceTelemetryHelper.updateLocationTrackingInterval(context, enabled)
+                        ServiceStateBus.setLastWebEvent(
+                            if (enabled) "Eco Battery Optimization enabled from Web"
+                            else "High-performance background mode restored from Web"
+                        )
+                        sendJson(
+                            output,
+                            200,
+                            JSONObject()
+                                .put("ecoBatteryOptimization", enabled)
+                                .put(
+                                    "message",
+                                    if (enabled) "Eco Battery Optimization enabled"
+                                    else "High-performance background mode active"
+                                )
+                        )
+                    }
+
                     method == "POST" && path == "/api/screen/start" -> {
                         if (ServiceStateBus.state.value.isScreenMonitoring) {
                             sendJson(output, 200, JSONObject().put("message", "Screen Monitor already active"))
@@ -904,9 +950,35 @@ class LocalWebPortalServer(
                         sendJson(output, 200, JSONObject().put("message", "Torch toggled"))
                     }
 
+                    method == "POST" && path == "/api/control/toggle" -> {
+                        val json = runCatching {
+                            JSONObject(String(bodyBytes, StandardCharsets.UTF_8))
+                        }.getOrDefault(JSONObject())
+                        val enabled = json.optBoolean("enabled", !settings.remoteControlEnabled)
+                        runBlocking {
+                            repository.setRemoteControlEnabled(enabled)
+                        }
+                        ServiceStateBus.setRemoteControlEnabled(enabled)
+                        val msg = if (enabled) "DroidLink Remote Control turned ON" else "DroidLink Remote Control turned OFF"
+                        ServiceStateBus.setLastWebEvent(msg)
+                        sendJson(
+                            output,
+                            200,
+                            JSONObject()
+                                .put("remoteControlEnabled", enabled)
+                                .put("message", msg)
+                        )
+                    }
+
                     method == "POST" && path == "/api/control/tap" -> {
                         val service = RemoteControlAccessibilityService.instance
-                        if (service == null) {
+                        if (!settings.remoteControlEnabled || !ServiceStateBus.state.value.isRemoteControlEnabled) {
+                            sendJson(
+                                output,
+                                409,
+                                JSONObject().put("error", "DroidLink Remote Control is turned OFF")
+                            )
+                        } else if (service == null) {
                             sendJson(
                                 output,
                                 409,
@@ -923,7 +995,13 @@ class LocalWebPortalServer(
 
                     method == "POST" && path == "/api/control/swipe" -> {
                         val service = RemoteControlAccessibilityService.instance
-                        if (service == null) {
+                        if (!settings.remoteControlEnabled || !ServiceStateBus.state.value.isRemoteControlEnabled) {
+                            sendJson(
+                                output,
+                                409,
+                                JSONObject().put("error", "DroidLink Remote Control is turned OFF")
+                            )
+                        } else if (service == null) {
                             sendJson(
                                 output,
                                 409,
@@ -944,7 +1022,13 @@ class LocalWebPortalServer(
 
                     method == "POST" && path == "/api/control/action" -> {
                         val service = RemoteControlAccessibilityService.instance
-                        if (service == null) {
+                        if (!settings.remoteControlEnabled || !ServiceStateBus.state.value.isRemoteControlEnabled) {
+                            sendJson(
+                                output,
+                                409,
+                                JSONObject().put("error", "DroidLink Remote Control is turned OFF")
+                            )
+                        } else if (service == null) {
                             sendJson(
                                 output,
                                 409,
@@ -985,6 +1069,7 @@ class LocalWebPortalServer(
                                     put("syncStatus", rec.syncStatus)
                                     put("remoteUrl", rec.remoteUrl ?: "")
                                     put("tags", JSONArray(rec.tagList()))
+                                    put("notes", rec.notes)
                                 }
                             )
                         }
@@ -1025,6 +1110,34 @@ class LocalWebPortalServer(
                                         .put("ok", true)
                                         .put("id", rec.id)
                                         .put("tags", JSONArray(saved))
+                                )
+                            }
+                        }
+                    }
+
+                    (method == "PATCH" || method == "POST") && path.startsWith("/api/recordings/") && path.endsWith("/notes") -> {
+                        val id = path.removePrefix("/api/recordings/")
+                            .removeSuffix("/notes")
+                            .toLongOrNull()
+                        val rec = id?.let { runBlocking { repository.getRecordingById(it) } }
+                        if (rec == null) {
+                            sendJson(output, 404, JSONObject().put("error", "Recording not found"))
+                        } else {
+                            val json = runCatching {
+                                JSONObject(String(bodyBytes, StandardCharsets.UTF_8))
+                            }.getOrNull()
+                            if (json == null || !json.has("notes")) {
+                                sendJson(output, 400, JSONObject().put("error", "Missing notes field"))
+                            } else {
+                                val rawNotes = json.optString("notes", "")
+                                val saved = runBlocking { repository.updateRecordingNotes(rec.id, rawNotes) }
+                                sendJson(
+                                    output,
+                                    200,
+                                    JSONObject()
+                                        .put("ok", true)
+                                        .put("id", rec.id)
+                                        .put("notes", saved)
                                 )
                             }
                         }

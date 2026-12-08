@@ -3,9 +3,17 @@ package com.example.ui.screens
 import android.content.Intent
 import android.net.Uri
 import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -34,6 +42,11 @@ import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.Description
+import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Map
 import androidx.compose.material.icons.filled.MicNone
@@ -62,6 +75,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -84,6 +98,8 @@ import com.example.data.model.SyncStatus
 import com.example.ui.LocalizedText
 import com.example.ui.MinDurationFilter
 import com.example.ui.RecordingFilter
+import java.io.OutputStreamWriter
+import java.nio.charset.StandardCharsets
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -105,7 +121,8 @@ fun RecordingsScreen(
     searchQuery: String = "",
     onSearchQueryChange: (String) -> Unit = {},
     onAddTag: (Long, String) -> Unit = { _, _ -> },
-    onRemoveTag: (Long, String) -> Unit = { _, _ -> }
+    onRemoveTag: (Long, String) -> Unit = { _, _ -> },
+    onSaveNotes: (Long, String) -> Unit = { _, _ -> }
 ) {
     var localSearchQuery by remember(searchQuery) { mutableStateOf(searchQuery) }
     var tagTargetRecording by remember { mutableStateOf<CallRecordingEntity?>(null) }
@@ -139,7 +156,8 @@ fun RecordingsScreen(
                     (activeQueryDigits.isNotEmpty() && rec.localPhoneNumber.filter { it.isDigit() }.contains(activeQueryDigits))
                 val locMatch = rec.locationLabel.lowercase().contains(activeQuery)
                 val tagMatch = rec.tagList().any { it.lowercase().contains(activeQuery) }
-                titleMatch || modeMatch || phoneMatch || localSimMatch || locMatch || tagMatch
+                val notesMatch = rec.notes.lowercase().contains(activeQuery)
+                titleMatch || modeMatch || phoneMatch || localSimMatch || locMatch || tagMatch || notesMatch
             }
         }
     }
@@ -151,6 +169,27 @@ fun RecordingsScreen(
         selectedFilter != RecordingFilter.ALL ||
         selectedMinDuration != MinDurationFilter.ALL
 
+    val context = LocalContext.current
+    val exportCsvLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("text/csv")
+    ) { uri ->
+        if (uri != null) {
+            val wrote = runCatching {
+                context.contentResolver.openOutputStream(uri)?.use { out ->
+                    OutputStreamWriter(out, StandardCharsets.UTF_8).use { writer ->
+                        writer.write("\uFEFF")
+                        writer.write(buildFilteredRecordingsCsv(filtered))
+                    }
+                } ?: error("Null output stream")
+            }.isSuccess
+            Toast.makeText(
+                context,
+                if (wrote) "${strings.exportCsvSuccessMsg} (${filtered.size})" else strings.exportCsvFailMsg,
+                Toast.LENGTH_SHORT
+            ).show()
+        }
+    }
+
     Box(
         modifier = modifier.fillMaxSize(),
         contentAlignment = Alignment.TopCenter
@@ -160,14 +199,13 @@ fun RecordingsScreen(
                 .widthIn(max = 680.dp)
                 .fillMaxSize()
         ) {
-            Row(
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp, vertical = 12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Column(modifier = Modifier.weight(1f)) {
+                Column {
                     Text(
                         text = strings.recordingsTitle,
                         style = MaterialTheme.typography.titleLarge
@@ -178,15 +216,52 @@ fun RecordingsScreen(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
-                Button(
-                    onClick = onSyncAll,
-                    modifier = Modifier
-                        .height(48.dp)
-                        .testTag("sync_all_recordings_button")
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Icon(Icons.Filled.Sync, contentDescription = strings.syncAllWebsite, modifier = Modifier.size(18.dp))
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(strings.syncAllWebsite)
+                    OutlinedButton(
+                        onClick = {
+                            if (filtered.isEmpty()) {
+                                Toast.makeText(context, strings.exportCsvEmptyMsg, Toast.LENGTH_SHORT).show()
+                            } else {
+                                val stamp = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date())
+                                exportCsvLauncher.launch("droidlink-call-recordings-$stamp.csv")
+                            }
+                        },
+                        enabled = filtered.isNotEmpty(),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                            .testTag("export_csv_recordings_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Download,
+                            contentDescription = strings.exportCsvBtn,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = strings.exportCsvBtn,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Button(
+                        onClick = onSyncAll,
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                            .testTag("sync_all_recordings_button")
+                    ) {
+                        Icon(Icons.Filled.Sync, contentDescription = strings.syncAllWebsite, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = strings.syncAllWebsite,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 }
             }
 
@@ -355,7 +430,8 @@ fun RecordingsScreen(
                             onTagClick = { tag ->
                                 localSearchQuery = tag
                                 onSearchQueryChange(tag)
-                            }
+                            },
+                            onSaveNotes = { notes -> onSaveNotes(item.id, notes) }
                         )
                     }
                 }
@@ -443,7 +519,8 @@ private fun RecordingItemCard(
     onOpenAddTag: () -> Unit,
     onOpenMap: () -> Unit,
     onRemoveTag: (String) -> Unit,
-    onTagClick: (String) -> Unit
+    onTagClick: (String) -> Unit,
+    onSaveNotes: (String) -> Unit
 ) {
     val isSynced = item.syncStatus == SyncStatus.SYNCED.name
     val isFailed = item.syncStatus == SyncStatus.FAILED.name
@@ -457,6 +534,9 @@ private fun RecordingItemCard(
     }
     val kbText = String.format(Locale.US, "%.1f KB", item.fileSizeBytes / 1024f)
     val tags = remember(item.tags) { item.tagList() }
+    var notesExpanded by rememberSaveable(item.id) { mutableStateOf(false) }
+    var isEditingNotes by remember(item.id) { mutableStateOf(false) }
+    var draftNotes by remember(item.id, item.notes) { mutableStateOf(item.notes) }
 
     ConsoleCard(
         isActive = isPlaying || isSynced,
@@ -612,6 +692,202 @@ private fun RecordingItemCard(
                 style = MaterialTheme.typography.bodyMedium,
                 color = if (isFailed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
             )
+        }
+
+        Surface(
+            shape = RoundedCornerShape(12.dp),
+            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f),
+            border = BorderStroke(
+                1.dp,
+                if (notesExpanded || item.notes.isNotBlank()) {
+                    MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)
+                } else {
+                    MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
+                }
+            ),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { notesExpanded = !notesExpanded }
+                        .padding(horizontal = 12.dp, vertical = 10.dp)
+                        .testTag("toggle_notes_recording_${item.id}"),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(
+                        modifier = Modifier.weight(1f),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Description,
+                            contentDescription = strings.recNotesTitle,
+                            tint = if (item.notes.isNotBlank()) MaterialTheme.colorScheme.primary
+                            else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = strings.recNotesTitle,
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            if (!notesExpanded && item.notes.isNotBlank()) {
+                                Text(
+                                    text = item.notes.replace('\n', ' '),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        if (item.notes.isNotBlank()) {
+                            StatusPill(
+                                text = strings.recNotesSavedBadge,
+                                active = true,
+                                accentColor = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                        Icon(
+                            imageVector = if (notesExpanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
+                            contentDescription = strings.recNotesTitle,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+
+                AnimatedVisibility(
+                    visible = notesExpanded,
+                    enter = fadeIn() + expandVertically(),
+                    exit = fadeOut() + shrinkVertically()
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 12.dp, end = 12.dp, bottom = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        if (isEditingNotes) {
+                            OutlinedTextField(
+                                value = draftNotes,
+                                onValueChange = { if (it.length <= 4000) draftNotes = it },
+                                placeholder = { Text(strings.recNotesPlaceholder) },
+                                minLines = 3,
+                                maxLines = 8,
+                                supportingText = {
+                                    Text("${draftNotes.length} / 4000")
+                                },
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("notes_input_recording_${item.id}")
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Button(
+                                    onClick = {
+                                        onSaveNotes(draftNotes)
+                                        isEditingNotes = false
+                                    },
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(48.dp)
+                                        .testTag("save_notes_recording_${item.id}")
+                                ) {
+                                    Text(
+                                        text = strings.recNotesSaveBtn,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                OutlinedButton(
+                                    onClick = {
+                                        draftNotes = item.notes
+                                        isEditingNotes = false
+                                    },
+                                    modifier = Modifier
+                                        .height(48.dp)
+                                        .testTag("cancel_notes_recording_${item.id}")
+                                ) {
+                                    Text(strings.recNotesCancelBtn)
+                                }
+                            }
+                        } else {
+                            if (item.notes.isNotBlank()) {
+                                Surface(
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = MaterialTheme.colorScheme.surface,
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text(
+                                        text = item.notes,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        modifier = Modifier.padding(10.dp)
+                                    )
+                                }
+                            } else {
+                                Text(
+                                    text = strings.recNotesEmptyHint,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                OutlinedButton(
+                                    onClick = {
+                                        draftNotes = item.notes
+                                        isEditingNotes = true
+                                    },
+                                    modifier = Modifier
+                                        .height(48.dp)
+                                        .testTag("edit_notes_recording_${item.id}")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Edit,
+                                        contentDescription = strings.recNotesEditBtn,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(
+                                        text = if (item.notes.isNotBlank()) strings.recNotesEditBtn else strings.recNotesAddBtn
+                                    )
+                                }
+                                if (item.notes.isNotBlank()) {
+                                    TextButton(
+                                        onClick = {
+                                            draftNotes = ""
+                                            onSaveNotes("")
+                                        },
+                                        modifier = Modifier
+                                            .height(48.dp)
+                                            .testTag("clear_notes_recording_${item.id}")
+                                    ) {
+                                        Text(
+                                            text = strings.recNotesClearBtn,
+                                            color = MaterialTheme.colorScheme.error
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         }
 
         Row(
@@ -904,5 +1180,46 @@ private fun SavedRecordingMapDialog(
             }
         }
     )
+}
+
+private fun escapeCsvField(value: String): String {
+    return if (value.any { it == '"' || it == ',' || it == '\r' || it == '\n' }) {
+        "\"" + value.replace("\"", "\"\"") + "\""
+    } else {
+        value
+    }
+}
+
+private fun buildFilteredRecordingsCsv(recordings: List<CallRecordingEntity>): String {
+    val sb = StringBuilder()
+    val dateFmt = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US)
+    val headers = listOf("Name", "Duration", "Phone Number", "Tags", "Date", "Call Mode", "Device SIM", "Location", "Notes")
+    sb.append(headers.joinToString(",") { escapeCsvField(it) }).append("\r\n")
+    recordings.forEach { rec ->
+        val totalSecs = (rec.durationMs / 1000L).coerceAtLeast(0L)
+        val durStr = "%02d:%02d".format(totalSecs / 60L, totalSecs % 60L)
+        val ts = if (rec.createdAt > 0L) rec.createdAt else rec.capturedAtLocationMs
+        val dateStr = if (ts > 0L) dateFmt.format(Date(ts)) else ""
+        val tagsStr = rec.tagList().joinToString("; ")
+        val locStr = if (rec.gpsLat != null && rec.gpsLon != null) {
+            val coords = "%.5f, %.5f".format(Locale.US, rec.gpsLat, rec.gpsLon)
+            if (rec.locationLabel.isNotBlank()) "${rec.locationLabel} ($coords)" else coords
+        } else {
+            rec.locationLabel
+        }
+        val cols = listOf(
+            rec.title.ifBlank { "Call Recording" },
+            durStr,
+            rec.phoneNumber,
+            tagsStr,
+            dateStr,
+            rec.callMode,
+            rec.localPhoneNumber,
+            locStr,
+            rec.notes
+        )
+        sb.append(cols.joinToString(",") { escapeCsvField(it) }).append("\r\n")
+    }
+    return sb.toString()
 }
 

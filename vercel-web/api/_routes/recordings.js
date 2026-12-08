@@ -36,6 +36,16 @@ function normalizeTagList(rawTags) {
   return clean;
 }
 
+function normalizeNotes(rawNotes) {
+  if (typeof rawNotes !== 'string') return '';
+  return rawNotes
+    .replace(/\r\n/g, '\n')
+    .replace(/\r/g, '\n')
+    .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, '')
+    .trim()
+    .slice(0, 4000);
+}
+
 function parseMultipart(buffer, contentType) {
   const match = /boundary=([^;]+)/i.exec(contentType || '');
   if (!match) return { fields: {}, file: null };
@@ -210,6 +220,9 @@ module.exports = async function handler(req, res) {
     entry.tags = Array.isArray(meta.tags)
       ? normalizeTagList(meta.tags)
       : (Array.isArray(prevEntry?.tags) ? normalizeTagList(prevEntry.tags) : []);
+    entry.notes = typeof meta.notes === 'string'
+      ? normalizeNotes(meta.notes)
+      : normalizeNotes(prevEntry?.notes || '');
     const updated = [entry, ...existing.filter((x) => String(x.id) !== recId)].slice(0, 40);
     await setJson(`recs:${email}`, updated, 60 * 60 * 24 * 7);
 
@@ -252,7 +265,7 @@ module.exports = async function handler(req, res) {
     return res.status(200).json({ ok: true, deletedId: recId, remainingCount: updated.length });
   }
 
-  if (req.method === 'PATCH' || (req.method === 'POST' && action === 'tags')) {
+  if (req.method === 'PATCH' || (req.method === 'POST' && (action === 'tags' || action === 'notes'))) {
     const session = requireUser(req);
     if (!session) {
       return res.status(401).json({ error: 'Authentication required' });
@@ -266,8 +279,10 @@ module.exports = async function handler(req, res) {
     if (!recId || recId.length > 128 || /[\s\r\n]/.test(recId)) {
       return res.status(400).json({ error: 'Invalid recording id' });
     }
-    if (!Array.isArray(body?.tags)) {
-      return res.status(400).json({ error: 'Invalid tags payload' });
+    const hasTags = Array.isArray(body?.tags);
+    const hasNotes = typeof body?.notes === 'string';
+    if (!hasTags && !hasNotes) {
+      return res.status(400).json({ error: 'Invalid tags or notes payload' });
     }
 
     const existing = (await getJson(`recs:${session.email}`)) || [];
@@ -276,10 +291,14 @@ module.exports = async function handler(req, res) {
       return res.status(404).json({ error: 'Recording not found' });
     }
 
-    const normalizedTags = normalizeTagList(body.tags);
-    const updated = existing.map((item, i) => (i === idx ? { ...item, tags: normalizedTags } : item));
+    const prevItem = existing[idx];
+    const normalizedTags = hasTags ? normalizeTagList(body.tags) : (Array.isArray(prevItem.tags) ? prevItem.tags : []);
+    const normalizedNotes = hasNotes ? normalizeNotes(body.notes) : normalizeNotes(prevItem.notes || '');
+    const updated = existing.map((item, i) =>
+      i === idx ? { ...item, tags: normalizedTags, notes: normalizedNotes } : item
+    );
     await setJson(`recs:${session.email}`, updated, 60 * 60 * 24 * 7);
-    return res.status(200).json({ ok: true, id: recId, tags: normalizedTags });
+    return res.status(200).json({ ok: true, id: recId, tags: normalizedTags, notes: normalizedNotes });
   }
 
   return res.status(405).json({ error: 'Method not allowed' });

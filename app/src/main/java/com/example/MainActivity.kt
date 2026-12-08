@@ -3,6 +3,7 @@ package com.example
 import android.Manifest
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.os.BatteryManager
 import android.os.Build
@@ -14,14 +15,33 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AdminPanelSettings
+import androidx.compose.material.icons.filled.BatteryAlert
 import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.LightMode
@@ -46,7 +66,9 @@ import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -54,13 +76,19 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
@@ -101,6 +129,7 @@ import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.FirebaseFirestore
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 
 object Routes {
@@ -393,13 +422,45 @@ private fun DroidLinkAuthenticatedShell(
 
     val strings = AppStrings.forLang(settings.useBengaliUi)
 
-    val batteryPct = remember(liveState.isPortalRunning, permissions.accessibility) {
-        runCatching {
-            val bm = context.getSystemService(Context.BATTERY_SERVICE) as? BatteryManager
-            bm?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)
-                ?.takeIf { it in 0..100 }
-                ?: 100
-        }.getOrDefault(100)
+    val batteryState by produceState(initialValue = 100 to false) {
+        while (true) {
+            val snapshot = runCatching {
+                val sticky = context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+                val level = sticky?.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) ?: -1
+                val scale = sticky?.getIntExtra(BatteryManager.EXTRA_SCALE, 100) ?: 100
+                val status = sticky?.getIntExtra(BatteryManager.EXTRA_STATUS, -1) ?: -1
+                val charging = status == BatteryManager.BATTERY_STATUS_CHARGING ||
+                    status == BatteryManager.BATTERY_STATUS_FULL
+                val pct = if (level >= 0 && scale > 0) {
+                    ((level * 100f) / scale).toInt().coerceIn(0, 100)
+                } else {
+                    val bm = context.getSystemService(Context.BATTERY_SERVICE) as? BatteryManager
+                    bm?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)?.takeIf { it in 0..100 } ?: 100
+                }
+                pct to charging
+            }.getOrDefault(100 to false)
+            value = snapshot
+            delay(15_000L)
+        }
+    }
+    val batteryPct = batteryState.first
+    val isBatteryCharging = batteryState.second
+    val isLowBatteryAlertActive = settings.lowBatteryAlertEnabled && batteryPct < settings.lowBatteryThresholdPercent
+    var dismissedBatThreshold by rememberSaveable { mutableStateOf(-1) }
+    LaunchedEffect(isLowBatteryAlertActive, settings.lowBatteryThresholdPercent) {
+        if (!isLowBatteryAlertActive) {
+            dismissedBatThreshold = -1
+        }
+    }
+    var lastAlertedLowBattery by remember { mutableStateOf(false) }
+    LaunchedEffect(isLowBatteryAlertActive, settings.lowBatteryThresholdPercent) {
+        if (isLowBatteryAlertActive && !lastAlertedLowBattery) {
+            lastAlertedLowBattery = true
+            val alertText = "${strings.lowBatBannerTitle}: $batteryPct% (< ${settings.lowBatteryThresholdPercent}%)"
+            snackbarHostState.showSnackbar(alertText)
+        } else if (!isLowBatteryAlertActive) {
+            lastAlertedLowBattery = false
+        }
     }
     val deviceModel = remember { "${Build.MANUFACTURER} ${Build.MODEL}".trim() }
     val androidVersion = remember { Build.VERSION.RELEASE ?: Build.VERSION.SDK_INT.toString() }
@@ -802,11 +863,98 @@ private fun DroidLinkAuthenticatedShell(
                 }
             }
         ) { innerPadding ->
-            Row(
+            Column(
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(innerPadding)
             ) {
+                AnimatedVisibility(
+                    visible = isLowBatteryAlertActive && dismissedBatThreshold != settings.lowBatteryThresholdPercent,
+                    enter = fadeIn(animationSpec = tween(240)) + expandVertically(animationSpec = tween(260)),
+                    exit = fadeOut(animationSpec = tween(180)) + shrinkVertically(animationSpec = tween(200))
+                ) {
+                    val pulseTransition = rememberInfiniteTransition(label = "lowBatteryBannerPulse")
+                    val pulseProgress by pulseTransition.animateFloat(
+                        initialValue = 0f,
+                        targetValue = 1f,
+                        animationSpec = infiniteRepeatable(
+                            animation = tween(durationMillis = 1250, easing = FastOutSlowInEasing),
+                            repeatMode = RepeatMode.Reverse
+                        ),
+                        label = "lowBatteryPulseProgress"
+                    )
+                    val bannerColor = lerp(
+                        MaterialTheme.colorScheme.errorContainer,
+                        MaterialTheme.colorScheme.error.copy(alpha = 0.24f),
+                        pulseProgress * 0.55f
+                    )
+                    val bannerBorder = BorderStroke(
+                        width = (1.2f + 0.8f * pulseProgress).dp,
+                        color = MaterialTheme.colorScheme.error.copy(alpha = 0.45f + 0.45f * pulseProgress)
+                    )
+
+                    Surface(
+                        color = bannerColor,
+                        contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                        shape = RoundedCornerShape(14.dp),
+                        border = bannerBorder,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 6.dp)
+                            .testTag("low_battery_alert_banner")
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.BatteryAlert,
+                                contentDescription = strings.lowBatBannerTitle,
+                                tint = MaterialTheme.colorScheme.error,
+                                modifier = Modifier.graphicsLayer {
+                                    val s = 1f + 0.13f * pulseProgress
+                                    scaleX = s
+                                    scaleY = s
+                                    alpha = 0.72f + 0.28f * pulseProgress
+                                }
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "${strings.lowBatBannerTitle}: $batteryPct%${if (isBatteryCharging) " ⚡" else ""}",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    text = "${strings.lowBatThresholdLbl}: < ${settings.lowBatteryThresholdPercent}%",
+                                    style = MaterialTheme.typography.bodySmall
+                                )
+                            }
+                            if (currentRoute != Routes.ROUTE_SETTINGS) {
+                                TextButton(
+                                    onClick = { navigateTo(Routes.ROUTE_SETTINGS) },
+                                    modifier = Modifier.testTag("low_battery_banner_settings_button")
+                                ) {
+                                    Text(strings.lowBatSettingsBtn)
+                                }
+                            }
+                            TextButton(
+                                onClick = { dismissedBatThreshold = settings.lowBatteryThresholdPercent },
+                                modifier = Modifier.testTag("low_battery_banner_dismiss_button")
+                            ) {
+                                Text(strings.lowBatBannerDismiss)
+                            }
+                        }
+                    }
+                }
+
+                Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                ) {
                 if (useRail) {
                     NavigationRail(
                         containerColor = MaterialTheme.colorScheme.surface
@@ -897,7 +1045,8 @@ private fun DroidLinkAuthenticatedShell(
                                     viewModel.showMessage(err.localizedMessage ?: "No file picker found")
                                 }
                             },
-                            fileManagerRefreshNonce = fileManagerRefreshNonce
+                            fileManagerRefreshNonce = fileManagerRefreshNonce,
+                            onToggleRemoteControl = { viewModel.setRemoteControlEnabled(it) }
                         )
                     }
 
@@ -914,7 +1063,8 @@ private fun DroidLinkAuthenticatedShell(
                             onOpenQrScanner = {
                                 navController.navigate(Routes.ROUTE_QR_SCANNER)
                             },
-                            onCopiedMessage = { viewModel.showMessage(it) }
+                            onCopiedMessage = { viewModel.showMessage(it) },
+                            onToggleRemoteControl = { viewModel.setRemoteControlEnabled(it) }
                         )
                     }
 
@@ -1051,10 +1201,15 @@ private fun DroidLinkAuthenticatedShell(
                             onToggleHideNotifications = { viewModel.setHideMobileNotifications(it) },
                             onToggleTheme = { viewModel.toggleTheme() },
                             onToggleLanguage = { viewModel.toggleLanguage() },
+                            onUpdateLowBatteryAlert = { enabled, pct ->
+                                viewModel.setLowBatteryAlertConfig(enabled, pct)
+                            },
+                            onToggleEcoBatteryOpt = { viewModel.setEcoBatteryOptimization(it) },
                             onRequestPermissions = requestAllPermissions
                         )
                     }
                 }
+            }
             }
         }
     }

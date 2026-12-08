@@ -316,6 +316,20 @@ fun openAccessibilitySettings(context: Context) {
     }
 }
 
+fun buildBatteryOptimizationSettingsIntent(): Intent {
+    return Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS).apply {
+        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
+    }
+}
+
+fun openBatteryOptimizationSettings(context: Context) {
+    runCatching {
+        context.startActivity(buildBatteryOptimizationSettingsIntent())
+    }.onFailure {
+        openAppInfoSettings(context)
+    }
+}
+
 fun openSecuritySettings(context: Context) {
     val intent = Intent(Settings.ACTION_SECURITY_SETTINGS).apply {
         addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)

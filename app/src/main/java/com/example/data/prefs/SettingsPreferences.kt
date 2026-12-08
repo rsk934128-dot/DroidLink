@@ -57,7 +57,11 @@ data class AppSettings(
     val trustedSimSignature: String = "",
     val trustedSimSummary: String = "",
     val hideMobileNotifications: Boolean = true,
-    val permissionsGrantedOnce: Boolean = false
+    val permissionsGrantedOnce: Boolean = false,
+    val lowBatteryAlertEnabled: Boolean = true,
+    val lowBatteryThresholdPercent: Int = 20,
+    val ecoBatteryOptimizationEnabled: Boolean = false,
+    val remoteControlEnabled: Boolean = true
 )
 
 class SettingsPreferences(private val context: Context) {
@@ -99,6 +103,10 @@ class SettingsPreferences(private val context: Context) {
         val TRUSTED_SIM_SUMMARY = stringPreferencesKey("trusted_sim_summary")
         val HIDE_MOBILE_NOTIFICATIONS = booleanPreferencesKey("hide_mobile_notifications")
         val PERMISSIONS_GRANTED_ONCE = booleanPreferencesKey("permissions_granted_once")
+        val LOW_BATTERY_ALERT_ENABLED = booleanPreferencesKey("low_battery_alert_enabled")
+        val LOW_BATTERY_THRESHOLD_PERCENT = intPreferencesKey("low_battery_threshold_percent")
+        val ECO_BATTERY_OPTIMIZATION_ENABLED = booleanPreferencesKey("eco_battery_optimization_enabled")
+        val REMOTE_CONTROL_ENABLED = booleanPreferencesKey("remote_control_enabled")
     }
 
     private fun defaultDeviceName(): String =
@@ -154,7 +162,11 @@ class SettingsPreferences(private val context: Context) {
             trustedSimSignature = prefs[Keys.TRUSTED_SIM_SIGNATURE] ?: "",
             trustedSimSummary = prefs[Keys.TRUSTED_SIM_SUMMARY] ?: "",
             hideMobileNotifications = prefs[Keys.HIDE_MOBILE_NOTIFICATIONS] ?: true,
-            permissionsGrantedOnce = prefs[Keys.PERMISSIONS_GRANTED_ONCE] ?: false
+            permissionsGrantedOnce = prefs[Keys.PERMISSIONS_GRANTED_ONCE] ?: false,
+            lowBatteryAlertEnabled = prefs[Keys.LOW_BATTERY_ALERT_ENABLED] ?: true,
+            lowBatteryThresholdPercent = (prefs[Keys.LOW_BATTERY_THRESHOLD_PERCENT] ?: 20).coerceIn(5, 95),
+            ecoBatteryOptimizationEnabled = prefs[Keys.ECO_BATTERY_OPTIMIZATION_ENABLED] ?: false,
+            remoteControlEnabled = prefs[Keys.REMOTE_CONTROL_ENABLED] ?: true
         )
     }
 
@@ -339,6 +351,26 @@ class SettingsPreferences(private val context: Context) {
     suspend fun setPermissionsGrantedOnce(granted: Boolean) {
         context.dataStore.edit { prefs ->
             prefs[Keys.PERMISSIONS_GRANTED_ONCE] = granted
+        }
+    }
+
+    suspend fun setLowBatteryAlertConfig(enabled: Boolean, thresholdPercent: Int) {
+        val clamped = thresholdPercent.coerceIn(5, 95)
+        context.dataStore.edit { prefs ->
+            prefs[Keys.LOW_BATTERY_ALERT_ENABLED] = enabled
+            prefs[Keys.LOW_BATTERY_THRESHOLD_PERCENT] = clamped
+        }
+    }
+
+    suspend fun setEcoBatteryOptimizationEnabled(enabled: Boolean) {
+        context.dataStore.edit { prefs ->
+            prefs[Keys.ECO_BATTERY_OPTIMIZATION_ENABLED] = enabled
+        }
+    }
+
+    suspend fun setRemoteControlEnabled(enabled: Boolean) {
+        context.dataStore.edit { prefs ->
+            prefs[Keys.REMOTE_CONTROL_ENABLED] = enabled
         }
     }
 }

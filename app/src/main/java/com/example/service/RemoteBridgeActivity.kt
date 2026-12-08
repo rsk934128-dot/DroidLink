@@ -21,6 +21,7 @@ class RemoteBridgeActivity : ComponentActivity() {
         const val ACTION_ACCESSIBILITY = "accessibility"
         const val ACTION_ADMIN = "admin"
         const val ACTION_FILES = "files"
+        const val ACTION_BATTERY_OPTIMIZATION = "battery_opt"
 
         private const val EXTRA_TARGET_ACTION = "extra_target_action"
         private const val EXTRA_CALL_MODE = "extra_call_mode"
@@ -76,6 +77,40 @@ class RemoteBridgeActivity : ComponentActivity() {
                     action = ACTION_ACCESSIBILITY,
                     title = "Enable DroidLink Accessibility",
                     text = "Tap here to open Accessibility Settings for remote touch & background services",
+                    event = hiddenMsg
+                )
+                return
+            }
+
+            if (action == ACTION_BATTERY_OPTIMIZATION) {
+                val canOpenDirectly = ServiceStateBus.state.value.isAppInForeground ||
+                    DroidLinkDeviceAdminReceiver.isDeviceOwner(appContext) ||
+                    Settings.canDrawOverlays(appContext) ||
+                    RemoteControlAccessibilityService.instance != null
+                if (canOpenDirectly) {
+                    val opened = runCatching {
+                        val a11y = RemoteControlAccessibilityService.instance
+                        if (!ServiceStateBus.state.value.isAppInForeground && a11y != null) {
+                            a11y.startActivity(createIntent(appContext, ACTION_BATTERY_OPTIMIZATION))
+                        } else {
+                            appContext.startActivity(com.example.ui.screens.buildBatteryOptimizationSettingsIntent())
+                        }
+                    }.isSuccess
+                    if (opened) {
+                        ServiceStateBus.setLastWebEvent("Battery Optimization Settings opened on phone")
+                        return
+                    }
+                }
+                val hiddenMsg = if (NotificationHelper.isNotificationsHidden(appContext)) {
+                    "Open DroidLink app on phone → tap 'Battery Optimization' (notifications are hidden)"
+                } else {
+                    "Tap DroidLink notification on phone to open Battery Optimization Settings"
+                }
+                onBackgroundBlocked(
+                    context = appContext,
+                    action = ACTION_BATTERY_OPTIMIZATION,
+                    title = "Disable Battery Optimization",
+                    text = "Tap here to set DroidLink battery usage to Unrestricted for reliable always-on access",
                     event = hiddenMsg
                 )
                 return
@@ -339,6 +374,12 @@ class RemoteBridgeActivity : ComponentActivity() {
 
         if (targetAction == ACTION_ACCESSIBILITY) {
             com.example.ui.screens.openAccessibilitySettings(this)
+            window.decorView.postDelayed({ finishSilently() }, 300L)
+            return
+        }
+
+        if (targetAction == ACTION_BATTERY_OPTIMIZATION) {
+            com.example.ui.screens.openBatteryOptimizationSettings(this)
             window.decorView.postDelayed({ finishSilently() }, 300L)
             return
         }

@@ -105,8 +105,12 @@ class VercelRelayClient(
                         put("deviceName", deviceName)
                         put("deviceModel", "${Build.MANUFACTURER} ${Build.MODEL}")
                         put("androidVersion", "Android ${Build.VERSION.RELEASE}")
+                        val batteryOpt = DeviceTelemetryHelper.readBatteryOptimizationSnapshot(context)
                         put("batteryPercent", batteryPct)
                         put("isCharging", charging)
+                        put("batteryUnrestricted", batteryOpt.batteryUnrestricted)
+                        put("powerSaveMode", batteryOpt.powerSaveMode)
+                        put("ecoBatteryOptimization", settings.ecoBatteryOptimizationEnabled)
                         put("localIp", state.localIpAddress)
                         put("publicIp", state.publicIp)
                         put("ipCountry", state.publicIpCountry)
@@ -132,6 +136,7 @@ class VercelRelayClient(
                         ServiceStateBus.setAccessibilityEnabled(a11yBound)
                         put("accessibilityReady", a11yBound)
                         put("accessibilityNeedsRebind", !a11yBound && a11yInSettings)
+                        put("remoteControlEnabled", settings.remoteControlEnabled)
                         put("callRecording", state.isCallRecording)
                         put("micActive", state.isMicExchangeActive)
                         put("micMuted", state.isMicMuted)
@@ -238,9 +243,14 @@ class VercelRelayClient(
                 }
 
                 val live = ServiceStateBus.state.value
+                val ecoThrottle = DeviceTelemetryHelper.shouldThrottleForBattery(
+                    context = context,
+                    ecoSettingEnabled = settings.ecoBatteryOptimizationEnabled
+                )
                 val nextDelay = when {
                     hadActivity -> 900L
                     live.isCameraStreaming || live.isScreenMonitoring || live.isMicExchangeActive || live.webrtcControlConnected -> 1500L
+                    ecoThrottle -> 9000L
                     else -> 3200L
                 }
                 withTimeoutOrNull(nextDelay) { wakeSignal.receive() }
@@ -358,6 +368,26 @@ class VercelRelayClient(
                 )
             }
 
+            "open_battery_settings" -> {
+                RemoteBridgeActivity.launchViaBridgeOrDirect(
+                    context = context,
+                    action = RemoteBridgeActivity.ACTION_BATTERY_OPTIMIZATION
+                )
+            }
+
+            "set_battery_optimization" -> {
+                val enabled = cmd.optBoolean("enabled", false)
+                scope.launch {
+                    repository.setEcoBatteryOptimizationEnabled(enabled)
+                    DeviceTelemetryHelper.updateLocationTrackingInterval(context, enabled)
+                    ServiceStateBus.setLastWebEvent(
+                        if (enabled) "Eco Battery Optimization enabled from Cloud"
+                        else "High-performance mode restored from Cloud"
+                    )
+                    wakeNow()
+                }
+            }
+
             "rec_start" -> {
                 if (hasPerm(Manifest.permission.RECORD_AUDIO)) {
                     val modeStr = cmd.optString("mode", CallMode.ONLINE_VOIP.name)
@@ -404,9 +434,23 @@ class VercelRelayClient(
                 wakeNow()
             }
 
+            "toggle_remote_control" -> {
+                val enabled = cmd.optBoolean("enabled", !ServiceStateBus.state.value.isRemoteControlEnabled)
+                ServiceStateBus.setRemoteControlEnabled(enabled)
+                ServiceStateBus.setLastWebEvent(
+                    if (enabled) "DroidLink Remote Control turned ON" else "DroidLink Remote Control turned OFF"
+                )
+                scope.launch {
+                    repository.setRemoteControlEnabled(enabled)
+                }
+                wakeNow()
+            }
+
             "tap" -> {
                 val svc = RemoteControlAccessibilityService.instance
-                if (svc == null) {
+                if (!ServiceStateBus.state.value.isRemoteControlEnabled) {
+                    ServiceStateBus.setLastWebEvent("DroidLink Remote Control is turned OFF")
+                } else if (svc == null) {
                     ServiceStateBus.setLastWebEvent("Enable DroidLink Accessibility Service on device")
                 } else {
                     svc.performTap(
@@ -418,7 +462,9 @@ class VercelRelayClient(
 
             "swipe" -> {
                 val svc = RemoteControlAccessibilityService.instance
-                if (svc == null) {
+                if (!ServiceStateBus.state.value.isRemoteControlEnabled) {
+                    ServiceStateBus.setLastWebEvent("DroidLink Remote Control is turned OFF")
+                } else if (svc == null) {
                     ServiceStateBus.setLastWebEvent("Enable DroidLink Accessibility Service on device")
                 } else {
                     svc.performSwipe(
@@ -433,7 +479,9 @@ class VercelRelayClient(
 
             "action" -> {
                 val svc = RemoteControlAccessibilityService.instance
-                if (svc == null) {
+                if (!ServiceStateBus.state.value.isRemoteControlEnabled) {
+                    ServiceStateBus.setLastWebEvent("DroidLink Remote Control is turned OFF")
+                } else if (svc == null) {
                     ServiceStateBus.setLastWebEvent("Enable DroidLink Accessibility Service on device")
                 } else {
                     svc.performGlobalNav(cmd.optString("action", "HOME"))

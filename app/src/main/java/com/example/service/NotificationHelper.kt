@@ -200,6 +200,7 @@ object NotificationHelper {
                 flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
             }
             RemoteBridgeActivity.ACTION_ACCESSIBILITY -> com.example.ui.screens.buildAccessibilitySettingsIntent(context)
+            RemoteBridgeActivity.ACTION_BATTERY_OPTIMIZATION -> com.example.ui.screens.buildBatteryOptimizationSettingsIntent()
             RemoteBridgeActivity.ACTION_ADMIN -> DroidLinkDeviceAdminReceiver.buildActivateIntent(context).apply {
                 flags = Intent.FLAG_ACTIVITY_NEW_TASK
             }

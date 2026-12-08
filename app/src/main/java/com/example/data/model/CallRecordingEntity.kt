@@ -38,9 +38,12 @@ data class CallRecordingEntity(
     val gpsAccuracyMeters: Float? = null,
     val gpsProvider: String = "",
     val locationLabel: String = "",
-    val capturedAtLocationMs: Long = 0L
+    val capturedAtLocationMs: Long = 0L,
+    val notes: String = ""
 ) {
     fun tagList(): List<String> = decodeTags(tags)
+
+    fun hasNotes(): Boolean = notes.isNotBlank()
 
     fun hasSavedLocation(): Boolean = gpsLat != null && gpsLon != null
 
@@ -87,6 +90,16 @@ data class CallRecordingEntity(
             val arr = org.json.JSONArray()
             clean.forEach { arr.put(it) }
             return arr.toString()
+        }
+
+        fun normalizeNotes(raw: String?): String {
+            if (raw.isNullOrBlank()) return ""
+            return raw
+                .replace("\r\n", "\n")
+                .replace('\r', '\n')
+                .replace(Regex("[\\u0000-\\u0008\\u000B\\u000C\\u000E-\\u001F\\u007F]"), "")
+                .trim()
+                .take(4000)
         }
     }
 }

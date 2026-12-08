@@ -211,6 +211,70 @@
       box-shadow: var(--shadow-card);
       transition: background-color 0.2s ease, border-color 0.2s ease;
     }
+    @keyframes alertBannerReveal {
+      from { opacity: 0; transform: translateY(-6px) scale(0.985); }
+      to { opacity: 1; transform: translateY(0) scale(1); }
+    }
+    @keyframes geoBreachPulse {
+      0%, 100% {
+        border-color: rgba(248, 113, 113, 0.65);
+        background: rgba(239, 68, 68, 0.13);
+        box-shadow: 0 0 0 0 rgba(239, 68, 68, 0.42), 0 4px 16px rgba(239, 68, 68, 0.14);
+      }
+      50% {
+        border-color: rgba(248, 113, 113, 1);
+        background: rgba(239, 68, 68, 0.24);
+        box-shadow: 0 0 0 8px rgba(239, 68, 68, 0), 0 6px 24px rgba(239, 68, 68, 0.30);
+      }
+    }
+    @keyframes lowBatteryPulse {
+      0%, 100% {
+        border-color: rgba(245, 158, 11, 0.68);
+        background: rgba(245, 158, 11, 0.12);
+        box-shadow: 0 0 0 0 rgba(245, 158, 11, 0.42), 0 4px 16px rgba(245, 158, 11, 0.14);
+      }
+      50% {
+        border-color: rgba(251, 191, 36, 1);
+        background: rgba(245, 158, 11, 0.23);
+        box-shadow: 0 0 0 8px rgba(245, 158, 11, 0), 0 6px 24px rgba(245, 158, 11, 0.28);
+      }
+    }
+    @keyframes alertPillPulse {
+      0%, 100% { transform: scale(1); opacity: 0.9; }
+      50% { transform: scale(1.05); opacity: 1; }
+    }
+    .alert-banner-pulse-danger {
+      border-width: 1.5px;
+      animation:
+        alertBannerReveal 0.28s cubic-bezier(0.22, 1, 0.36, 1),
+        geoBreachPulse 1.9s ease-in-out infinite;
+    }
+    .alert-banner-pulse-warn {
+      border-width: 1.5px;
+      animation:
+        alertBannerReveal 0.28s cubic-bezier(0.22, 1, 0.36, 1),
+        lowBatteryPulse 2.1s ease-in-out infinite;
+    }
+    .alert-banner-pulse-danger .pill,
+    .alert-banner-pulse-warn .pill {
+      animation: alertPillPulse 1.9s ease-in-out infinite;
+    }
+    @media (prefers-reduced-motion: reduce) {
+      .alert-banner-pulse-danger {
+        animation: none;
+        border-color: rgba(248, 113, 113, 0.85);
+        background: rgba(239, 68, 68, 0.18);
+      }
+      .alert-banner-pulse-warn {
+        animation: none;
+        border-color: rgba(245, 158, 11, 0.85);
+        background: rgba(245, 158, 11, 0.16);
+      }
+      .alert-banner-pulse-danger .pill,
+      .alert-banner-pulse-warn .pill {
+        animation: none;
+      }
+    }
     .card-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
     .card-title { font-size: 1.05rem; font-weight: 700; }
     .card-sub { font-size: 0.82rem; color: var(--muted); }
@@ -231,6 +295,40 @@
     @keyframes rippleOut { to { transform: translate(-50%, -50%) scale(1.6); opacity: 0; } }
     .empty-box { text-align: center; color: var(--muted); padding: 28px; line-height: 1.6; max-width: 420px; font-size: 0.9rem; }
     .btn-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+    .switch-pill {
+      display: inline-flex; align-items: center; gap: 8px;
+      padding: 6px 12px; border-radius: 10px;
+      background: var(--card); border: 1px solid var(--border);
+      font-size: 0.83rem; font-weight: 600; color: var(--text);
+      cursor: pointer; user-select: none; min-height: 36px;
+      transition: border-color 0.18s ease, background-color 0.18s ease;
+    }
+    .switch-pill:hover { border-color: var(--emerald-border); }
+    .switch-control {
+      position: relative; display: inline-block; width: 38px; height: 22px; flex-shrink: 0;
+    }
+    .switch-control input {
+      opacity: 0; width: 0; height: 0; position: absolute;
+    }
+    .switch-slider {
+      position: absolute; inset: 0; border-radius: 999px;
+      background: var(--border); transition: background-color 0.2s ease;
+    }
+    .switch-slider::before {
+      content: ''; position: absolute; width: 16px; height: 16px; left: 3px; top: 3px;
+      border-radius: 50%; background: #ffffff;
+      box-shadow: 0 1px 3px rgba(0, 0, 0, 0.35);
+      transition: transform 0.2s ease;
+    }
+    .switch-control input:checked + .switch-slider {
+      background: var(--emerald);
+    }
+    .switch-control input:checked + .switch-slider::before {
+      transform: translateX(16px);
+    }
+    .switch-control input:focus-visible + .switch-slider {
+      outline: 2px solid var(--cyan); outline-offset: 2px;
+    }
 
     .qr-wrap {
       display: flex; flex-wrap: wrap; align-items: center; gap: 20px;
@@ -295,6 +393,79 @@
       border-radius: 999px; padding: 4px 9px; font-size: 0.74rem; cursor: pointer;
     }
     .tag-preset-btn:hover { border-color: var(--emerald); color: var(--emerald); transform: none; }
+    .rec-notes-box {
+      background: var(--bg-elevated);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      overflow: hidden;
+      transition: border-color 0.2s ease;
+    }
+    .rec-notes-box.has-notes { border-color: rgba(0, 229, 163, 0.38); }
+    .rec-notes-toggle {
+      width: 100%;
+      background: transparent;
+      border: none;
+      color: var(--text);
+      padding: 10px 12px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      cursor: pointer;
+      text-align: left;
+      font-size: 0.84rem;
+      font-weight: 700;
+    }
+    .rec-notes-toggle:hover { background: rgba(255, 255, 255, 0.03); transform: none; }
+    .rec-notes-preview {
+      flex: 1;
+      color: var(--muted);
+      font-weight: 400;
+      font-size: 0.78rem;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .rec-notes-body {
+      padding: 10px 12px 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      border-top: 1px solid var(--border);
+    }
+    .rec-notes-text {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 10px 12px;
+      font-size: 0.84rem;
+      line-height: 1.52;
+      color: var(--text);
+      white-space: pre-wrap;
+      word-break: break-word;
+    }
+    .rec-notes-textarea {
+      width: 100%;
+      min-height: 94px;
+      resize: vertical;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      background: var(--card);
+      color: var(--text);
+      padding: 10px 12px;
+      font: inherit;
+      font-size: 0.84rem;
+      line-height: 1.5;
+      outline: none;
+    }
+    .rec-notes-textarea:focus { border-color: var(--emerald); }
+    .rec-notes-footer {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
     .rec-geo-panel {
       background: var(--bg-elevated);
       border: 1px solid var(--border);
@@ -494,14 +665,14 @@
       <button class="nav-btn" onclick="switchTab('camera', this)" data-i18n="tabCamera">WebRTC রিমোট ক্যামেরা</button>
       <button class="nav-btn" onclick="switchTab('mic', this)" data-i18n="tabMic">মাইক্রোফোন এক্সচেঞ্জ</button>
       <button class="nav-btn" onclick="switchTab('recordings', this)" data-i18n="tabRec">কল রেকর্ডিং</button>
-      <button class="nav-btn" onclick="switchTab('device', this)" data-i18n="tabDevice">ডিভাইস ও Vercel স্ট্যাটাস</button>
+      <button id="navTabDeviceBtn" class="nav-btn" onclick="switchTab('device', this)" data-i18n="tabDevice">ডিভাইস ও Vercel স্ট্যাটাস</button>
       <button id="navTabMapBtn" class="nav-btn" onclick="switchTab('map', this)" data-i18n="tabMap">🗺️ IP, সিম ও ম্যাপ</button>
       <button id="navTabAdminBtn" class="nav-btn" onclick="switchTab('admin', this)" data-i18n="tabAdmin">🛡️ এডমিন প্যানেল</button>
       <button id="navTabFilesBtn" class="nav-btn" onclick="switchTab('files', this)" data-i18n="tabFiles">📁 ফাইল ম্যানেজার</button>
     </aside>
 
     <main>
-      <div id="geofenceAlertBanner" class="card" style="display:none; padding:12px 14px; border-color:rgba(248,113,113,0.75); background:rgba(239,68,68,0.16); margin-bottom:12px; gap:10px;">
+      <div id="geofenceAlertBanner" class="card alert-banner-pulse-danger" style="display:none; padding:12px 14px; margin-bottom:12px; gap:10px;">
         <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;">
           <span id="geofenceBannerText" style="font-size:0.88rem; font-weight:700; color:var(--danger-ink); line-height:1.4;"></span>
           <span id="geofenceBannerPill" class="pill offline" style="font-size:0.75rem;">BREACH</span>
@@ -522,6 +693,17 @@
           <button type="button" class="cyan-btn" onclick="stopSirenCloud()" data-i18n="admBtnStopSiren">🔕 সাইরেন বন্ধ করুন</button>
           <button type="button" class="primary" onclick="trustSimCloud()" data-i18n="admBtnTrustSim">✅ বর্তমান সিম ট্রাস্ট</button>
           <button type="button" onclick="switchTab('admin', document.getElementById('navTabAdminBtn'))" data-i18n="tabAdmin">🛡️ এডমিন প্যানেল</button>
+        </div>
+      </div>
+
+      <div id="lowBatteryAlertBanner" class="card alert-banner-pulse-warn" style="display:none; padding:12px 14px; margin-bottom:12px; gap:10px;">
+        <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;">
+          <span id="lowBatteryBannerText" style="font-size:0.88rem; font-weight:700; color:var(--warn-ink); line-height:1.4;"></span>
+          <span id="lowBatteryBannerPill" class="pill offline" style="font-size:0.75rem;">LOW BATTERY</span>
+        </div>
+        <div class="btn-row">
+          <button type="button" class="cyan-btn" onclick="switchTab('device', document.getElementById('navTabDeviceBtn'))" data-i18n="btnBatSettings">🔋 ব্যাটারি থ্রেশহোল্ড সেটিংস</button>
+          <button type="button" onclick="dismissLowBatteryBanner()" data-i18n="btnDismissAlert">✕ ডিসমিস</button>
         </div>
       </div>
 
@@ -665,6 +847,17 @@
             <button class="cyan-btn" onclick="sendRemoteNav('RECENTS')">▢ Recents</button>
             <button class="cyan-btn" onclick="sendRemoteNav('NOTIFICATIONS')">🔔 Notifications</button>
             <span id="controlBadge" class="pill" style="margin-left:auto;">Accessibility: --</span>
+          </div>
+
+          <div class="btn-row" style="justify-content:space-between; margin-top:8px;">
+            <label class="switch-pill" for="remoteControlToggleChk">
+              <span class="switch-control">
+                <input id="remoteControlToggleChk" type="checkbox" checked onchange="toggleRemoteControlFromCloud(this.checked)" />
+                <span class="switch-slider"></span>
+              </span>
+              <span data-i18n="remoteControlToggleLbl">ড্রয়েডলিংক রিমোট কন্ট্রোল (ON / OFF)</span>
+            </label>
+            <button type="button" class="cyan-btn" onclick="openAccessibilityOnPhone()" data-i18n="btnOpenA11yOnOff">⚙️ Accessibility (ON/OFF)</button>
           </div>
         </div>
       </section>
@@ -904,6 +1097,73 @@
         <div class="card">
           <div class="card-head">
             <div>
+              <div class="card-title" data-i18n="batAlertTitle">🔋 লো ব্যাটারি থ্রেশহোল্ড অ্যালার্ট</div>
+              <div class="card-sub" data-i18n="batAlertSub">ফোনের ব্যাটারি নির্ধারিত শতাংশের নিচে নেমে গেলে কনসোলে ভিজ্যুয়াল অ্যালার্ট দেখাবে</div>
+            </div>
+            <span id="batAlertStatusPill" class="pill">NORMAL</span>
+          </div>
+
+          <div class="btn-row" style="justify-content:space-between;">
+            <label class="switch-pill" for="batAlertEnableChk">
+              <span class="switch-control">
+                <input id="batAlertEnableChk" type="checkbox" checked onchange="setBatteryAlertEnabled(this.checked)" />
+                <span class="switch-slider"></span>
+              </span>
+              <span data-i18n="batAlertEnableLbl">লো ব্যাটারি অ্যালার্ট চালু রাখুন</span>
+            </label>
+            <span id="batThresholdSummary" class="card-sub" style="font-family:monospace;">Threshold: 20%</span>
+          </div>
+
+          <div class="vol-panel">
+            <div class="vol-head">
+              <span class="card-sub" data-i18n="batAlertThresholdLbl" style="font-weight:700;">সতর্কতা থ্রেশহোল্ড (%):</span>
+              <div style="display:flex; align-items:center; gap:6px;">
+                <input id="batThresholdInput" type="number" min="5" max="95" value="20" style="width:76px; text-align:center;" oninput="setBatteryThreshold(this.value)" />
+                <span class="card-sub" style="font-weight:700;">%</span>
+              </div>
+            </div>
+            <input id="batThresholdSlider" class="vol-slider" type="range" min="5" max="95" step="1" value="20" oninput="setBatteryThreshold(this.value)" />
+            <div class="btn-row">
+              <button type="button" class="tag-filter-chip" data-bat-preset="10" onclick="setBatteryThreshold(10)">10%</button>
+              <button type="button" class="tag-filter-chip" data-bat-preset="15" onclick="setBatteryThreshold(15)">15%</button>
+              <button type="button" class="tag-filter-chip" data-bat-preset="20" onclick="setBatteryThreshold(20)">20%</button>
+              <button type="button" class="tag-filter-chip" data-bat-preset="30" onclick="setBatteryThreshold(30)">30%</button>
+              <button type="button" class="tag-filter-chip" data-bat-preset="50" onclick="setBatteryThreshold(50)">50%</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <div>
+              <div class="card-title" data-i18n="batOptTitle">⚡ ব্যাটারি অপ্টিমাইজেশন ও পাওয়ার ম্যানেজমেন্ট</div>
+              <div class="card-sub" data-i18n="batOptSub">ব্যাকগ্রাউন্ড হোস্ট নিরবচ্ছিন্ন রাখা ও স্মার্ট Eco ব্যাটারি সাশ্রয় নিয়ন্ত্রণ</div>
+            </div>
+            <div class="btn-row">
+              <span id="batOptStatusPill" class="pill">--</span>
+              <span id="powerSaverPill" class="pill">POWER SAVER: --</span>
+            </div>
+          </div>
+
+          <div class="btn-row" style="justify-content:space-between;">
+            <label class="switch-pill" for="ecoBatteryOptChk">
+              <span class="switch-control">
+                <input id="ecoBatteryOptChk" type="checkbox" onchange="setEcoBatteryOptFromCloud(this.checked)" />
+                <span class="switch-slider"></span>
+              </span>
+              <span data-i18n="batOptEcoLbl">স্মার্ট ব্যাটারি অপ্টিমাইজেশন (Eco মোড)</span>
+            </label>
+            <span id="batOptModeSummary" class="card-sub" style="font-family:monospace;">Standard (5s GPS)</span>
+          </div>
+
+          <div class="btn-row">
+            <button type="button" class="cyan-btn" onclick="openBatterySettingsFromCloud()" data-i18n="btnOpenBatOpt">🔋 ফোনে ব্যাটারি অপ্টিমাইজেশন সেটিংস খুলুন</button>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <div>
               <div class="card-title" data-i18n="devTitle">ডিভাইস ও Vercel হোস্টিং স্ট্যাটাস</div>
               <div class="card-sub" data-i18n="devSub">মোবাইল হোস্ট ও WebRTC সংযোগের বিস্তারিত অবস্থা</div>
             </div>
@@ -931,6 +1191,14 @@
           <div class="btn-row">
             <button type="button" class="primary" onclick="refreshLocationFromCloud()" data-i18n="btnRefreshLoc">📍 লোকেশন ও IP রিফ্রেশ</button>
             <button type="button" class="cyan-btn" onclick="focusDevicePin()" data-i18n="btnFocusDevice">🎯 ফোনে ফোকাস</button>
+            <label class="switch-pill" for="gpsTrailToggleChk">
+              <span class="switch-control">
+                <input id="gpsTrailToggleChk" type="checkbox" checked onchange="toggleGpsTrailVisibility(this.checked)" />
+                <span class="switch-slider"></span>
+              </span>
+              <span data-i18n="lblShowGpsTrail">GPS রুট ট্রেইল দেখান</span>
+              <span id="gpsTrailCountPill" class="pill" style="padding:2px 7px; font-size:0.72rem;">0 pts</span>
+            </label>
             <a id="openGmapsLink" class="action-link primary" href="https://maps.google.com" target="_blank" rel="noopener" style="display:none;" data-i18n="btnOpenGmaps">🗺️ Google Maps-এ দেখুন</a>
           </div>
 
@@ -1342,6 +1610,8 @@
         btnStartScreen: 'স্ক্রিন শেয়ার অনুরোধ',
         btnStopScreen: 'বন্ধ',
         screenEmpty: 'মোবাইলের স্ক্রিন WebRTC দিয়ে লাইভ দেখতে "স্ক্রিন শেয়ার অনুরোধ" বাটনে ক্লিক করুন।',
+        remoteControlToggleLbl: 'ড্রয়েডলিংক রিমোট কন্ট্রোল (ON / OFF)',
+        btnOpenA11yOnOff: '⚙️ Accessibility (ON/OFF)',
         camTitle: 'WebRTC রিমোট ক্যামেরা স্টুডিও',
         camSub: 'Vercel WebRTC সিগন্যালিংয়ের মাধ্যমে লাইভ ক্যামেরা, ফ্ল্যাশ ও লেন্স পরিবর্তন',
         btnStartCam: 'ক্যামেরা চালু',
@@ -1493,7 +1763,18 @@
         volMuteBtn: '🔇 মিউট (0%)',
         volMaxBtn: '🔊 ফুল (100%)',
         btnRecAllMaps: '🗺️ সব কল ম্যাপ',
-        btnExportCsv: '📥 CSV এক্সপোর্ট'
+        btnExportCsv: '📥 CSV এক্সপোর্ট',
+        lblShowGpsTrail: 'GPS রুট ট্রেইল দেখান',
+        batAlertTitle: '🔋 লো ব্যাটারি থ্রেশহোল্ড অ্যালার্ট',
+        batAlertSub: 'ফোনের ব্যাটারি নির্ধারিত শতাংশের নিচে নেমে গেলে কনসোলে ভিজ্যুয়াল অ্যালার্ট দেখাবে',
+        batAlertEnableLbl: 'লো ব্যাটারি অ্যালার্ট চালু রাখুন',
+        batAlertThresholdLbl: 'সতর্কতা থ্রেশহোল্ড (%):',
+        btnBatSettings: '🔋 ব্যাটারি থ্রেশহোল্ড সেটিংস',
+        btnDismissAlert: '✕ ডিসমিস',
+        batOptTitle: '⚡ ব্যাটারি অপ্টিমাইজেশন ও পাওয়ার ম্যানেজমেন্ট',
+        batOptSub: 'ব্যাকগ্রাউন্ড হোস্ট নিরবচ্ছিন্ন রাখা ও স্মার্ট Eco ব্যাটারি সাশ্রয় নিয়ন্ত্রণ',
+        batOptEcoLbl: 'স্মার্ট ব্যাটারি অপ্টিমাইজেশন (Eco মোড)',
+        btnOpenBatOpt: '🔋 ফোনে ব্যাটারি অপ্টিমাইজেশন সেটিংস খুলুন'
       },
       en: {
         tabPair: 'QR Connect & Account',
@@ -1526,6 +1807,8 @@
         btnStartScreen: 'Request Screen Share',
         btnStopScreen: 'Stop',
         screenEmpty: 'Click "Request Screen Share" to start WebRTC mirroring from your phone.',
+        remoteControlToggleLbl: 'DroidLink Remote Control (ON / OFF)',
+        btnOpenA11yOnOff: '⚙️ Accessibility (ON/OFF)',
         camTitle: 'WebRTC Remote Camera Studio',
         camSub: 'Live WebRTC camera via Vercel signaling, optional mic audio, flip & torch',
         btnStartCam: 'Start Camera',
@@ -1677,7 +1960,18 @@
         volMuteBtn: '🔇 Mute (0%)',
         volMaxBtn: '🔊 Max (100%)',
         btnRecAllMaps: '🗺️ Call Maps',
-        btnExportCsv: '📥 Export CSV'
+        btnExportCsv: '📥 Export CSV',
+        lblShowGpsTrail: 'Show GPS Trail',
+        batAlertTitle: '🔋 Low Battery Threshold Alert',
+        batAlertSub: 'Trigger a visual alert in the console whenever device battery drops below your set percentage',
+        batAlertEnableLbl: 'Enable Low Battery Alert',
+        batAlertThresholdLbl: 'Alert Threshold (%):',
+        btnBatSettings: '🔋 Battery Threshold Settings',
+        btnDismissAlert: '✕ Dismiss',
+        batOptTitle: '⚡ Battery Optimisation & Power Management',
+        batOptSub: 'Keep background host unrestricted or enable Eco polling to conserve battery',
+        batOptEcoLbl: 'Smart Battery Optimisation (Eco Mode)',
+        btnOpenBatOpt: '🔋 Open Battery Optimization on Phone'
       }
     };
 
@@ -2081,6 +2375,12 @@
       if (/Gesture blocked by current screen/i.test(ev)) {
         return 'বর্তমান লকস্ক্রিন বা সিকিউরিটি পপআপে টাচ সীমাবদ্ধ — ফোন আনলক করে আবার চেষ্টা করুন।';
       }
+      if (/Remote Control is turned OFF|Remote Control turned OFF/i.test(ev)) {
+        return 'ড্রয়েডলিংক রিমোট কন্ট্রোল বর্তমানে OFF (বন্ধ) করা আছে।';
+      }
+      if (/Remote Control turned ON/i.test(ev)) {
+        return 'ড্রয়েডলিংক রিমোট কন্ট্রোল ON (চালু) করা হয়েছে।';
+      }
       if (/Accessibility Remote Control connected/i.test(ev)) return 'Accessibility রিমোট কন্ট্রোল সংযুক্ত';
       if (/Screen Monitor active/i.test(ev)) return 'স্ক্রিন মনিটর চালু আছে';
       if (/Remote Mic Exchange active|Remote Mic live/i.test(ev)) return 'রিমোট মাইক্রোফোন চালু আছে';
@@ -2358,6 +2658,19 @@
     function selectDevice(deviceId) {
       if (!deviceId || deviceId === selectedDeviceId) return;
       selectedDeviceId = deviceId;
+      hasAutoCenteredMap = false;
+      batAlertDismissedKey = '';
+      lastBatAlertTriggered = false;
+      const batBanner = document.getElementById('lowBatteryAlertBanner');
+      if (batBanner) batBanner.style.display = 'none';
+      if (gpsTrailPolyline && trackerMap) {
+        try { trackerMap.removeLayer(gpsTrailPolyline); } catch (_e) {}
+        gpsTrailPolyline = null;
+      }
+      if (deviceMapMarker && trackerMap) {
+        try { trackerMap.removeLayer(deviceMapMarker); } catch (_e) {}
+        deviceMapMarker = null;
+      }
       closeAllPeers();
       pollStatus();
       showToast('Switched active device');
@@ -2387,12 +2700,32 @@
     }
 
     let lastAccessibilityReady = false;
+    let lastRemoteControlEnabled = true;
+
+    async function toggleRemoteControlFromCloud(enabled) {
+      const next = Boolean(enabled);
+      lastRemoteControlEnabled = next;
+      const ctrlBadge = document.getElementById('controlBadge');
+      if (ctrlBadge && lastAccessibilityReady) {
+        ctrlBadge.className = next ? 'pill live' : 'pill';
+        ctrlBadge.textContent = next ? 'Touch Control: READY' : 'Remote Control: OFF';
+      }
+      await sendCloudCommand({ type: 'toggle_remote_control', enabled: next });
+      setTimeout(pollStatus, 450);
+    }
 
     function sendRemoteNav(action) {
+      if (!lastRemoteControlEnabled) {
+        showToast(lang === 'bn'
+          ? 'ড্রয়েডলিংক রিমোট কন্ট্রোল বন্ধ (OFF) আছে — আগে সুইচ ON করুন'
+          : 'DroidLink Remote Control is OFF — turn it ON first');
+        return;
+      }
       if (!lastAccessibilityReady) {
         showToast(lang === 'bn'
           ? 'আগে ফোনে DroidLink Accessibility চালু করুন (টাচ কন্ট্রোল বন্ধ আছে)'
           : 'Enable DroidLink Accessibility on phone first');
+        return;
       }
       const dc = rtcPeers.control.dc;
       if (dc && dc.readyState === 'open') {
@@ -2832,10 +3165,19 @@
       vp.appendChild(el);
       setTimeout(() => el.remove(), 520);
 
+      if (!lastRemoteControlEnabled) {
+        showToast(lang === 'bn'
+          ? 'ড্রয়েডলিংক রিমোট কন্ট্রোল বন্ধ (OFF) আছে — আগে সুইচ ON করুন'
+          : 'DroidLink Remote Control is OFF — turn it ON first');
+        dragStart = null;
+        return;
+      }
       if (!lastAccessibilityReady) {
         showToast(lang === 'bn'
           ? 'আগে ফোনে DroidLink Accessibility চালু করুন (টাচ কন্ট্রোল বন্ধ আছে)'
           : 'Enable DroidLink Accessibility on phone first');
+        dragStart = null;
+        return;
       }
 
       const dist = Math.hypot(e.clientX - dragStart.px, e.clientY - dragStart.py);
@@ -3013,7 +3355,7 @@
           pairedBadge.className = 'pill live';
           pairedBadge.textContent = `${d.deviceName || d.deviceModel} (${knownDevices.filter(x => x.online).length} live)`;
           document.getElementById('deviceSummary').textContent = `${d.deviceName || d.deviceModel} • ${d.deviceModel} • ${d.androidVersion}`;
-          document.getElementById('batPill').textContent = `${d.isCharging ? '⚡' : '🔋'} ${d.batteryPercent}%`;
+          evaluateLowBatteryAlert(d);
 
           const banner = document.getElementById('liveEventBanner');
           const bannerTxt = document.getElementById('liveEventText');
@@ -3115,11 +3457,21 @@
           }
 
           lastAccessibilityReady = Boolean(d.accessibilityReady);
+          const rcEnabled = d.remoteControlEnabled !== false;
+          lastRemoteControlEnabled = rcEnabled;
+          const rcChk = document.getElementById('remoteControlToggleChk');
+          if (rcChk && document.activeElement !== rcChk) rcChk.checked = rcEnabled;
           const ctrlBadge = document.getElementById('controlBadge');
-          ctrlBadge.className = d.accessibilityReady ? 'pill live' : 'pill';
-          ctrlBadge.textContent = d.accessibilityReady
-            ? 'Touch Control: READY'
-            : (d.accessibilityNeedsRebind ? 'Accessibility: Toggle OFF→ON' : 'Accessibility: OFF');
+          if (!d.accessibilityReady) {
+            ctrlBadge.className = 'pill';
+            ctrlBadge.textContent = d.accessibilityNeedsRebind ? 'Accessibility: Toggle OFF→ON' : 'Accessibility: OFF';
+          } else if (!rcEnabled) {
+            ctrlBadge.className = 'pill';
+            ctrlBadge.textContent = 'Remote Control: OFF';
+          } else {
+            ctrlBadge.className = 'pill live';
+            ctrlBadge.textContent = 'Touch Control: READY';
+          }
 
           renderDiag([
             ['Hosting Platform', 'Vercel Serverless'],
@@ -3128,8 +3480,13 @@
             ['Paired Fleet', `${knownDevices.length} device(s)`],
             ['Device Model', d.deviceModel],
             ['Android OS', d.androidVersion],
-            ['Battery', `${d.batteryPercent}%`],
+            ['Battery', `${d.batteryPercent}% ${d.isCharging ? '(Charging)' : ''}`],
+            ['Battery Optimization', d.batteryUnrestricted ? 'UNRESTRICTED (Doze Exempt)' : 'OPTIMIZED (May Sleep)'],
+            ['System Power Saver', d.powerSaveMode ? 'ACTIVE' : 'OFF'],
+            ['Eco Power Mode', d.ecoBatteryOptimization ? 'ECO (20s GPS / 9s Sync)' : 'HIGH PERFORMANCE'],
+            ['Battery Alert Threshold', batAlertEnabled ? `< ${batAlertThreshold}%` : 'Disabled'],
             ['Accessibility', d.accessibilityReady ? 'ACTIVE' : 'DISABLED'],
+            ['DroidLink Remote Control', rcEnabled ? 'ON' : 'OFF'],
             ['Screen Standby', (d.screenProjectionArmed || d.screenMonitoring) ? 'ARMED (0-TOUCH READY)' : 'TAP ONCE ON PHONE'],
             ['Mobile Notifications', (d.hideMobileNotifications !== false) ? 'HIDDEN (STEALTH)' : 'VISIBLE'],
             ['File Manager Access', d.fileManagerReady ? `GRANTED (${d.fileManagerFoldersCount || 0} folder(s))` : 'INTERNAL ONLY (Grant folder on app)'],
@@ -3142,11 +3499,14 @@
           ]);
           renderAdminPanel(d);
           updateMapDeviceTelemetry(d);
+          syncBatteryOptimizationUi(d);
         } else {
           connPill.className = 'pill';
           connLabel.textContent = 'Device Offline';
           pairedBadge.className = 'pill';
           pairedBadge.textContent = knownDevices.length ? `${knownDevices.length} Paired (Offline)` : 'Waiting Phone Heartbeat';
+          evaluateLowBatteryAlert(null);
+          syncBatteryOptimizationUi(null);
           renderDiag([
             ['Hosting Platform', 'Vercel Serverless'],
             ['Storage Mode', data.storageMode || 'memory'],
@@ -3690,7 +4050,11 @@
       const res = await fetch('/api/recordings', { headers: authHeaders() });
       if (!res.ok) return;
       allRecordings = await res.json();
-      renderRecordings();
+      const isEditingNotesNow = editingNoteIds.size > 0 &&
+        document.getElementById('recList')?.contains(document.activeElement);
+      if (!isEditingNotesNow) {
+        renderRecordings();
+      }
     }
 
     let selectedRecTag = '';
@@ -3818,6 +4182,40 @@
       if (ok) {
         showToast(lang === 'bn' ? `ট্যাগ "${tagToRemove}" সরানো হয়েছে` : `Removed tag "${tagToRemove}"`);
       }
+    }
+
+    const expandedNoteIds = new Set();
+    const editingNoteIds = new Set();
+    const noteDrafts = new Map();
+
+    async function saveRecordingNotes(recId, rawNotes) {
+      const idStr = String(recId);
+      const nextNotes = String(rawNotes || '').replace(/\r\n/g, '\n').trim().slice(0, 4000);
+      const res = await fetch(`/api/recordings?id=${encodeURIComponent(idStr)}`, {
+        method: 'PATCH',
+        credentials: 'same-origin',
+        headers: authHeaders(),
+        body: JSON.stringify({ id: idStr, notes: nextNotes })
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        showToast(data.error || (lang === 'bn' ? 'নোট সেভ করা যায়নি' : 'Failed to save notes'));
+        return false;
+      }
+      const savedNotes = typeof data.notes === 'string' ? data.notes : nextNotes;
+      allRecordings = allRecordings.map((rec) =>
+        String(rec.id) === idStr ? { ...rec, notes: savedNotes } : rec
+      );
+      editingNoteIds.delete(idStr);
+      noteDrafts.delete(idStr);
+      if (savedNotes) expandedNoteIds.add(idStr);
+      renderRecordings();
+      showToast(
+        savedNotes
+          ? (lang === 'bn' ? 'কল রেকর্ডিংয়ের নোট সেভ হয়েছে' : 'Recording notes saved')
+          : (lang === 'bn' ? 'কল রেকর্ডিংয়ের নোট মুছে ফেলা হয়েছে' : 'Recording notes cleared')
+      );
+      return true;
     }
 
     const expandedRecMapIds = new Set();
@@ -3977,6 +4375,7 @@
           phoneStr.toLowerCase().includes(q) ||
           localPhoneStr.toLowerCase().includes(q) ||
           locStr.includes(q) ||
+          (item.notes || '').toLowerCase().includes(q) ||
           (qDigits.length > 0 && (phoneDigits.includes(qDigits) || localPhoneDigits.includes(qDigits))) ||
           itemTags.some(tag => String(tag).toLowerCase().includes(q));
         if (!matchesQuery) return false;
@@ -4015,7 +4414,7 @@
         showToast(lang === 'bn' ? 'এক্সপোর্ট করার মতো কোনো রেকর্ডিং নেই।' : 'No filtered recordings to export.');
         return;
       }
-      const headers = ['Name', 'Duration', 'Phone Number', 'Tags', 'Date', 'Call Mode', 'Device SIM', 'Location'];
+      const headers = ['Name', 'Duration', 'Phone Number', 'Tags', 'Date', 'Call Mode', 'Device SIM', 'Location', 'Notes'];
       const rows = [headers.map(escapeCsvField).join(',')];
       filtered.forEach(item => {
         const secs = Math.round(Number(item.durationMs != null ? item.durationMs : (Number(item.durationSec || 0) * 1000)) / 1000);
@@ -4031,7 +4430,8 @@
           formatRecCsvDate(item),
           item.callMode || '',
           item.localPhoneNumber || '',
-          gpsLoc
+          gpsLoc,
+          String(item.notes || '')
         ];
         rows.push(cols.map(escapeCsvField).join(','));
       });
@@ -4361,6 +4761,168 @@
           card.appendChild(editor);
         }
 
+        // Expandable long-form Call Notes panel
+        const savedNoteText = String(item.notes || '');
+        const isNotesExpanded = expandedNoteIds.has(itemIdStr);
+        const isNotesEditing = editingNoteIds.has(itemIdStr);
+
+        const notesBox = document.createElement('div');
+        notesBox.className = 'rec-notes-box' + (savedNoteText ? ' has-notes' : '');
+
+        const notesToggleBtn = document.createElement('button');
+        notesToggleBtn.type = 'button';
+        notesToggleBtn.className = 'rec-notes-toggle';
+        notesToggleBtn.setAttribute('aria-expanded', isNotesExpanded ? 'true' : 'false');
+
+        const notesLbl = document.createElement('span');
+        notesLbl.textContent = lang === 'bn' ? '📝 কলের বিস্তারিত নোট' : '📝 Call Notes';
+        notesToggleBtn.appendChild(notesLbl);
+
+        if (!isNotesExpanded && savedNoteText) {
+          const preview = document.createElement('span');
+          preview.className = 'rec-notes-preview';
+          preview.textContent = savedNoteText.replace(/\n+/g, ' ');
+          notesToggleBtn.appendChild(preview);
+        }
+
+        const notesRight = document.createElement('span');
+        notesRight.style.display = 'inline-flex';
+        notesRight.style.alignItems = 'center';
+        notesRight.style.gap = '6px';
+        if (savedNoteText) {
+          const savedBadge = document.createElement('span');
+          savedBadge.className = 'pill live';
+          savedBadge.textContent = lang === 'bn' ? 'সেভ করা' : 'Saved';
+          notesRight.appendChild(savedBadge);
+        }
+        const chevron = document.createElement('span');
+        chevron.style.color = 'var(--muted)';
+        chevron.textContent = isNotesExpanded ? '▴' : '▾';
+        notesRight.appendChild(chevron);
+        notesToggleBtn.appendChild(notesRight);
+
+        notesToggleBtn.onclick = () => {
+          if (expandedNoteIds.has(itemIdStr)) {
+            expandedNoteIds.delete(itemIdStr);
+            editingNoteIds.delete(itemIdStr);
+          } else {
+            expandedNoteIds.add(itemIdStr);
+          }
+          renderRecordings();
+        };
+        notesBox.appendChild(notesToggleBtn);
+
+        if (isNotesExpanded) {
+          const notesBody = document.createElement('div');
+          notesBody.className = 'rec-notes-body';
+
+          if (isNotesEditing) {
+            const ta = document.createElement('textarea');
+            ta.id = `notesInput_${item.id}`;
+            ta.className = 'rec-notes-textarea';
+            ta.rows = 4;
+            ta.maxLength = 4000;
+            ta.placeholder = lang === 'bn'
+              ? 'যেমন: মিটিংয়ের সারাংশ, করণীয় (Action items), গুরুত্বপূর্ণ তারিখ...'
+              : 'e.g. Summary of meeting, action items, follow-up dates...';
+            ta.value = noteDrafts.has(itemIdStr) ? noteDrafts.get(itemIdStr) : savedNoteText;
+
+            const charCount = document.createElement('span');
+            charCount.className = 'card-sub';
+            charCount.style.fontFamily = 'monospace';
+            charCount.textContent = `${ta.value.length} / 4000`;
+
+            ta.oninput = () => {
+              noteDrafts.set(itemIdStr, ta.value);
+              charCount.textContent = `${ta.value.length} / 4000`;
+            };
+            ta.onkeydown = async (ev) => {
+              if ((ev.ctrlKey || ev.metaKey) && ev.key === 'Enter') {
+                ev.preventDefault();
+                await saveRecordingNotes(item.id, ta.value);
+              }
+            };
+
+            const footer = document.createElement('div');
+            footer.className = 'rec-notes-footer';
+            const btnGroup = document.createElement('div');
+            btnGroup.className = 'btn-row';
+
+            const saveBtn = document.createElement('button');
+            saveBtn.type = 'button';
+            saveBtn.className = 'primary';
+            saveBtn.textContent = lang === 'bn' ? '💾 নোট সেভ করুন' : '💾 Save Notes';
+            saveBtn.onclick = () => saveRecordingNotes(item.id, ta.value);
+
+            const cancelBtn = document.createElement('button');
+            cancelBtn.type = 'button';
+            cancelBtn.className = 'cyan-btn';
+            cancelBtn.textContent = lang === 'bn' ? 'বাতিল' : 'Cancel';
+            cancelBtn.onclick = () => {
+              editingNoteIds.delete(itemIdStr);
+              noteDrafts.delete(itemIdStr);
+              renderRecordings();
+            };
+
+            btnGroup.appendChild(saveBtn);
+            btnGroup.appendChild(cancelBtn);
+            footer.appendChild(btnGroup);
+            footer.appendChild(charCount);
+
+            notesBody.appendChild(ta);
+            notesBody.appendChild(footer);
+          } else {
+            if (savedNoteText) {
+              const textEl = document.createElement('div');
+              textEl.className = 'rec-notes-text';
+              textEl.textContent = savedNoteText;
+              notesBody.appendChild(textEl);
+            } else {
+              const emptyHint = document.createElement('div');
+              emptyHint.className = 'card-sub';
+              emptyHint.textContent = lang === 'bn'
+                ? 'এখনও কোনো নোট লেখা হয়নি। মিটিং সারাংশ বা করণীয় লিখে রাখতে পারেন।'
+                : 'No notes added yet. Click below to record a meeting summary or action items.';
+              notesBody.appendChild(emptyHint);
+            }
+
+            const footer = document.createElement('div');
+            footer.className = 'rec-notes-footer';
+            const btnGroup = document.createElement('div');
+            btnGroup.className = 'btn-row';
+
+            const editBtn = document.createElement('button');
+            editBtn.type = 'button';
+            editBtn.className = 'cyan-btn';
+            editBtn.textContent = savedNoteText
+              ? (lang === 'bn' ? '✏️ নোট এডিট করুন' : '✏️ Edit Note')
+              : (lang === 'bn' ? '📝 + নোট লিখুন' : '📝 + Add Note');
+            editBtn.onclick = () => {
+              noteDrafts.set(itemIdStr, savedNoteText);
+              editingNoteIds.add(itemIdStr);
+              renderRecordings();
+              const inp = document.getElementById(`notesInput_${item.id}`);
+              if (inp) inp.focus();
+            };
+            btnGroup.appendChild(editBtn);
+
+            if (savedNoteText) {
+              const clearBtn = document.createElement('button');
+              clearBtn.type = 'button';
+              clearBtn.className = 'danger';
+              clearBtn.textContent = lang === 'bn' ? '🗑️ নোট মুছুন' : '🗑️ Clear';
+              clearBtn.onclick = () => saveRecordingNotes(item.id, '');
+              btnGroup.appendChild(clearBtn);
+            }
+
+            footer.appendChild(btnGroup);
+            notesBody.appendChild(footer);
+          }
+
+          notesBox.appendChild(notesBody);
+        }
+
+        card.appendChild(notesBox);
         card.appendChild(audio);
         card.appendChild(row);
         container.appendChild(card);
@@ -4536,12 +5098,256 @@
     let deviceMapMarker = null;
     let searchMapMarker = null;
     let gpsTrailPolyline = null;
+    let showGpsTrail = (() => {
+      try {
+        return localStorage.getItem('droidlink_show_gps_trail') !== '0';
+      } catch (_e) { return true; }
+    })();
     let geofenceCircle = null;
     let geofenceCenterMarker = null;
     let lastDeviceTelemetry = null;
     let hasAutoCenteredMap = false;
     let lastSyncedGeoKey = '';
     let lastHeardGeofenceAlertAt = -1;
+
+    function syncGpsTrailPolyline(trail) {
+      const pts = (Array.isArray(trail) ? trail : [])
+        .filter(p => typeof p.lat === 'number' && typeof p.lon === 'number')
+        .map(p => [p.lat, p.lon]);
+      const countPill = document.getElementById('gpsTrailCountPill');
+      if (countPill) {
+        countPill.textContent = `${pts.length} pts`;
+        countPill.className = (showGpsTrail && pts.length >= 2) ? 'pill live' : 'pill';
+      }
+      if (!trackerMap) return;
+      if (!showGpsTrail || pts.length < 2) {
+        if (gpsTrailPolyline) {
+          try { trackerMap.removeLayer(gpsTrailPolyline); } catch (_e) {}
+          gpsTrailPolyline = null;
+        }
+        return;
+      }
+      if (!gpsTrailPolyline) {
+        gpsTrailPolyline = L.polyline(pts, {
+          color: '#00e5a3',
+          weight: 3,
+          opacity: 0.78,
+          dashArray: '6,6'
+        }).addTo(trackerMap);
+      } else {
+        gpsTrailPolyline.setLatLngs(pts);
+      }
+    }
+
+    function toggleGpsTrailVisibility(visible) {
+      showGpsTrail = Boolean(visible);
+      try {
+        localStorage.setItem('droidlink_show_gps_trail', showGpsTrail ? '1' : '0');
+      } catch (_e) {}
+      const chk = document.getElementById('gpsTrailToggleChk');
+      if (chk && chk.checked !== showGpsTrail) chk.checked = showGpsTrail;
+      syncGpsTrailPolyline(lastDeviceTelemetry?.gpsTrail || []);
+      showToast(showGpsTrail
+        ? (lang === 'bn' ? 'GPS রুট ট্রেইল চালু করা হয়েছে' : 'GPS historical trail shown')
+        : (lang === 'bn' ? 'GPS রুট ট্রেইল হাইড করা হয়েছে' : 'GPS historical trail hidden'));
+    }
+    (() => {
+      const chk = document.getElementById('gpsTrailToggleChk');
+      if (chk) chk.checked = showGpsTrail;
+    })();
+
+    let batAlertEnabled = (() => {
+      try {
+        return localStorage.getItem('droidlink_bat_alert_enabled') !== '0';
+      } catch (_e) { return true; }
+    })();
+    let batAlertThreshold = (() => {
+      try {
+        const raw = parseInt(localStorage.getItem('droidlink_bat_threshold') || '20', 10);
+        return Number.isFinite(raw) ? Math.min(95, Math.max(5, raw)) : 20;
+      } catch (_e) { return 20; }
+    })();
+    let batAlertDismissedKey = '';
+    let lastBatAlertTriggered = false;
+    let lastBatteryStatusSnapshot = null;
+
+    function syncBatteryThresholdUi() {
+      const chk = document.getElementById('batAlertEnableChk');
+      const slider = document.getElementById('batThresholdSlider');
+      const input = document.getElementById('batThresholdInput');
+      if (chk) chk.checked = batAlertEnabled;
+      if (slider) slider.value = String(batAlertThreshold);
+      if (input && document.activeElement !== input) input.value = String(batAlertThreshold);
+      document.querySelectorAll('[data-bat-preset]').forEach(btn => {
+        const val = parseInt(btn.getAttribute('data-bat-preset') || '0', 10);
+        btn.classList.toggle('active', val === batAlertThreshold);
+      });
+    }
+
+    function setBatteryAlertEnabled(enabled) {
+      batAlertEnabled = Boolean(enabled);
+      try {
+        localStorage.setItem('droidlink_bat_alert_enabled', batAlertEnabled ? '1' : '0');
+      } catch (_e) {}
+      batAlertDismissedKey = '';
+      lastBatAlertTriggered = false;
+      syncBatteryThresholdUi();
+      evaluateLowBatteryAlert(lastBatteryStatusSnapshot);
+    }
+
+    function setBatteryThreshold(val) {
+      const parsed = parseInt(String(val), 10);
+      if (!Number.isFinite(parsed)) return;
+      batAlertThreshold = Math.min(95, Math.max(5, parsed));
+      try {
+        localStorage.setItem('droidlink_bat_threshold', String(batAlertThreshold));
+      } catch (_e) {}
+      batAlertDismissedKey = '';
+      lastBatAlertTriggered = false;
+      syncBatteryThresholdUi();
+      evaluateLowBatteryAlert(lastBatteryStatusSnapshot);
+    }
+
+    function dismissLowBatteryBanner() {
+      const pct = lastBatteryStatusSnapshot?.batteryPercent ?? '';
+      const devKey = lastBatteryStatusSnapshot?.deviceId || selectedDeviceId || 'default';
+      batAlertDismissedKey = `${devKey}|${batAlertThreshold}|${pct >= 0}`;
+      const banner = document.getElementById('lowBatteryAlertBanner');
+      if (banner) banner.style.display = 'none';
+    }
+
+    function evaluateLowBatteryAlert(d) {
+      if (d === null) {
+        lastBatteryStatusSnapshot = null;
+      } else if (d && typeof d.batteryPercent === 'number') {
+        lastBatteryStatusSnapshot = d;
+      }
+      const snap = d === null ? null : (d || lastBatteryStatusSnapshot);
+      const pct = typeof snap?.batteryPercent === 'number' ? snap.batteryPercent : null;
+      const isCharging = Boolean(snap?.isCharging);
+      const devName = snap?.deviceName || snap?.deviceModel || 'Device';
+      const devKey = snap?.deviceId || selectedDeviceId || 'default';
+      const triggered = Boolean(batAlertEnabled && pct !== null && pct < batAlertThreshold);
+
+      const batPill = document.getElementById('batPill');
+      if (batPill) {
+        if (pct === null) {
+          batPill.className = 'pill';
+          batPill.textContent = '--%';
+        } else if (triggered) {
+          batPill.className = 'pill offline';
+          batPill.textContent = `⚠️ ${isCharging ? '⚡' : '🔋'} ${pct}%`;
+        } else {
+          batPill.className = 'pill';
+          batPill.textContent = `${isCharging ? '⚡' : '🔋'} ${pct}%`;
+        }
+      }
+
+      const statusPill = document.getElementById('batAlertStatusPill');
+      const summaryEl = document.getElementById('batThresholdSummary');
+      if (statusPill) {
+        if (!batAlertEnabled) {
+          statusPill.className = 'pill';
+          statusPill.textContent = 'OFF';
+        } else if (triggered) {
+          statusPill.className = 'pill offline';
+          statusPill.textContent = 'LOW BATTERY!';
+        } else {
+          statusPill.className = 'pill live';
+          statusPill.textContent = 'NORMAL';
+        }
+      }
+      if (summaryEl) {
+        summaryEl.textContent = pct !== null
+          ? `Current: ${pct}%${isCharging ? ' ⚡' : ''} • Threshold: < ${batAlertThreshold}%`
+          : `Threshold: < ${batAlertThreshold}%`;
+      }
+
+      const banner = document.getElementById('lowBatteryAlertBanner');
+      const bannerTxt = document.getElementById('lowBatteryBannerText');
+      const bannerPill = document.getElementById('lowBatteryBannerPill');
+      if (!triggered) {
+        lastBatAlertTriggered = false;
+        batAlertDismissedKey = '';
+        if (banner) banner.style.display = 'none';
+        return;
+      }
+
+      const dropKey = `${devKey}|${batAlertThreshold}|true`;
+      const msgText = lang === 'bn'
+        ? `⚠️ লো ব্যাটারি সতর্কতা: ${devName}-এর ব্যাটারি ${pct}% (নির্ধারিত ${batAlertThreshold}% সীমার নিচে)${isCharging ? ' • চার্জিং চলছে' : ''}`
+        : `⚠️ Low Battery Alert: ${devName} battery is at ${pct}% (below ${batAlertThreshold}% threshold)${isCharging ? ' • Charging' : ''}`;
+
+      if (!lastBatAlertTriggered) {
+        lastBatAlertTriggered = true;
+        showToast(msgText);
+      }
+
+      if (banner && bannerTxt && bannerPill) {
+        if (batAlertDismissedKey === dropKey) {
+          banner.style.display = 'none';
+        } else {
+          banner.style.display = 'flex';
+          bannerTxt.textContent = msgText;
+          bannerPill.textContent = `${pct}% < ${batAlertThreshold}%`;
+        }
+      }
+    }
+    syncBatteryThresholdUi();
+
+    function syncBatteryOptimizationUi(d) {
+      const optPill = document.getElementById('batOptStatusPill');
+      const saverPill = document.getElementById('powerSaverPill');
+      const ecoChk = document.getElementById('ecoBatteryOptChk');
+      const modeSummary = document.getElementById('batOptModeSummary');
+      const unrestricted = d && d.batteryUnrestricted !== false;
+      const powerSave = Boolean(d && d.powerSaveMode);
+      const ecoOn = Boolean(d && d.ecoBatteryOptimization);
+      if (optPill) {
+        if (!d) {
+          optPill.className = 'pill';
+          optPill.textContent = '--';
+        } else if (unrestricted) {
+          optPill.className = 'pill live';
+          optPill.textContent = 'UNRESTRICTED ✓';
+        } else {
+          optPill.className = 'pill offline';
+          optPill.textContent = 'DOZE RESTRICTED';
+        }
+      }
+      if (saverPill) {
+        if (!d) {
+          saverPill.className = 'pill';
+          saverPill.textContent = 'POWER SAVER: --';
+        } else if (powerSave) {
+          saverPill.className = 'pill offline';
+          saverPill.textContent = 'POWER SAVER: ON';
+        } else {
+          saverPill.className = 'pill';
+          saverPill.textContent = 'POWER SAVER: OFF';
+        }
+      }
+      if (ecoChk) ecoChk.checked = ecoOn;
+      if (modeSummary) {
+        modeSummary.textContent = (ecoOn || powerSave)
+          ? 'Eco (20s GPS • 9s Sync)'
+          : 'Performance (5s GPS • 3.2s Sync)';
+      }
+    }
+
+    async function setEcoBatteryOptFromCloud(enabled) {
+      await sendCloudCommand({ type: 'set_battery_optimization', enabled: Boolean(enabled) });
+      showToast(enabled
+        ? (lang === 'bn' ? 'Eco ব্যাটারি অপ্টিমাইজেশন ফোনে পাঠানো হয়েছে' : 'Eco Battery Optimization sent to phone')
+        : (lang === 'bn' ? 'হাই-পারফরম্যান্স মোড ফোনে পাঠানো হয়েছে' : 'High-performance mode sent to phone'));
+    }
+
+    async function openBatterySettingsFromCloud() {
+      await sendCloudCommand({ type: 'open_battery_settings' });
+      showToast(lang === 'bn'
+        ? 'ফোনে Battery Optimization Settings খোলার কমান্ড পাঠানো হয়েছে'
+        : 'Requested phone to open Battery Optimization Settings');
+    }
 
     function playGeofenceAlertBeep() {
       try {
@@ -4869,25 +5675,13 @@
           setDevicePin(lat, lon, `${d.deviceName || d.deviceModel || 'Phone'} • ${src}`, !hasAutoCenteredMap);
           hasAutoCenteredMap = true;
           if (trackerMap) {
-            const latLngs = trail
-              .filter(p => typeof p.lat === 'number' && typeof p.lon === 'number')
-              .map(p => [p.lat, p.lon]);
-            if (latLngs.length >= 2) {
-              if (!gpsTrailPolyline) {
-                gpsTrailPolyline = L.polyline(latLngs, {
-                  color: '#00e5a3',
-                  weight: 3,
-                  opacity: 0.78,
-                  dashArray: '6,6'
-                }).addTo(trackerMap);
-              } else {
-                gpsTrailPolyline.setLatLngs(latLngs);
-              }
-            }
+            syncGpsTrailPolyline(trail);
             if (geoConfigured && typeof d.geofenceLat === 'number' && typeof d.geofenceLon === 'number') {
               drawGeofenceOverlay(d.geofenceLat, d.geofenceLon, d.geofenceRadiusMeters || 500, d.geofenceName || 'Safe Zone', geoBreached, false);
             }
           }
+        } else {
+          syncGpsTrailPolyline(trail);
         }
       } else {
         coordsEl.textContent = `Local IP: ${d.localIp || '--'} • Public IP: ${d.publicIp || '--'} • ${d.locationPermission ? 'Tap Refresh GPS & IP' : 'Grant Location permission on phone for exact GPS'}`;
