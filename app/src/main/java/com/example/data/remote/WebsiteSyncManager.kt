@@ -36,10 +36,13 @@ class WebsiteSyncManager(
     }
 
     fun isNetworkAvailable(): Boolean {
-        val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
-        val network = cm.activeNetwork ?: return false
-        val caps = cm.getNetworkCapabilities(network) ?: return false
-        return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+        return runCatching {
+            val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+                ?: return@runCatching false
+            val network = cm.activeNetwork ?: return@runCatching false
+            val caps = cm.getNetworkCapabilities(network) ?: return@runCatching false
+            caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+        }.getOrDefault(false)
     }
 
     suspend fun testEndpoint(url: String, token: String): Result<String> = withContext(Dispatchers.IO) {
@@ -215,13 +218,15 @@ class WebsiteSyncManager(
     }
 
     fun registerNetworkAutoSync(onNetworkAvailable: () -> Unit): ConnectivityManager.NetworkCallback {
-        val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
         val callback = object : ConnectivityManager.NetworkCallback() {
             override fun onAvailable(network: Network) {
                 onNetworkAvailable()
             }
         }
-        cm.registerDefaultNetworkCallback(callback)
+        runCatching {
+            val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+            cm?.registerDefaultNetworkCallback(callback)
+        }
         return callback
     }
 }

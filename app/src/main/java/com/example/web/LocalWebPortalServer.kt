@@ -75,12 +75,17 @@ class LocalWebPortalServer(
 
     fun start(port: Int): String {
         if (running) {
-            return buildPortalUrl(port)
+            val activePort = serverSocket?.localPort?.takeIf { it > 0 } ?: port
+            return buildPortalUrl(activePort)
         }
-        val socket = ServerSocket(port)
+        val socket = ServerSocket().apply {
+            reuseAddress = true
+            bind(java.net.InetSocketAddress(port))
+        }
         serverSocket = socket
         running = true
-        val url = buildPortalUrl(port)
+        val boundPort = socket.localPort.takeIf { it > 0 } ?: port
+        val url = buildPortalUrl(boundPort)
         ServiceStateBus.updatePortalState(true, url, getLocalIpAddress())
 
         scope.launch {
@@ -104,9 +109,9 @@ class LocalWebPortalServer(
     }
 
     fun getLocalIpAddress(): String {
-        try {
+        runCatching {
             val interfaces = NetworkInterface.getNetworkInterfaces()
-            while (interfaces.hasMoreElements()) {
+            while (interfaces != null && interfaces.hasMoreElements()) {
                 val intf = interfaces.nextElement()
                 if (!intf.isUp || intf.isLoopback) continue
                 val addrs = intf.inetAddresses
@@ -117,11 +122,12 @@ class LocalWebPortalServer(
                     }
                 }
             }
-        } catch (_: Exception) {
         }
-        val wm = context.applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
-        @Suppress("DEPRECATION")
-        val ipInt = wm?.connectionInfo?.ipAddress ?: 0
+        val ipInt = runCatching {
+            val wm = context.applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
+            @Suppress("DEPRECATION")
+            wm?.connectionInfo?.ipAddress ?: 0
+        }.getOrDefault(0)
         if (ipInt != 0) {
             return String.format(
                 "%d.%d.%d.%d",

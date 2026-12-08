@@ -20,7 +20,7 @@ class PhoneCallMonitor(
     private val repository: DroidLinkRepository
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
-    private val telephonyManager = context.getSystemService(Context.TELEPHONY_SERVICE) as TelephonyManager
+    private val telephonyManager = context.getSystemService(Context.TELEPHONY_SERVICE) as? TelephonyManager
 
     private var telephonyCallback: Any? = null
     @Suppress("DEPRECATION")
@@ -30,48 +30,54 @@ class PhoneCallMonitor(
 
     fun startMonitoring() {
         if (isMonitoring) return
+        val tm = telephonyManager ?: return
         if (ContextCompat.checkSelfPermission(context, Manifest.permission.READ_PHONE_STATE)
             != PackageManager.PERMISSION_GRANTED
         ) {
             return
         }
 
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            val callback = object : TelephonyCallback(), TelephonyCallback.CallStateListener {
-                override fun onCallStateChanged(state: Int) {
-                    handleCallState(state, "")
+        val registered = runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                val callback = object : TelephonyCallback(), TelephonyCallback.CallStateListener {
+                    override fun onCallStateChanged(state: Int) {
+                        handleCallState(state, "")
+                    }
                 }
-            }
-            telephonyCallback = callback
-            telephonyManager.registerTelephonyCallback(context.mainExecutor, callback)
-        } else {
-            @Suppress("DEPRECATION")
-            val listener = object : PhoneStateListener() {
-                @Deprecated("Deprecated in Java")
-                override fun onCallStateChanged(state: Int, phoneNumber: String?) {
-                    handleCallState(state, phoneNumber.orEmpty())
+                telephonyCallback = callback
+                tm.registerTelephonyCallback(context.mainExecutor, callback)
+            } else {
+                @Suppress("DEPRECATION")
+                val listener = object : PhoneStateListener() {
+                    @Deprecated("Deprecated in Java")
+                    override fun onCallStateChanged(state: Int, phoneNumber: String?) {
+                        handleCallState(state, phoneNumber.orEmpty())
+                    }
                 }
+                legacyListener = listener
+                @Suppress("DEPRECATION")
+                tm.listen(listener, PhoneStateListener.LISTEN_CALL_STATE)
             }
-            legacyListener = listener
-            @Suppress("DEPRECATION")
-            telephonyManager.listen(listener, PhoneStateListener.LISTEN_CALL_STATE)
-        }
-        isMonitoring = true
+        }.isSuccess
+        isMonitoring = registered
     }
 
     fun stopMonitoring() {
         if (!isMonitoring) return
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            (telephonyCallback as? TelephonyCallback)?.let {
-                telephonyManager.unregisterTelephonyCallback(it)
+        val tm = telephonyManager
+        runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                (telephonyCallback as? TelephonyCallback)?.let {
+                    tm?.unregisterTelephonyCallback(it)
+                }
+                telephonyCallback = null
+            } else {
+                @Suppress("DEPRECATION")
+                legacyListener?.let {
+                    tm?.listen(it, PhoneStateListener.LISTEN_NONE)
+                }
+                legacyListener = null
             }
-            telephonyCallback = null
-        } else {
-            @Suppress("DEPRECATION")
-            legacyListener?.let {
-                telephonyManager.listen(it, PhoneStateListener.LISTEN_NONE)
-            }
-            legacyListener = null
         }
         isMonitoring = false
     }

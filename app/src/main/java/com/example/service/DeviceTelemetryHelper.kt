@@ -192,86 +192,92 @@ object DeviceTelemetryHelper {
 
     @SuppressLint("MissingPermission")
     fun readSimCards(context: Context): List<SimCardInfo> {
-        val tm = context.getSystemService(Context.TELEPHONY_SERVICE) as? TelephonyManager
-            ?: return emptyList()
-        val hasPhone = hasPhoneStatePermission(context)
-        val hasNumberPerm = hasPhoneNumberPermission(context)
-        val netLabel = resolveNetworkTransportLabel(context, tm)
+        return runCatching {
+            val tm = context.getSystemService(Context.TELEPHONY_SERVICE) as? TelephonyManager
+                ?: return@runCatching emptyList()
+            val hasPhone = hasPhoneStatePermission(context)
+            val hasNumberPerm = hasPhoneNumberPermission(context)
+            val netLabel = resolveNetworkTransportLabel(context, tm)
 
-        if (hasPhone) {
-            val sm = context.getSystemService(Context.TELEPHONY_SUBSCRIPTION_SERVICE) as? SubscriptionManager
-            val subs: List<SubscriptionInfo> = runCatching {
-                sm?.activeSubscriptionInfoList.orEmpty()
-            }.getOrDefault(emptyList())
+            if (hasPhone) {
+                val sm = context.getSystemService(Context.TELEPHONY_SUBSCRIPTION_SERVICE) as? SubscriptionManager
+                val subs: List<SubscriptionInfo> = runCatching {
+                    sm?.activeSubscriptionInfoList.orEmpty()
+                }.getOrDefault(emptyList())
 
-            if (subs.isNotEmpty()) {
-                return subs.map { info ->
-                    val rawNumber = if (hasNumberPerm) {
-                        readSubscriptionNumber(sm, info, tm)
-                    } else {
-                        ""
+                if (subs.isNotEmpty()) {
+                    return@runCatching subs.mapNotNull { info ->
+                        runCatching {
+                            val rawNumber = if (hasNumberPerm) {
+                                readSubscriptionNumber(sm, info, tm)
+                            } else {
+                                ""
+                            }
+                            val mccStr = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                                info.mccString.orEmpty()
+                            } else {
+                                @Suppress("DEPRECATION")
+                                info.mcc.takeIf { it > 0 }?.toString().orEmpty()
+                            }
+                            val mncStr = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                                info.mncString.orEmpty()
+                            } else {
+                                @Suppress("DEPRECATION")
+                                info.mnc.takeIf { it > 0 }?.toString().orEmpty()
+                            }
+                            val subTm = runCatching { tm.createForSubscriptionId(info.subscriptionId) }.getOrNull() ?: tm
+                            SimCardInfo(
+                                slotIndex = info.simSlotIndex + 1,
+                                subscriptionId = info.subscriptionId,
+                                carrierName = info.carrierName?.toString().orEmpty()
+                                    .ifBlank { runCatching { subTm.networkOperatorName }.getOrNull().orEmpty() }
+                                    .ifBlank { "Unknown Carrier" },
+                                displayName = info.displayName?.toString().orEmpty(),
+                                phoneNumber = rawNumber,
+                                countryIso = info.countryIso.orEmpty().uppercase(),
+                                mcc = mccStr,
+                                mnc = mncStr,
+                                networkType = netLabel,
+                                isRoaming = runCatching { subTm.isNetworkRoaming }.getOrDefault(false)
+                            )
+                        }.getOrNull()
                     }
-                    val mccStr = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                        info.mccString.orEmpty()
-                    } else {
-                        @Suppress("DEPRECATION")
-                        info.mcc.takeIf { it > 0 }?.toString().orEmpty()
-                    }
-                    val mncStr = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                        info.mncString.orEmpty()
-                    } else {
-                        @Suppress("DEPRECATION")
-                        info.mnc.takeIf { it > 0 }?.toString().orEmpty()
-                    }
-                    val subTm = tm.createForSubscriptionId(info.subscriptionId)
-                    SimCardInfo(
-                        slotIndex = info.simSlotIndex + 1,
-                        subscriptionId = info.subscriptionId,
-                        carrierName = info.carrierName?.toString().orEmpty()
-                            .ifBlank { subTm.networkOperatorName.orEmpty() }
-                            .ifBlank { "Unknown Carrier" },
-                        displayName = info.displayName?.toString().orEmpty(),
-                        phoneNumber = rawNumber,
-                        countryIso = info.countryIso.orEmpty().uppercase(),
-                        mcc = mccStr,
-                        mnc = mncStr,
-                        networkType = netLabel,
-                        isRoaming = subTm.isNetworkRoaming
-                    )
                 }
             }
-        }
 
-        // Fallback single-SIM summary available without SubscriptionInfo list
-        val carrier = tm.simOperatorName.orEmpty().ifBlank { tm.networkOperatorName.orEmpty() }
-        val opCode = tm.simOperator.orEmpty()
-        val mcc = if (opCode.length >= 3) opCode.substring(0, 3) else ""
-        val mnc = if (opCode.length > 3) opCode.substring(3) else ""
-        val number = if (hasNumberPerm) {
-            runCatching {
-                @Suppress("DEPRECATION")
-                tm.line1Number.orEmpty()
+            // Fallback single-SIM summary available without SubscriptionInfo list
+            val carrier = runCatching {
+                tm.simOperatorName.orEmpty().ifBlank { tm.networkOperatorName.orEmpty() }
             }.getOrDefault("")
-        } else ""
+            val opCode = runCatching { tm.simOperator.orEmpty() }.getOrDefault("")
+            val mcc = if (opCode.length >= 3) opCode.substring(0, 3) else ""
+            val mnc = if (opCode.length > 3) opCode.substring(3) else ""
+            val number = if (hasNumberPerm) {
+                runCatching {
+                    @Suppress("DEPRECATION")
+                    tm.line1Number.orEmpty()
+                }.getOrDefault("")
+            } else ""
 
-        return if (carrier.isNotBlank() || opCode.isNotBlank() || number.isNotBlank()) {
-            listOf(
-                SimCardInfo(
-                    slotIndex = 1,
-                    subscriptionId = -1,
-                    carrierName = carrier.ifBlank { "SIM Slot 1" },
-                    displayName = carrier,
-                    phoneNumber = number,
-                    countryIso = tm.simCountryIso.orEmpty().uppercase(),
-                    mcc = mcc,
-                    mnc = mnc,
-                    networkType = netLabel,
-                    isRoaming = tm.isNetworkRoaming
+            if (carrier.isNotBlank() || opCode.isNotBlank() || number.isNotBlank()) {
+                listOf(
+                    SimCardInfo(
+                        slotIndex = 1,
+                        subscriptionId = -1,
+                        carrierName = carrier.ifBlank { "SIM Slot 1" },
+                        displayName = carrier,
+                        phoneNumber = number,
+                        countryIso = runCatching { tm.simCountryIso.orEmpty().uppercase() }.getOrDefault(""),
+                        mcc = mcc,
+                        mnc = mnc,
+                        networkType = netLabel,
+                        isRoaming = runCatching { tm.isNetworkRoaming }.getOrDefault(false)
+                    )
                 )
-            )
-        } else {
-            emptyList()
-        }
+            } else {
+                emptyList()
+            }
+        }.getOrDefault(emptyList())
     }
 
     @SuppressLint("MissingPermission")

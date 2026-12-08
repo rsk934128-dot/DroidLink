@@ -152,9 +152,9 @@ class DroidLinkViewModel(application: Application) : AndroidViewModel(applicatio
                     ContextCompat.checkSelfPermission(app, Manifest.permission.READ_PHONE_STATE)
                     == PackageManager.PERMISSION_GRANTED
                 ) {
-                    app.phoneCallMonitor.startMonitoring()
+                    runCatching { app.phoneCallMonitor.startMonitoring() }
                 } else {
-                    app.phoneCallMonitor.stopMonitoring()
+                    runCatching { app.phoneCallMonitor.stopMonitoring() }
                 }
             }
         }
@@ -477,7 +477,7 @@ class DroidLinkViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun startWebPortal() {
-        WebPortalService.start(app)
+        runCatching { WebPortalService.start(app) }
     }
 
     fun stopWebPortal() {
@@ -549,7 +549,7 @@ class DroidLinkViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun restartWebPortalHost() {
-        WebPortalService.start(app)
+        runCatching { WebPortalService.start(app) }
         ServiceStateBus.addAdminAudit("Web Console Host restarted")
         showMessage(if (settings.value.useBengaliUi) "হোস্ট সার্ভিস রিস্টার্ট হয়েছে" else "Host service restarted")
     }
@@ -850,7 +850,7 @@ class DroidLinkViewModel(application: Application) : AndroidViewModel(applicatio
         viewModelScope.launch {
             repo.updateKeepAlwaysOn(enabled)
             if (enabled) {
-                WebPortalService.start(app)
+                runCatching { WebPortalService.start(app) }
             }
         }
     }

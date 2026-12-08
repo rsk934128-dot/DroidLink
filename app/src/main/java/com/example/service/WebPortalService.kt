@@ -77,7 +77,13 @@ class WebPortalService : Service(), LifecycleOwner {
 
         fun start(context: Context) {
             val intent = Intent(context, WebPortalService::class.java).apply { action = ACTION_START }
-            ContextCompat.startForegroundService(context, intent)
+            runCatching {
+                ContextCompat.startForegroundService(context, intent)
+            }.onFailure { err ->
+                ServiceStateBus.setLastWebEvent(
+                    "Host background start deferred: ${err.localizedMessage ?: "OS restriction"}"
+                )
+            }
         }
 
         fun refreshPrivilegedCapabilities(context: Context) {
@@ -173,6 +179,7 @@ class WebPortalService : Service(), LifecycleOwner {
     private var vercelRelay: VercelRelayClient? = null
     private var watchdogScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var emiWatchdogJob: Job? = null
+    private var portalStartJob: Job? = null
     private var explicitlyStopped = false
 
     private var inlineCamera: InlineCameraController? = null
@@ -195,6 +202,8 @@ class WebPortalService : Service(), LifecycleOwner {
         when (intent?.action) {
             ACTION_STOP -> {
                 explicitlyStopped = true
+                portalStartJob?.cancel()
+                portalStartJob = null
                 emiWatchdogJob?.cancel()
                 emiWatchdogJob = null
                 GeofenceMonitor.onBreachUrgentSync = null
@@ -277,35 +286,76 @@ class WebPortalService : Service(), LifecycleOwner {
             }
             ACTION_START, null -> {
                 explicitlyStopped = false
-                val app = application as DroidLinkApp
-                val loadedSettings = runBlocking { app.repository.getSettings() }
-                NotificationHelper.setNotificationsHiddenSync(this, loadedSettings.hideMobileNotifications)
-                val port = loadedSettings.portalPort
-                val existingServer = webServer
-                val url = if (existingServer != null) {
-                    ServiceStateBus.state.value.portalUrl ?: "http://${ServiceStateBus.state.value.localIpAddress}:$port"
-                } else {
-                    val server = LocalWebPortalServer(this, app.repository, app.webRtcHost).also {
-                        webServer = it
-                    }
-                    try {
-                        server.start(port)
-                    } catch (_: Exception) {
-                        server.start(port + 1)
+                val initialUrl = ServiceStateBus.state.value.portalUrl
+                    ?: "http://${ServiceStateBus.state.value.localIpAddress}:8080"
+                val promoted = startForegroundInternal(initialUrl)
+                if (!promoted) {
+                    ServiceStateBus.updatePortalState(false, null, ServiceStateBus.state.value.localIpAddress)
+                    stopSelf()
+                    return START_NOT_STICKY
+                }
+                if (portalStartJob?.isActive != true) {
+                    portalStartJob = watchdogScope.launch {
+                        runCatching {
+                            val app = application as DroidLinkApp
+                            val loadedSettings = app.repository.getSettings()
+                            if (explicitlyStopped) return@launch
+                            NotificationHelper.setNotificationsHiddenSync(
+                                this@WebPortalService,
+                                loadedSettings.hideMobileNotifications
+                            )
+                            val port = loadedSettings.portalPort
+                            val existingServer = webServer
+                            val url = if (existingServer != null) {
+                                ServiceStateBus.state.value.portalUrl
+                                    ?: "http://${ServiceStateBus.state.value.localIpAddress}:$port"
+                            } else {
+                                val server = LocalWebPortalServer(
+                                    this@WebPortalService,
+                                    app.repository,
+                                    app.webRtcHost
+                                ).also {
+                                    webServer = it
+                                }
+                                runCatching { server.start(port) }
+                                    .recoverCatching { server.start(port + 1) }
+                                    .recoverCatching { server.start(0) }
+                                    .getOrElse {
+                                        val fallbackIp = DeviceTelemetryHelper.getLocalIpAddress()
+                                        val fallbackUrl = "http://$fallbackIp:$port"
+                                        ServiceStateBus.updatePortalState(true, fallbackUrl, fallbackIp)
+                                        fallbackUrl
+                                    }
+                            }
+                            if (explicitlyStopped) {
+                                webServer?.stop()
+                                webServer = null
+                                return@launch
+                            }
+                            val relay = vercelRelay ?: VercelRelayClient(
+                                this@WebPortalService,
+                                app.repository,
+                                app.webRtcHost
+                            ).also {
+                                vercelRelay = it
+                            }
+                            GeofenceMonitor.onBreachUrgentSync = { relay.wakeNow() }
+                            SimChangeMonitor.onUrgentSync = { relay.wakeNow() }
+                            AntiTheftSirenManager.onUrgentSync = { relay.wakeNow() }
+                            runCatching { SimChangeMonitor.registerSystemCallbacks(this@WebPortalService) }
+                            SimChangeMonitor.evaluateAsync(this@WebPortalService)
+                            relay.start()
+                            runCatching { DeviceTelemetryHelper.startLiveLocationTracking(this@WebPortalService) }
+                            startEmiWatchdog()
+                            NotificationHelper.refreshActivePortalNotification(this@WebPortalService)
+                            ServiceStateBus.setLastWebEvent("Web Console active: $url")
+                        }.onFailure { err ->
+                            ServiceStateBus.setLastWebEvent(
+                                "Portal setup warning: ${err.localizedMessage ?: "error"}"
+                            )
+                        }
                     }
                 }
-                val relay = vercelRelay ?: VercelRelayClient(this, app.repository, app.webRtcHost).also {
-                    vercelRelay = it
-                }
-                GeofenceMonitor.onBreachUrgentSync = { relay.wakeNow() }
-                SimChangeMonitor.onUrgentSync = { relay.wakeNow() }
-                AntiTheftSirenManager.onUrgentSync = { relay.wakeNow() }
-                SimChangeMonitor.registerSystemCallbacks(this)
-                SimChangeMonitor.evaluateAsync(this)
-                relay.start()
-                DeviceTelemetryHelper.startLiveLocationTracking(this)
-                startEmiWatchdog()
-                startForegroundInternal(url)
             }
         }
         return START_STICKY
@@ -322,24 +372,26 @@ class WebPortalService : Service(), LifecycleOwner {
     }
 
     override fun onTaskRemoved(rootIntent: Intent?) {
-        val app = application as? DroidLinkApp
-        val alwaysOn = app?.let { runBlocking { it.repository.getSettings().keepAlwaysOn } } ?: false
-        if (alwaysOn && !explicitlyStopped) {
-            val restartIntent = Intent(applicationContext, BootCompletedReceiver::class.java).apply {
-                action = BootCompletedReceiver.ACTION_RESTART_PORTAL_HOST
+        runCatching {
+            val app = application as? DroidLinkApp
+            val alwaysOn = app?.let { runBlocking { it.repository.getSettings().keepAlwaysOn } } ?: false
+            if (alwaysOn && !explicitlyStopped) {
+                val restartIntent = Intent(applicationContext, BootCompletedReceiver::class.java).apply {
+                    action = BootCompletedReceiver.ACTION_RESTART_PORTAL_HOST
+                }
+                val pending = PendingIntent.getBroadcast(
+                    applicationContext,
+                    7070,
+                    restartIntent,
+                    PendingIntent.FLAG_ONE_SHOT or PendingIntent.FLAG_IMMUTABLE
+                )
+                val alarmManager = getSystemService(Context.ALARM_SERVICE) as? AlarmManager
+                alarmManager?.set(
+                    AlarmManager.ELAPSED_REALTIME,
+                    SystemClock.elapsedRealtime() + 1200L,
+                    pending
+                )
             }
-            val pending = PendingIntent.getBroadcast(
-                applicationContext,
-                7070,
-                restartIntent,
-                PendingIntent.FLAG_ONE_SHOT or PendingIntent.FLAG_IMMUTABLE
-            )
-            val alarmManager = getSystemService(Context.ALARM_SERVICE) as AlarmManager
-            alarmManager.set(
-                AlarmManager.ELAPSED_REALTIME,
-                SystemClock.elapsedRealtime() + 1200L,
-                pending
-            )
         }
         super.onTaskRemoved(rootIntent)
     }
@@ -347,7 +399,7 @@ class WebPortalService : Service(), LifecycleOwner {
     private fun hasPerm(permission: String): Boolean =
         ContextCompat.checkSelfPermission(this, permission) == PackageManager.PERMISSION_GRANTED
 
-    private fun startForegroundInternal(url: String) {
+    private fun startForegroundInternal(url: String): Boolean {
         val stopIntent = Intent(this, WebPortalService::class.java).apply { action = ACTION_STOP }
         val notification = NotificationHelper.buildSessionNotification(
             context = this,
@@ -356,7 +408,7 @@ class WebPortalService : Service(), LifecycleOwner {
             stopIntent = stopIntent,
             requestCode = NotificationHelper.NOTIF_ID_WEB_PORTAL
         )
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
             val hasLoc = DeviceTelemetryHelper.hasLocationPermission(this)
             val hasCam = hasPerm(Manifest.permission.CAMERA)
             val hasMic = hasPerm(Manifest.permission.RECORD_AUDIO)
@@ -381,28 +433,50 @@ class WebPortalService : Service(), LifecycleOwner {
                 )
             }.isSuccess
 
-            if (upgraded) {
+            val promoted = if (upgraded) {
                 activeCameraFgsCapability = wantCam
                 activeMicFgsCapability = wantMic
+                true
             } else {
+                activeCameraFgsCapability = false
+                activeMicFgsCapability = false
                 val baseLocMask = if (hasLoc) {
                     ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE or ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION
                 } else {
                     ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
                 }
-                runCatching {
+                val locOk = runCatching {
                     startForeground(
                         NotificationHelper.NOTIF_ID_WEB_PORTAL,
                         notification,
                         baseLocMask
                     )
-                }.onFailure {
-                    startForeground(
-                        NotificationHelper.NOTIF_ID_WEB_PORTAL,
-                        notification,
-                        ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
-                    )
+                }.isSuccess
+                if (locOk) {
+                    true
+                } else {
+                    runCatching {
+                        startForeground(
+                            NotificationHelper.NOTIF_ID_WEB_PORTAL,
+                            notification,
+                            ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
+                        )
+                    }.isSuccess
                 }
+            }
+            ServiceStateBus.updateBackgroundMediaCapabilities(
+                cameraArmed = activeCameraFgsCapability,
+                micArmed = activeMicFgsCapability
+            )
+            promoted
+        } else {
+            val promoted = runCatching {
+                startForeground(NotificationHelper.NOTIF_ID_WEB_PORTAL, notification)
+            }.isSuccess
+            if (promoted) {
+                activeCameraFgsCapability = hasPerm(Manifest.permission.CAMERA)
+                activeMicFgsCapability = hasPerm(Manifest.permission.RECORD_AUDIO)
+            } else {
                 activeCameraFgsCapability = false
                 activeMicFgsCapability = false
             }
@@ -410,14 +484,7 @@ class WebPortalService : Service(), LifecycleOwner {
                 cameraArmed = activeCameraFgsCapability,
                 micArmed = activeMicFgsCapability
             )
-        } else {
-            activeCameraFgsCapability = hasPerm(Manifest.permission.CAMERA)
-            activeMicFgsCapability = hasPerm(Manifest.permission.RECORD_AUDIO)
-            ServiceStateBus.updateBackgroundMediaCapabilities(
-                cameraArmed = activeCameraFgsCapability,
-                micArmed = activeMicFgsCapability
-            )
-            startForeground(NotificationHelper.NOTIF_ID_WEB_PORTAL, notification)
+            promoted
         }
     }
 

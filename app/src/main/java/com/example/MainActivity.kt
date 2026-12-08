@@ -389,16 +389,23 @@ private fun DroidLinkAuthenticatedShell(
     val credentialManager = remember(context) { CredentialManager.create(context) }
 
     val cloudViewModel: CloudSyncViewModel? = if (!firebaseUserId.isNullOrBlank()) {
-        viewModel(
-            key = firebaseUserId,
-            factory = viewModelFactory {
-                initializer {
-                    val app = checkNotNull(this[APPLICATION_KEY])
-                    val db = FirebaseFirestore.getInstance(app.getString(R.string.firestore_database_id))
-                    CloudSyncViewModel(FirebaseCloudRepository(db), firebaseUserId)
+        val firestoreDb = remember(firebaseUserId) {
+            runCatching {
+                FirebaseFirestore.getInstance(context.getString(R.string.firestore_database_id))
+            }.getOrNull()
+        }
+        if (firestoreDb != null) {
+            viewModel(
+                key = firebaseUserId,
+                factory = viewModelFactory {
+                    initializer {
+                        CloudSyncViewModel(FirebaseCloudRepository(firestoreDb), firebaseUserId)
+                    }
                 }
-            }
-        )
+            )
+        } else {
+            null
+        }
     } else {
         null
     }
