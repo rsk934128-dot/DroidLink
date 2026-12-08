@@ -12,8 +12,14 @@ data class AuthSession(
     val token: String,
     val email: String,
     val displayName: String,
-    val createdAt: Long = System.currentTimeMillis()
-)
+    val createdAt: Long = System.currentTimeMillis(),
+    val expiresAt: Long = System.currentTimeMillis() + SESSION_TTL_MS
+) {
+    companion object {
+        const val SESSION_TTL_MS = 7L * 24L * 60L * 60L * 1000L
+        const val SESSION_REFRESH_THRESHOLD_MS = 3L * 24L * 60L * 60L * 1000L
+    }
+}
 
 sealed class AuthResult {
     data class Success(val session: AuthSession) : AuthResult()
@@ -89,7 +95,22 @@ class AuthManager(private val accountDao: UserAccountDao) {
 
     fun validateToken(token: String?): AuthSession? {
         if (token.isNullOrBlank()) return null
-        return sessions[token]
+        val session = sessions[token] ?: return null
+        if (System.currentTimeMillis() > session.expiresAt) {
+            sessions.remove(token)
+            return null
+        }
+        return session
+    }
+
+    fun refreshSessionIfNeeded(session: AuthSession): Pair<AuthSession, Boolean> {
+        val now = System.currentTimeMillis()
+        if (session.expiresAt - now >= AuthSession.SESSION_REFRESH_THRESHOLD_MS) {
+            return session to false
+        }
+        val renewed = createSession(session.email, session.displayName)
+        sessions.remove(session.token)
+        return renewed to true
     }
 
     fun logout(token: String?) {
@@ -101,7 +122,14 @@ class AuthManager(private val accountDao: UserAccountDao) {
     private fun createSession(email: String, displayName: String): AuthSession {
         val bytes = ByteArray(32).also { random.nextBytes(it) }
         val token = bytes.toHex()
-        val session = AuthSession(token = token, email = email, displayName = displayName)
+        val now = System.currentTimeMillis()
+        val session = AuthSession(
+            token = token,
+            email = email,
+            displayName = displayName,
+            createdAt = now,
+            expiresAt = now + AuthSession.SESSION_TTL_MS
+        )
         sessions[token] = session
         return session
     }

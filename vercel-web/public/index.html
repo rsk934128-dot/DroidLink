@@ -1983,6 +1983,11 @@
     })();
     let authMode = 'login';
     let authToken = '';
+    let sessionVerified = false;
+    let sessionVerifyPromise = null;
+    let lastSessionCheckAt = 0;
+    let pollStatusTimerId = null;
+    let pollRecordingsTimerId = null;
     let pendingQuickMode = '';
     let dragStart = null;
     let allRecordings = [];
@@ -2074,6 +2079,124 @@
       const h = { 'Content-Type': 'application/json', 'X-Requested-With': 'DroidLink' };
       if (authToken) h['Authorization'] = 'Bearer ' + authToken;
       return h;
+    }
+
+    function scrubLegacyStoredTokens() {
+      const legacyKeys = ['droidlink_token', 'authToken', 'sessionToken', 'droidlink_sid'];
+      legacyKeys.forEach((k) => {
+        try { localStorage.removeItem(k); } catch (_e) {}
+        try { sessionStorage.removeItem(k); } catch (_e) {}
+      });
+    }
+
+    function startSessionTimers() {
+      if (!pollStatusTimerId) {
+        pollStatusTimerId = setInterval(pollStatus, 2200);
+      }
+      if (!pollRecordingsTimerId) {
+        pollRecordingsTimerId = setInterval(loadRecordings, 10000);
+      }
+    }
+
+    function stopSessionTimers() {
+      if (pollStatusTimerId) {
+        clearInterval(pollStatusTimerId);
+        pollStatusTimerId = null;
+      }
+      if (pollRecordingsTimerId) {
+        clearInterval(pollRecordingsTimerId);
+        pollRecordingsTimerId = null;
+      }
+    }
+
+    function redirectToLogin({ expired = false, message = '' } = {}) {
+      const wasActive = Boolean(sessionVerified || authToken);
+      authToken = '';
+      sessionVerified = false;
+      stopSessionTimers();
+      if (typeof closeAllPeers === 'function') {
+        try { closeAllPeers(); } catch (_e) {}
+      }
+      const logoutBtn = document.getElementById('logoutBtn');
+      if (logoutBtn) logoutBtn.style.display = 'none';
+      const accountPill = document.getElementById('accountPill');
+      if (accountPill) accountPill.textContent = '--';
+      const connPill = document.getElementById('connPill');
+      if (connPill) connPill.className = 'pill';
+      const connLabel = document.getElementById('connLabel');
+      if (connLabel) connLabel.textContent = lang === 'bn' ? 'লগইন প্রয়োজন' : 'Login Required';
+      const authModal = document.getElementById('authModal');
+      if (authModal) authModal.classList.add('visible');
+      const errEl = document.getElementById('authError');
+      if (errEl) {
+        if (message) {
+          errEl.textContent = message;
+        } else if (expired || wasActive) {
+          errEl.textContent = lang === 'bn'
+            ? 'আপনার সেশনের মেয়াদ শেষ বা টোকেন অবৈধ — অনুগ্রহ করে পুনরায় লগইন করুন।'
+            : 'Your session has expired or is invalid — please log in again.';
+        } else {
+          errEl.textContent = '';
+        }
+      }
+      const emailEl = document.getElementById('authEmail');
+      if (emailEl) {
+        try { emailEl.focus(); } catch (_e) {}
+      }
+    }
+
+    async function verifySessionTokenOnLoad({ force = false, quietIfMissing = true } = {}) {
+      scrubLegacyStoredTokens();
+      if (sessionVerifyPromise && !force) {
+        return sessionVerifyPromise;
+      }
+      sessionVerifyPromise = (async () => {
+        try {
+          const res = await fetch('/api/auth', {
+            method: 'GET',
+            credentials: 'same-origin',
+            cache: 'no-store',
+            headers: authHeaders()
+          });
+          if (res.status === 401) {
+            const errData = await res.json().catch(() => ({}));
+            const hadSession = Boolean(
+              errData.hadSession ||
+              errData.errorCode === 'SESSION_EXPIRED' ||
+              authToken ||
+              sessionVerified
+            );
+            redirectToLogin({ expired: !quietIfMissing || hadSession });
+            return null;
+          }
+          if (!res.ok) {
+            if (!sessionVerified) redirectToLogin({ expired: false });
+            return null;
+          }
+          const user = await res.json().catch(() => null);
+          if (!user || user.authenticated === false || !user.email) {
+            redirectToLogin({ expired: Boolean(authToken || sessionVerified) });
+            return null;
+          }
+          if (user.token) {
+            authToken = user.token;
+          }
+          lastSessionCheckAt = Date.now();
+          const alreadySignedIn = sessionVerified;
+          sessionVerified = true;
+          if (!alreadySignedIn) {
+            onSignedIn(user);
+          } else {
+            startSessionTimers();
+          }
+          return user;
+        } catch (_err) {
+          return null;
+        } finally {
+          sessionVerifyPromise = null;
+        }
+      })();
+      return sessionVerifyPromise;
     }
 
     function withToken(url) {
@@ -2174,10 +2297,13 @@
         return;
       }
       authToken = data.token || '';
+      sessionVerified = true;
+      lastSessionCheckAt = Date.now();
       onSignedIn(data);
     }
 
     function onSignedIn(user) {
+      sessionVerified = true;
       document.getElementById('authModal').classList.remove('visible');
       document.getElementById('logoutBtn').style.display = 'inline-block';
       document.getElementById('accountPill').textContent = user.email;
@@ -2186,6 +2312,7 @@
       const pinInput = document.getElementById('pinOverrideInput');
       if (pinInput && !pinInput.value) pinInput.value = user.pairCode || '';
       document.getElementById('vercelOriginText').textContent = window.location.origin;
+      startSessionTimers();
       loadQrCode();
       pollStatus();
       loadRecordings();
@@ -2193,7 +2320,11 @@
     }
 
     async function loadQrCode() {
-      const res = await fetch('/api/pair', { headers: authHeaders() });
+      const res = await fetch('/api/pair', { credentials: 'same-origin', headers: authHeaders() });
+      if (res.status === 401) {
+        redirectToLogin({ expired: true });
+        return;
+      }
       if (!res.ok) return;
       const data = await res.json();
       document.getElementById('qrAccountEmail').textContent = data.email;
@@ -2243,11 +2374,8 @@
     }
 
     async function logout() {
-      closeAllPeers();
       await fetch('/api/auth?action=logout', { method: 'POST', credentials: 'same-origin', headers: authHeaders() }).catch(() => {});
-      authToken = '';
-      document.getElementById('logoutBtn').style.display = 'none';
-      document.getElementById('authModal').classList.add('visible');
+      redirectToLogin({ expired: false });
     }
 
     async function sendCloudCommand(cmd) {
@@ -2262,8 +2390,7 @@
         body: JSON.stringify(payload)
       });
       if (res.status === 401) {
-        authToken = '';
-        document.getElementById('authModal').classList.add('visible');
+        redirectToLogin({ expired: true });
         return;
       }
       const data = await res.json().catch(() => ({}));
@@ -3314,12 +3441,15 @@
     }
 
     async function pollStatus(manual = false) {
+      if (!sessionVerified && !manual) return;
       try {
         const qs = selectedDeviceId ? `&deviceId=${encodeURIComponent(selectedDeviceId)}` : '';
-        const res = await fetch('/api/device?action=status' + qs, { headers: authHeaders() });
+        const res = await fetch('/api/device?action=status' + qs, {
+          credentials: 'same-origin',
+          headers: authHeaders()
+        });
         if (res.status === 401) {
-          authToken = '';
-          document.getElementById('authModal').classList.add('visible');
+          redirectToLogin({ expired: true });
           return;
         }
         const data = await res.json();
@@ -4047,7 +4177,15 @@
     }
 
     async function loadRecordings() {
-      const res = await fetch('/api/recordings', { headers: authHeaders() });
+      if (!sessionVerified) return;
+      const res = await fetch('/api/recordings', {
+        credentials: 'same-origin',
+        headers: authHeaders()
+      });
+      if (res.status === 401) {
+        redirectToLogin({ expired: true });
+        return;
+      }
       if (!res.ok) return;
       allRecordings = await res.json();
       const isEditingNotesNow = editingNoteIds.size > 0 &&
@@ -5084,14 +5222,18 @@
       }
     })();
 
-    // Boot session check via HttpOnly cookie
-    fetch('/api/auth', { credentials: 'same-origin', headers: authHeaders() })
-      .then(r => {
-        if (r.status === 401) authToken = '';
-        return r.ok ? r.json() : null;
-      })
-      .then(user => { if (user && user.email) onSignedIn(user); })
-      .catch(() => {});
+    // Verify current browser session token (HttpOnly cookie / in-memory Bearer) on app load and tab return
+    verifySessionTokenOnLoad({ quietIfMissing: true });
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible' && sessionVerified && Date.now() - lastSessionCheckAt > 60000) {
+        verifySessionTokenOnLoad({ quietIfMissing: true });
+      }
+    });
+    window.addEventListener('focus', () => {
+      if (sessionVerified && Date.now() - lastSessionCheckAt > 60000) {
+        verifySessionTokenOnLoad({ quietIfMissing: true });
+      }
+    });
 
     // ---------- IP Search, SIM Lookup & Live Leaflet Map ----------
     let trackerMap = null;
@@ -5857,8 +5999,7 @@
         body: JSON.stringify({ ...payload, deviceId: selectedDeviceId || undefined })
       });
       if (res.status === 401) {
-        authToken = '';
-        document.getElementById('authModal').classList.add('visible');
+        redirectToLogin({ expired: true });
         throw new Error('Authentication required');
       }
       const data = await res.json().catch(() => ({}));
@@ -6270,8 +6411,6 @@
       }
     }
 
-    setInterval(pollStatus, 2200);
-    setInterval(loadRecordings, 10000);
   </script>
 </body>
 </html>

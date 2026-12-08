@@ -17,6 +17,8 @@ import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential.Companion.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL
 import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.auth.FirebaseAuthInvalidCredentialsException
+import com.google.firebase.auth.FirebaseAuthInvalidUserException
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.GoogleAuthProvider
 import com.google.firebase.auth.auth
@@ -176,6 +178,62 @@ fun signOutFromGoogle(
                 Firebase.auth.signOut()
                 onSignOutComplete()
             }
+        }
+    }
+}
+
+fun verifyFirebaseSessionToken(
+    context: Context,
+    credentialManager: CredentialManager,
+    scope: CoroutineScope,
+    onSessionValid: () -> Unit = {},
+    onSessionInvalid: () -> Unit = {}
+) {
+    val user = Firebase.auth.currentUser
+    if (user == null) {
+        onSessionInvalid()
+        return
+    }
+    scope.launch {
+        try {
+            val tokenResult = user.getIdToken(false).await()
+            val expMs = tokenResult.expirationTimestamp * 1000L
+            val needsForceRefresh = tokenResult.token.isNullOrBlank() ||
+                (expMs > 0L && expMs - System.currentTimeMillis() < 5 * 60_000L)
+            if (needsForceRefresh) {
+                user.getIdToken(true).await()
+            }
+            onSessionValid()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: FirebaseAuthInvalidUserException) {
+            Log.w("Auth", "Firebase user session invalidated, attempting re-auth: ${e.message}")
+            withContext(NonCancellable) {
+                Firebase.auth.signOut()
+            }
+            attemptAutoSignIn(
+                context = context,
+                credentialManager = credentialManager,
+                onAuthSuccess = onSessionValid,
+                onUnauthenticated = onSessionInvalid,
+                scope = scope
+            )
+        } catch (e: FirebaseAuthInvalidCredentialsException) {
+            Log.w("Auth", "Firebase credential token expired/invalid, attempting re-auth: ${e.message}")
+            withContext(NonCancellable) {
+                Firebase.auth.signOut()
+            }
+            attemptAutoSignIn(
+                context = context,
+                credentialManager = credentialManager,
+                onAuthSuccess = onSessionValid,
+                onUnauthenticated = onSessionInvalid,
+                scope = scope
+            )
+        } catch (e: Exception) {
+            // Preserve offline sessions; do not force sign-out on transient network errors.
+            Log.w("Auth", "Firebase token check deferred (offline or transient): ${e.message}")
+            onSessionValid()
         }
     }
 }

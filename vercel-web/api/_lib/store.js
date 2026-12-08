@@ -296,6 +296,7 @@ module.exports = {
   verifyPassword,
   signSession,
   verifySession,
+  extractToken,
   requireUser,
   readJsonBody,
   readRawBody,

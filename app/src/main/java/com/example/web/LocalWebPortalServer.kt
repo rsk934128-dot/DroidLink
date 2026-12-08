@@ -307,22 +307,57 @@ class LocalWebPortalServer(
                 }
 
                 // Enforce session authentication on all protected routes
+                val rawToken = extractSessionToken(headers, query)
                 val session = authenticateRequest(method, headers, query)
                 if (session == null) {
-                    sendJson(output, 401, JSONObject().put("error", "Authentication required"))
+                    val hadToken = !rawToken.isNullOrBlank()
+                    val errPayload = JSONObject()
+                        .put("authenticated", false)
+                        .put("hadSession", hadToken)
+                        .put("errorCode", if (hadToken) "SESSION_EXPIRED" else "AUTH_REQUIRED")
+                        .put(
+                            "error",
+                            if (hadToken) "Session token is invalid or expired" else "Authentication required"
+                        )
+                        .toString()
+                        .toByteArray(StandardCharsets.UTF_8)
+                    sendResponse(
+                        output = output,
+                        code = 401,
+                        contentType = "application/json; charset=utf-8",
+                        bytes = errPayload,
+                        extraHeaders = if (hadToken) {
+                            listOf("Set-Cookie: droidlink_sid=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0")
+                        } else {
+                            emptyList()
+                        }
+                    )
                     return
                 }
 
                 when {
                     method == "GET" && path == "/api/auth/me" -> {
-                        sendJson(
-                            output,
-                            200,
-                            JSONObject()
-                                .put("email", session.email)
-                                .put("displayName", session.displayName)
-                                .put("pairCode", settings.pairingPin)
-                                .put("portalUrl", buildPortalUrl(settings.portalPort))
+                        val (activeSession, rotated) = repository.authManager.refreshSessionIfNeeded(session)
+                        val bodyBytesOut = JSONObject()
+                            .put("authenticated", true)
+                            .put("token", activeSession.token)
+                            .put("expiresAt", activeSession.expiresAt)
+                            .put("email", activeSession.email)
+                            .put("displayName", activeSession.displayName)
+                            .put("pairCode", settings.pairingPin)
+                            .put("portalUrl", buildPortalUrl(settings.portalPort))
+                            .toString()
+                            .toByteArray(StandardCharsets.UTF_8)
+                        sendResponse(
+                            output = output,
+                            code = 200,
+                            contentType = "application/json; charset=utf-8",
+                            bytes = bodyBytesOut,
+                            extraHeaders = if (rotated) {
+                                listOf("Set-Cookie: droidlink_sid=${activeSession.token}; HttpOnly; SameSite=Strict; Path=/")
+                            } else {
+                                emptyList()
+                            }
                         )
                     }
 

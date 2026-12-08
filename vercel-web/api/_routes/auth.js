@@ -5,6 +5,7 @@ const {
   hashPassword,
   verifyPassword,
   signSession,
+  extractToken,
   requireUser,
   readJsonBody,
   setSessionCookie,
@@ -13,19 +14,51 @@ const {
   isKvEnabled
 } = require('../_lib/store');
 
+const SESSION_TTL_MS = 1000 * 60 * 60 * 24 * 7;
+const SESSION_REFRESH_THRESHOLD_MS = 1000 * 60 * 60 * 24 * 3;
+
 module.exports = async function handler(req, res) {
   const action = (req.query?.action || '').toLowerCase();
 
   if (req.method === 'GET') {
+    const rawToken = extractToken(req);
     const session = requireUser(req);
     if (!session) {
-      return res.status(401).json({ error: 'Authentication required' });
+      if (rawToken) {
+        clearSessionCookie(res);
+      }
+      return res.status(401).json({
+        authenticated: false,
+        hadSession: Boolean(rawToken),
+        errorCode: rawToken ? 'SESSION_EXPIRED' : 'AUTH_REQUIRED',
+        error: rawToken ? 'Session token is invalid or expired' : 'Authentication required'
+      });
     }
     const user = await getJson(`user:${session.email}`);
+    const displayName = user?.displayName || session.displayName || session.email.split('@')[0];
+    const pairCode = user?.pairCode || session.pairCode || '482910';
+    const remainingMs = session.exp ? Number(session.exp) - Date.now() : 0;
+    let activeToken = rawToken;
+    let expiresAt = session.exp || (Date.now() + SESSION_TTL_MS);
+
+    if (!session.exp || remainingMs < SESSION_REFRESH_THRESHOLD_MS || pairCode !== session.pairCode) {
+      expiresAt = Date.now() + SESSION_TTL_MS;
+      activeToken = signSession({
+        email: session.email,
+        displayName,
+        pairCode,
+        exp: expiresAt
+      });
+      setSessionCookie(res, activeToken, req);
+    }
+
     return res.status(200).json({
+      authenticated: true,
+      token: activeToken,
+      expiresAt,
       email: session.email,
-      displayName: user?.displayName || session.displayName || session.email.split('@')[0],
-      pairCode: user?.pairCode || session.pairCode || '482910'
+      displayName,
+      pairCode
     });
   }
 

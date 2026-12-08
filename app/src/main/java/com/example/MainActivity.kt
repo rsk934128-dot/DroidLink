@@ -108,6 +108,7 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.example.data.auth.onGoogleSignInClicked
 import com.example.data.auth.signOutFromGoogle
+import com.example.data.auth.verifyFirebaseSessionToken
 import com.example.data.remote.CloudDeviceRecord
 import com.example.data.remote.CloudRecordingLog
 import com.example.data.remote.CloudUiState
@@ -313,6 +314,9 @@ class MainActivity : ComponentActivity() {
 @Composable
 fun DroidLinkRoot(viewModel: DroidLinkViewModel = viewModel()) {
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val coroutineScope = rememberCoroutineScope()
+    val credentialManager = remember(context) { CredentialManager.create(context) }
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     var currentUser by remember { mutableStateOf(Firebase.auth.currentUser) }
 
@@ -328,6 +332,27 @@ fun DroidLinkRoot(viewModel: DroidLinkViewModel = viewModel()) {
         }
         Firebase.auth.addAuthStateListener(listener)
         onDispose { Firebase.auth.removeAuthStateListener(listener) }
+    }
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_START && Firebase.auth.currentUser != null) {
+                verifyFirebaseSessionToken(
+                    context = context,
+                    credentialManager = credentialManager,
+                    scope = coroutineScope,
+                    onSessionValid = {
+                        currentUser = Firebase.auth.currentUser
+                    },
+                    onSessionInvalid = {
+                        currentUser = null
+                        viewModel.signOutLocalAccount()
+                    }
+                )
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
     val user = currentUser
