@@ -2,6 +2,7 @@ package com.example
 
 import android.content.Context
 import android.content.Intent
+import android.os.Looper
 import androidx.test.core.app.ApplicationProvider
 import com.example.service.NotificationHelper
 import com.example.service.ServiceStateBus
@@ -9,7 +10,6 @@ import com.example.service.WebPortalService
 import com.example.ui.DroidLinkViewModel
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -18,6 +18,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
@@ -32,7 +33,7 @@ class ExampleRobolectricTest {
     }
 
     @Test
-    fun `offline gmail login updates session without crashing`() = runBlocking {
+    fun `offline gmail login updates session without crashing`() {
         val app = ApplicationProvider.getApplicationContext<DroidLinkApp>()
         val vm = DroidLinkViewModel(app)
         val resultDeferred = CompletableDeferred<Result<String>>()
@@ -47,11 +48,20 @@ class ExampleRobolectricTest {
             resultDeferred.complete(res)
         }
 
-        val outcome = withTimeout(5_000L) { resultDeferred.await() }
+        val deadline = System.currentTimeMillis() + 15_000L
+        val mainShadow = Shadows.shadowOf(Looper.getMainLooper())
+        while (!resultDeferred.isCompleted && System.currentTimeMillis() < deadline) {
+            mainShadow.idle()
+            Thread.sleep(25L)
+        }
+        mainShadow.idle()
+
+        assertTrue("Expected offline gmail login callback to complete within timeout", resultDeferred.isCompleted)
+        val outcome = runBlocking { resultDeferred.await() }
         assertTrue(outcome.isSuccess)
         assertEquals("tester@gmail.com", outcome.getOrNull())
 
-        val settings = app.repository.getSettings()
+        val settings = runBlocking { app.repository.getSettings() }
         assertEquals("tester@gmail.com", settings.loggedInAccountEmail)
     }
 
