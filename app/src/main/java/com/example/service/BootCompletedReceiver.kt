@@ -3,9 +3,12 @@ package com.example.service
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.util.Log
 import com.example.DroidLinkApp
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 
 class BootCompletedReceiver : BroadcastReceiver() {
@@ -24,30 +27,31 @@ class BootCompletedReceiver : BroadcastReceiver() {
         }
 
         val pendingResult = goAsync()
-        CoroutineScope(Dispatchers.IO).launch {
+        val handler = CoroutineExceptionHandler { _, err ->
+            Log.w("BootCompletedReceiver", "Unhandled receiver coroutine error", err)
+        }
+        CoroutineScope(SupervisorJob() + Dispatchers.IO + handler).launch {
             try {
-                val app = context.applicationContext as? DroidLinkApp ?: return@launch
+                val appCtx = context.applicationContext
+                val app = appCtx as? DroidLinkApp ?: return@launch
                 val settings = app.repository.getSettings()
+                ServiceStateBus.setKeepAlwaysOnCached(settings.keepAlwaysOn)
                 if (settings.autoRecordPhoneCalls) {
-                    app.phoneCallMonitor.startMonitoring()
+                    runCatching { app.phoneCallMonitor.startMonitoring() }
                 }
                 runCatching {
-                    EmiLockManager.evaluateAndEnforce(context.applicationContext)
+                    EmiLockManager.evaluateAndEnforce(appCtx)
                 }
                 runCatching {
-                    SimChangeMonitor.evaluate(context.applicationContext)
+                    SimChangeMonitor.evaluate(appCtx)
                 }
                 if (settings.keepAlwaysOn) {
-                    try {
-                        WebPortalService.start(context.applicationContext)
-                    } catch (_: Exception) {
-                        // Android 15+ may restrict starting certain FGS types directly from BOOT_COMPLETED;
-                        // surface a transparent tap-to-resume notification as fallback.
-                        NotificationHelper.showResumeHostNotification(context.applicationContext)
-                    }
+                    WebPortalService.start(appCtx, fromBackground = true)
                 }
+            } catch (t: Throwable) {
+                Log.w("BootCompletedReceiver", "Boot/restart task warning", t)
             } finally {
-                pendingResult.finish()
+                runCatching { pendingResult.finish() }
             }
         }
     }

@@ -10,6 +10,7 @@ import com.example.data.remote.CloudUiState
 import com.example.data.remote.FirebaseCloudRepository
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -23,6 +24,10 @@ class CloudSyncViewModel(
     private val cloudRepo: FirebaseCloudRepository,
     private val currentUserId: String
 ) : ViewModel() {
+
+    private val syncExceptionHandler = CoroutineExceptionHandler { _, err ->
+        Log.w(TAG, "Cloud sync coroutine error", err)
+    }
 
     val devicesState: StateFlow<CloudUiState<List<CloudDeviceRecord>>> =
         cloudRepo.observeDevices(currentUserId)
@@ -78,18 +83,20 @@ class CloudSyncViewModel(
         vercelUrl: String
     ) {
         if (deviceId.isBlank()) return
-        viewModelScope.launch {
-            val result = cloudRepo.upsertDevice(
-                deviceId = deviceId,
-                deviceName = deviceName,
-                deviceModel = deviceModel,
-                androidVersion = androidVersion,
-                online = online,
-                batteryPercent = batteryPercent,
-                accessibilityReady = accessibilityReady,
-                vercelUrl = vercelUrl
-            )
-            _lastSyncError.value = result.exceptionOrNull()?.localizedMessage
+        viewModelScope.launch(syncExceptionHandler) {
+            runCatching {
+                val result = cloudRepo.upsertDevice(
+                    deviceId = deviceId,
+                    deviceName = deviceName,
+                    deviceModel = deviceModel,
+                    androidVersion = androidVersion,
+                    online = online,
+                    batteryPercent = batteryPercent,
+                    accessibilityReady = accessibilityReady,
+                    vercelUrl = vercelUrl
+                )
+                _lastSyncError.value = result.exceptionOrNull()?.localizedMessage
+            }
         }
     }
 
@@ -99,18 +106,22 @@ class CloudSyncViewModel(
         deviceName: String
     ) {
         if (deviceId.isBlank() || recordings.isEmpty()) return
-        viewModelScope.launch {
-            recordings.take(25).forEach { rec ->
-                cloudRepo.upsertRecordingLog(rec, deviceId, deviceName)
+        viewModelScope.launch(syncExceptionHandler) {
+            runCatching {
+                recordings.take(25).forEach { rec ->
+                    cloudRepo.upsertRecordingLog(rec, deviceId, deviceName)
+                }
             }
         }
     }
 
     fun removeCloudDevice(deviceId: String) {
         if (deviceId.isBlank()) return
-        viewModelScope.launch {
-            val result = cloudRepo.deleteDevice(deviceId)
-            _lastSyncError.value = result.exceptionOrNull()?.localizedMessage
+        viewModelScope.launch(syncExceptionHandler) {
+            runCatching {
+                val result = cloudRepo.deleteDevice(deviceId)
+                _lastSyncError.value = result.exceptionOrNull()?.localizedMessage
+            }
         }
     }
 

@@ -13,6 +13,7 @@ import android.media.AudioDeviceInfo
 import android.media.AudioManager
 import android.media.MediaRecorder
 import android.os.Build
+import android.util.Log
 import android.util.Size
 import androidx.camera.core.Camera
 import androidx.camera.core.CameraSelector
@@ -27,6 +28,7 @@ import com.example.DroidLinkApp
 import com.example.data.model.CallMode
 import com.example.data.model.CallRecordingEntity
 import com.example.data.model.SyncStatus
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -293,7 +295,8 @@ class InlineMicController(private val app: DroidLinkApp) {
             return
         }
         try {
-            val am = app.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+            val am = app.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+                ?: throw IllegalStateException("AudioManager unavailable")
             audioManager = am
             previousAudioMode = am.mode
             am.mode = AudioManager.MODE_IN_COMMUNICATION
@@ -347,7 +350,7 @@ class InlineMicController(private val app: DroidLinkApp) {
     }
 
     private fun applyAudioRouting(useSpeaker: Boolean) {
-        val am = audioManager ?: (app.getSystemService(Context.AUDIO_SERVICE) as AudioManager)
+        val am = audioManager ?: (app.getSystemService(Context.AUDIO_SERVICE) as? AudioManager) ?: return
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             if (useSpeaker) {
                 val speakerDevice = am.availableCommunicationDevices.firstOrNull {
@@ -367,7 +370,11 @@ class InlineMicController(private val app: DroidLinkApp) {
 }
 
 class InlineCallRecorderController(private val app: DroidLinkApp) {
-    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val serviceScope = CoroutineScope(
+        SupervisorJob() + Dispatchers.IO + CoroutineExceptionHandler { _, err ->
+            Log.w("InlineCallRecorder", "Unhandled inline recorder error", err)
+        }
+    )
     private var recorder: MediaRecorder? = null
     private var timerJob: Job? = null
     private var activeEntityId: Long = -1L

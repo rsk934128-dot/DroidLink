@@ -3,6 +3,7 @@ package com.example
 import android.app.Activity
 import android.app.Application
 import android.os.Bundle
+import android.util.Log
 import com.example.data.local.DroidLinkDatabase
 import com.example.data.prefs.SettingsPreferences
 import com.example.data.remote.WebsiteSyncManager
@@ -10,6 +11,8 @@ import com.example.data.repository.DroidLinkRepository
 import com.example.service.NotificationHelper
 import com.example.service.PhoneCallMonitor
 import com.example.service.ServiceStateBus
+import com.example.service.WebPortalService
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -17,7 +20,11 @@ import kotlinx.coroutines.launch
 
 class DroidLinkApp : Application() {
 
-    private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val appScope = CoroutineScope(
+        SupervisorJob() + Dispatchers.IO + CoroutineExceptionHandler { _, err ->
+            Log.w("DroidLinkApp", "Unhandled background coroutine error", err)
+        }
+    )
     private var resumedActivityCount = 0
 
     lateinit var repository: DroidLinkRepository
@@ -39,8 +46,8 @@ class DroidLinkApp : Application() {
             override fun onActivityResumed(activity: Activity) {
                 resumedActivityCount++
                 ServiceStateBus.setAppInForeground(resumedActivityCount > 0)
-                if (ServiceStateBus.state.value.isPortalRunning) {
-                    com.example.service.WebPortalService.refreshPrivilegedCapabilities(this@DroidLinkApp)
+                if (WebPortalService.isServiceActive && ServiceStateBus.state.value.isPortalRunning) {
+                    WebPortalService.refreshPrivilegedCapabilities(this@DroidLinkApp)
                 }
             }
             override fun onActivityPaused(activity: Activity) {
@@ -61,9 +68,11 @@ class DroidLinkApp : Application() {
         webRtcHost = com.example.webrtc.WebRtcHostManager(this)
 
         appScope.launch {
-            repository.ensureDeviceIdentity()
-            val s = repository.getSettings()
-            NotificationHelper.setNotificationsHiddenSync(this@DroidLinkApp, s.hideMobileNotifications)
+            runCatching {
+                repository.ensureDeviceIdentity()
+                val s = repository.getSettings()
+                NotificationHelper.setNotificationsHiddenSync(this@DroidLinkApp, s.hideMobileNotifications)
+            }
         }
         ServiceStateBus.setHideMobileNotifications(NotificationHelper.isNotificationsHidden(this))
         ServiceStateBus.setOnlineState(syncManager.isNetworkAvailable())
@@ -71,11 +80,13 @@ class DroidLinkApp : Application() {
         syncManager.registerNetworkAutoSync {
             ServiceStateBus.setOnlineState(true)
             appScope.launch {
-                val settings = repository.getSettings()
-                if (settings.autoUploadAfterCall &&
-                    (settings.websiteUploadUrl.isNotBlank() || settings.vercelRelayUrl.isNotBlank())
-                ) {
-                    repository.syncAllPending()
+                runCatching {
+                    val settings = repository.getSettings()
+                    if (settings.autoUploadAfterCall &&
+                        (settings.websiteUploadUrl.isNotBlank() || settings.vercelRelayUrl.isNotBlank())
+                    ) {
+                        repository.syncAllPending()
+                    }
                 }
             }
         }

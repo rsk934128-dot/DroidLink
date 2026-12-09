@@ -10,8 +10,10 @@ import android.os.Handler
 import android.os.Looper
 import android.telephony.SubscriptionManager
 import androidx.core.content.ContextCompat
+import android.util.Log
 import com.example.DroidLinkApp
 import com.example.data.prefs.AppSettings
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -25,7 +27,11 @@ object SimChangeMonitor {
     private const val ACTION_SIM_STATE_CHANGED = "android.intent.action.SIM_STATE_CHANGED"
     private const val ALERT_COOLDOWN_MS = 45_000L
 
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val scope = CoroutineScope(
+        SupervisorJob() + Dispatchers.IO + CoroutineExceptionHandler { _, err ->
+            Log.w("SimChangeMonitor", "Unhandled SIM monitor error", err)
+        }
+    )
     private val evalMutex = Mutex()
 
     @Volatile

@@ -2072,6 +2072,7 @@
 
     function onPortalSignedIn(user) {
       sessionVerified = true;
+      disconnectSentOnUnload = false;
       lastSessionCheckAt = Date.now();
       if (user && user.token) {
         authToken = user.token;
@@ -2423,6 +2424,7 @@
       if (/Screen Monitor active/i.test(ev)) return 'স্ক্রিন মনিটর চালু আছে';
       if (/Remote Mic Exchange active|Remote Mic live/i.test(ev)) return 'রিমোট মাইক্রোফোন চালু আছে';
       if (/Camera streaming active/i.test(ev)) return 'রিমোট ক্যামেরা চালু আছে';
+      if (/Website closed|Website stream closed/i.test(ev)) return 'ওয়েবসাইট কেটে দেওয়ায় ক্যামেরা, মাইক্রোফোন ও স্ক্রিন শেয়ার স্বয়ংক্রিয়ভাবে বন্ধ হয়েছে।';
       if (/WebRTC screen connected/i.test(ev)) return 'WebRTC লাইভ স্ক্রিন সংযুক্ত';
       if (/WebRTC control connected/i.test(ev)) return 'রিমোট কন্ট্রোল সংযুক্ত';
       if (/WebRTC camera connected/i.test(ev)) return 'WebRTC রিমোট ক্যামেরা সংযুক্ত';
@@ -3291,11 +3293,11 @@
       }
     }
 
-    function closeAllWebRtc() {
-      closePeer('control', true);
-      closePeer('screen', true);
-      closePeer('camera', true);
-      closePeer('mic', true);
+    function closeAllWebRtc(notifyServer = true) {
+      closePeer('control', notifyServer);
+      closePeer('screen', notifyServer);
+      closePeer('camera', notifyServer);
+      closePeer('mic', notifyServer);
     }
 
     let lastAccessibilityReady = false;
@@ -5734,6 +5736,43 @@
         if (btn) btn.disabled = false;
       }
     }
+
+    let disconnectSentOnUnload = false;
+    function sendWebsiteDisconnectSignal() {
+      if (disconnectSentOnUnload || !sessionVerified) return;
+      disconnectSentOnUnload = true;
+      try { stopPortalTimers(); } catch (_e) {}
+      try {
+        const url = withToken('/api/session/disconnect');
+        if (navigator.sendBeacon) {
+          const blob = new Blob(['{}'], { type: 'application/json' });
+          navigator.sendBeacon(url, blob);
+        }
+        fetch('/api/session/disconnect', {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: authHeaders(),
+          body: '{}',
+          keepalive: true
+        }).catch(() => {});
+      } catch (_e) {}
+      try { closeAllWebRtc(false); } catch (_e) {}
+    }
+
+    window.addEventListener('pagehide', () => {
+      sendWebsiteDisconnectSignal();
+    });
+    window.addEventListener('beforeunload', () => {
+      sendWebsiteDisconnectSignal();
+    });
+    window.addEventListener('pageshow', (ev) => {
+      disconnectSentOnUnload = false;
+      if (ev && ev.persisted && sessionVerified) {
+        startPortalTimers();
+        ensureControlWebRtc();
+        refreshStatus();
+      }
+    });
 
     // Verify current browser session token (HttpOnly cookie / in-memory Bearer) on app load and tab return
     verifySessionTokenOnLoad({ quietIfMissing: true });

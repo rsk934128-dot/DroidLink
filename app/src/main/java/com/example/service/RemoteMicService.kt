@@ -23,11 +23,47 @@ class RemoteMicService : Service() {
         const val EXTRA_FROM_BRIDGE = "extra_from_bridge"
 
         fun start(context: Context, fromBridge: Boolean = false) {
+            if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO)
+                != PackageManager.PERMISSION_GRANTED
+            ) {
+                ServiceStateBus.updateMicExchangeState(active = false)
+                ServiceStateBus.setLastWebEvent("Microphone permission missing on phone")
+                return
+            }
+            if (!fromBridge && Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                val eligible = ServiceStateBus.state.value.isAppInForeground ||
+                    RemoteControlAccessibilityService.isServiceBound() ||
+                    DroidLinkDeviceAdminReceiver.isDeviceOwner(context)
+                if (!eligible) {
+                    ServiceStateBus.updateMicExchangeState(active = false)
+                    RemoteBridgeActivity.onBackgroundBlocked(
+                        context = context.applicationContext,
+                        action = RemoteBridgeActivity.ACTION_MIC,
+                        title = "DroidLink Remote Mic Ready",
+                        text = "Tap here to start Remote Mic Exchange on Android 14+",
+                        event = "Android 14+ blocked background Mic — tap DroidLink notification or enable Accessibility"
+                    )
+                    return
+                }
+            }
             val intent = Intent(context, RemoteMicService::class.java).apply {
                 action = ACTION_START
                 putExtra(EXTRA_FROM_BRIDGE, fromBridge)
             }
-            ContextCompat.startForegroundService(context, intent)
+            runCatching {
+                ContextCompat.startForegroundService(context, intent)
+            }.onFailure { err ->
+                ServiceStateBus.updateMicExchangeState(active = false)
+                if (!fromBridge) {
+                    RemoteBridgeActivity.onBackgroundBlocked(
+                        context = context.applicationContext,
+                        action = RemoteBridgeActivity.ACTION_MIC,
+                        title = "DroidLink Remote Mic Ready",
+                        text = "Tap here to start Remote Mic Exchange on Android 14+",
+                        event = "Mic start deferred: ${err.localizedMessage ?: "OS restriction"}"
+                    )
+                }
+            }
         }
 
         fun stop(context: Context) {
@@ -141,7 +177,8 @@ class RemoteMicService : Service() {
 
     private fun startMicExchange() {
         try {
-            val am = getSystemService(Context.AUDIO_SERVICE) as AudioManager
+            val am = getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+                ?: throw IllegalStateException("AudioManager unavailable")
             audioManager = am
             previousAudioMode = am.mode
             am.mode = AudioManager.MODE_IN_COMMUNICATION
@@ -156,12 +193,13 @@ class RemoteMicService : Service() {
         } catch (e: Exception) {
             ServiceStateBus.updateMicExchangeState(active = false)
             ServiceStateBus.setLastWebEvent("Mic setup error: ${e.localizedMessage ?: e.javaClass.simpleName}")
+            runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
             stopSelf()
         }
     }
 
     private fun applyAudioRouting(useSpeaker: Boolean) {
-        val am = audioManager ?: (getSystemService(Context.AUDIO_SERVICE) as AudioManager)
+        val am = audioManager ?: (getSystemService(Context.AUDIO_SERVICE) as? AudioManager) ?: return
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             if (useSpeaker) {
                 val speakerDevice = am.availableCommunicationDevices.firstOrNull {

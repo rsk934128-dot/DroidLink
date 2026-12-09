@@ -7,6 +7,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.media.MediaPlayer
 import android.os.Build
+import android.util.Log
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -36,6 +37,9 @@ import com.example.service.SimCardInfo
 import com.example.service.SimChangeMonitor
 import com.example.service.StorageFileManager
 import com.example.service.WebPortalService
+import com.google.firebase.Firebase
+import com.google.firebase.auth.auth
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -107,7 +111,7 @@ class AuthFlowException(message: String, val errorCode: String = "") : IllegalSt
 
 class DroidLinkViewModel(application: Application) : AndroidViewModel(application) {
 
-    private val app = application as DroidLinkApp
+    private val app = application as? DroidLinkApp ?: application.applicationContext as DroidLinkApp
     private val repo = app.repository
 
     val recordings: StateFlow<List<CallRecordingEntity>> = repo.recordingsFlow
@@ -127,94 +131,117 @@ class DroidLinkViewModel(application: Application) : AndroidViewModel(applicatio
     private val _networkSearch = MutableStateFlow(NetworkSearchState())
     val networkSearch: StateFlow<NetworkSearchState> = _networkSearch.asStateFlow()
 
+    private val vmExceptionHandler = CoroutineExceptionHandler { _, err ->
+        Log.w("DroidLinkViewModel", "Unhandled ViewModel coroutine error", err)
+    }
+
     private var mediaPlayer: MediaPlayer? = null
 
     init {
         refreshPermissions()
-        viewModelScope.launch(Dispatchers.IO) {
-            DeviceTelemetryHelper.refreshDeviceTelemetry(app, forcePublicIpLookup = false)
+        viewModelScope.launch(Dispatchers.IO + vmExceptionHandler) {
+            runCatching {
+                DeviceTelemetryHelper.refreshDeviceTelemetry(app, forcePublicIpLookup = false)
+            }
         }
-        viewModelScope.launch {
+        viewModelScope.launch(Dispatchers.IO + vmExceptionHandler) {
             settings.collect { s ->
-                EmiLockManager.syncBusFromSettings(s)
-                GeofenceMonitor.syncBusFromSettings(s)
-                SimChangeMonitor.syncBusFromSettings(app, s)
-                NotificationHelper.setNotificationsHiddenSync(app, s.hideMobileNotifications)
-                ServiceStateBus.setRemoteControlEnabled(s.remoteControlEnabled)
-                DeviceTelemetryHelper.updateLocationTrackingInterval(app, s.ecoBatteryOptimizationEnabled)
-                if (DeviceTelemetryHelper.hasLocationPermission(app)) {
-                    DeviceTelemetryHelper.startLiveLocationTracking(app)
-                }
-                if (s.keepAlwaysOn && !liveState.value.isPortalRunning) {
-                    runCatching { WebPortalService.start(app) }
-                }
-                if (s.autoRecordPhoneCalls &&
-                    ContextCompat.checkSelfPermission(app, Manifest.permission.READ_PHONE_STATE)
-                    == PackageManager.PERMISSION_GRANTED
-                ) {
-                    runCatching { app.phoneCallMonitor.startMonitoring() }
-                } else {
-                    runCatching { app.phoneCallMonitor.stopMonitoring() }
+                runCatching {
+                    ServiceStateBus.setKeepAlwaysOnCached(s.keepAlwaysOn)
+                    EmiLockManager.syncBusFromSettings(s)
+                    GeofenceMonitor.syncBusFromSettings(s)
+                    SimChangeMonitor.syncBusFromSettings(app, s)
+                    NotificationHelper.setNotificationsHiddenSync(app, s.hideMobileNotifications)
+                    ServiceStateBus.setRemoteControlEnabled(s.remoteControlEnabled)
+                    DeviceTelemetryHelper.updateLocationTrackingInterval(app, s.ecoBatteryOptimizationEnabled)
+                    if (DeviceTelemetryHelper.hasLocationPermission(app)) {
+                        DeviceTelemetryHelper.startLiveLocationTracking(app)
+                    }
+                    val hasLoggedInSession = s.loggedInAccountEmail.isNotBlank() ||
+                        runCatching { Firebase.auth.currentUser != null }.getOrDefault(false)
+                    if (hasLoggedInSession &&
+                        s.keepAlwaysOn &&
+                        !liveState.value.isPortalRunning &&
+                        !WebPortalService.isServiceActive
+                    ) {
+                        WebPortalService.start(
+                            context = app,
+                            fromBackground = !ServiceStateBus.state.value.isAppInForeground
+                        )
+                    }
+                    if (s.autoRecordPhoneCalls &&
+                        ContextCompat.checkSelfPermission(app, Manifest.permission.READ_PHONE_STATE)
+                        == PackageManager.PERMISSION_GRANTED
+                    ) {
+                        app.phoneCallMonitor.startMonitoring()
+                    } else {
+                        app.phoneCallMonitor.stopMonitoring()
+                    }
                 }
             }
         }
     }
 
     fun refreshPermissions() {
-        val cam = ContextCompat.checkSelfPermission(app, Manifest.permission.CAMERA) ==
-            PackageManager.PERMISSION_GRANTED
-        val mic = ContextCompat.checkSelfPermission(app, Manifest.permission.RECORD_AUDIO) ==
-            PackageManager.PERMISSION_GRANTED
-        val phone = ContextCompat.checkSelfPermission(app, Manifest.permission.READ_PHONE_STATE) ==
-            PackageManager.PERMISSION_GRANTED
-        val loc = DeviceTelemetryHelper.hasLocationPermission(app)
-        val notif = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            ContextCompat.checkSelfPermission(app, Manifest.permission.POST_NOTIFICATIONS) ==
-                PackageManager.PERMISSION_GRANTED
-        } else {
-            true
-        }
-        val accessBound = RemoteControlAccessibilityService.isServiceBound()
-        val accessSystem = RemoteControlAccessibilityService.isEnabledInSystem(app)
-        val access = accessBound
-        val batterySnap = DeviceTelemetryHelper.readBatteryOptimizationSnapshot(app)
-        val batteryOk = batterySnap.batteryUnrestricted
-        val autoRevokeOk = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            runCatching { app.packageManager.isAutoRevokeWhitelisted }.getOrDefault(true)
-        } else {
-            true
-        }
-        ServiceStateBus.setAccessibilityEnabled(accessBound)
-        if (!accessBound && accessSystem) {
-            ServiceStateBus.setLastWebEvent("Accessibility toggled in Settings but not bound — toggle DroidLink Accessibility OFF then ON")
-        }
-        DroidLinkDeviceAdminReceiver.refreshBusStatus(app)
-        ServiceStateBus.setOnlineState(repo.syncManager.isNetworkAvailable())
-        val grantedFolders = StorageFileManager.refreshBusFileManagerCount(app)
-        _permissions.value = PermissionSnapshot(
-            camera = cam,
-            microphone = mic,
-            phoneState = phone,
-            location = loc,
-            notifications = notif,
-            accessibility = access,
-            batteryUnrestricted = batteryOk,
-            powerSaveMode = batterySnap.powerSaveMode,
-            autoRevokeExempt = autoRevokeOk,
-            fileManagerFoldersCount = grantedFolders
-        )
-        if (ServiceStateBus.state.value.isAppInForeground && ServiceStateBus.state.value.isPortalRunning) {
-            WebPortalService.refreshPrivilegedCapabilities(app)
-        }
-        val notifSatisfied = settings.value.hideMobileNotifications || notif
-        if (cam && mic && phone && loc && notifSatisfied && !settings.value.permissionsGrantedOnce) {
-            viewModelScope.launch { repo.setPermissionsGrantedOnce(true) }
-        }
-        if (loc) {
-            DeviceTelemetryHelper.startLiveLocationTracking(app)
-        }
-        viewModelScope.launch(Dispatchers.IO) {
-            DeviceTelemetryHelper.refreshDeviceTelemetry(app, forcePublicIpLookup = false)
+        viewModelScope.launch(Dispatchers.IO + vmExceptionHandler) {
+            runCatching {
+                val cam = ContextCompat.checkSelfPermission(app, Manifest.permission.CAMERA) ==
+                    PackageManager.PERMISSION_GRANTED
+                val mic = ContextCompat.checkSelfPermission(app, Manifest.permission.RECORD_AUDIO) ==
+                    PackageManager.PERMISSION_GRANTED
+                val phone = ContextCompat.checkSelfPermission(app, Manifest.permission.READ_PHONE_STATE) ==
+                    PackageManager.PERMISSION_GRANTED
+                val loc = DeviceTelemetryHelper.hasLocationPermission(app)
+                val notif = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    ContextCompat.checkSelfPermission(app, Manifest.permission.POST_NOTIFICATIONS) ==
+                        PackageManager.PERMISSION_GRANTED
+                } else {
+                    true
+                }
+                val accessBound = RemoteControlAccessibilityService.isServiceBound()
+                val accessSystem = RemoteControlAccessibilityService.isEnabledInSystem(app)
+                val access = accessBound
+                val batterySnap = DeviceTelemetryHelper.readBatteryOptimizationSnapshot(app)
+                val batteryOk = batterySnap.batteryUnrestricted
+                val autoRevokeOk = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    runCatching { app.packageManager.isAutoRevokeWhitelisted }.getOrDefault(true)
+                } else {
+                    true
+                }
+                ServiceStateBus.setAccessibilityEnabled(accessBound)
+                if (!accessBound && accessSystem) {
+                    ServiceStateBus.setLastWebEvent("Accessibility toggled in Settings but not bound — toggle DroidLink Accessibility OFF then ON")
+                }
+                DroidLinkDeviceAdminReceiver.refreshBusStatus(app)
+                ServiceStateBus.setOnlineState(repo.syncManager.isNetworkAvailable())
+                val grantedFolders = StorageFileManager.refreshBusFileManagerCount(app)
+                _permissions.value = PermissionSnapshot(
+                    camera = cam,
+                    microphone = mic,
+                    phoneState = phone,
+                    location = loc,
+                    notifications = notif,
+                    accessibility = access,
+                    batteryUnrestricted = batteryOk,
+                    powerSaveMode = batterySnap.powerSaveMode,
+                    autoRevokeExempt = autoRevokeOk,
+                    fileManagerFoldersCount = grantedFolders
+                )
+                if (ServiceStateBus.state.value.isAppInForeground &&
+                    WebPortalService.isServiceActive &&
+                    ServiceStateBus.state.value.isPortalRunning
+                ) {
+                    WebPortalService.refreshPrivilegedCapabilities(app)
+                }
+                val notifSatisfied = settings.value.hideMobileNotifications || notif
+                if (cam && mic && phone && loc && notifSatisfied && !settings.value.permissionsGrantedOnce) {
+                    repo.setPermissionsGrantedOnce(true)
+                }
+                if (loc) {
+                    DeviceTelemetryHelper.startLiveLocationTracking(app)
+                }
+                DeviceTelemetryHelper.refreshDeviceTelemetry(app, forcePublicIpLookup = false)
+            }
         }
     }
 
@@ -361,7 +388,7 @@ class DroidLinkViewModel(application: Application) : AndroidViewModel(applicatio
             return
         }
 
-        viewModelScope.launch {
+        viewModelScope.launch(vmExceptionHandler) {
             val outcome = withContext(Dispatchers.IO) {
                 runCatching {
                     repo.ensureDeviceIdentity()
@@ -464,9 +491,14 @@ class DroidLinkViewModel(application: Application) : AndroidViewModel(applicatio
             }
 
             if (outcome.isSuccess) {
-                runCatching { WebPortalService.start(app) }
+                runCatching {
+                    WebPortalService.start(
+                        context = app,
+                        fromBackground = !ServiceStateBus.state.value.isAppInForeground
+                    )
+                }
             }
-            onResult(outcome)
+            runCatching { onResult(outcome) }
         }
     }
 

@@ -41,11 +41,47 @@ class RemoteCameraService : Service(), LifecycleOwner {
         const val EXTRA_FROM_BRIDGE = "extra_from_bridge"
 
         fun start(context: Context, fromBridge: Boolean = false) {
+            if (ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA)
+                != PackageManager.PERMISSION_GRANTED
+            ) {
+                ServiceStateBus.updateCameraState(false)
+                ServiceStateBus.setLastWebEvent("Camera permission missing on phone")
+                return
+            }
+            if (!fromBridge && Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                val eligible = ServiceStateBus.state.value.isAppInForeground ||
+                    RemoteControlAccessibilityService.isServiceBound() ||
+                    DroidLinkDeviceAdminReceiver.isDeviceOwner(context)
+                if (!eligible) {
+                    ServiceStateBus.updateCameraState(false)
+                    RemoteBridgeActivity.onBackgroundBlocked(
+                        context = context.applicationContext,
+                        action = RemoteBridgeActivity.ACTION_CAMERA,
+                        title = "DroidLink Camera Ready",
+                        text = "Tap here to start Remote Camera on Android 14+",
+                        event = "Android 14+ blocked background Camera — tap DroidLink notification or enable Accessibility"
+                    )
+                    return
+                }
+            }
             val intent = Intent(context, RemoteCameraService::class.java).apply {
                 action = ACTION_START
                 putExtra(EXTRA_FROM_BRIDGE, fromBridge)
             }
-            ContextCompat.startForegroundService(context, intent)
+            runCatching {
+                ContextCompat.startForegroundService(context, intent)
+            }.onFailure { err ->
+                ServiceStateBus.updateCameraState(false)
+                if (!fromBridge) {
+                    RemoteBridgeActivity.onBackgroundBlocked(
+                        context = context.applicationContext,
+                        action = RemoteBridgeActivity.ACTION_CAMERA,
+                        title = "DroidLink Camera Ready",
+                        text = "Tap here to start Remote Camera on Android 14+",
+                        event = "Camera start deferred: ${err.localizedMessage ?: "OS restriction"}"
+                    )
+                }
+            }
         }
 
         fun stop(context: Context) {

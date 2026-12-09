@@ -933,8 +933,8 @@ fun DashboardScreen(
                                 }
                                 FilledTonalButton(
                                     onClick = {
-                                        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                                        cm.setPrimaryClip(ClipData.newPlainText("DroidLink URL", liveState.portalUrl))
+                                        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                        cm?.setPrimaryClip(ClipData.newPlainText("DroidLink URL", liveState.portalUrl))
                                         onCopiedMessage("URL copied: ${liveState.portalUrl}")
                                     },
                                     modifier = Modifier

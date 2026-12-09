@@ -2,14 +2,22 @@ package com.example.service
 
 import android.content.Context
 import android.location.Location
+import android.util.Log
 import com.example.DroidLinkApp
 import com.example.data.prefs.AppSettings
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 
 object GeofenceMonitor {
     private const val ALERT_COOLDOWN_MS = 60_000L
+    private val scope = CoroutineScope(
+        SupervisorJob() + Dispatchers.IO + CoroutineExceptionHandler { _, err ->
+            Log.w("GeofenceMonitor", "Unhandled geofence error", err)
+        }
+    )
 
     @Volatile
     private var lastInsideState: Boolean? = null
@@ -33,7 +41,7 @@ object GeofenceMonitor {
 
     fun evaluateAsync(context: Context, lat: Double?, lon: Double?) {
         if (lat == null || lon == null) return
-        CoroutineScope(Dispatchers.IO).launch {
+        scope.launch {
             runCatching { evaluate(context, lat, lon) }
         }
     }

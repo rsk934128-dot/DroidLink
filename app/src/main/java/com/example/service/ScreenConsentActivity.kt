@@ -97,7 +97,13 @@ class ScreenConsentActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         armOnly = intent?.getBooleanExtra(EXTRA_ARM_ONLY, false) == true
         NotificationHelper.cancelRemoteActionNotification(applicationContext)
-        val manager = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
-        screenCaptureLauncher.launch(manager.createScreenCaptureIntent())
+        val manager = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as? MediaProjectionManager
+        if (manager == null) {
+            ServiceStateBus.setLastWebEvent("Screen capture unavailable on device")
+            finish()
+            return
+        }
+        runCatching { screenCaptureLauncher.launch(manager.createScreenCaptureIntent()) }
+            .onFailure { finish() }
     }
 }

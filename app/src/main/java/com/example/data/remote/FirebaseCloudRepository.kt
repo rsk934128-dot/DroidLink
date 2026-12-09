@@ -21,7 +21,7 @@ import kotlinx.coroutines.tasks.await
 
 class FirebaseCloudRepository(
     private val db: FirebaseFirestore,
-    private val auth: FirebaseAuth = Firebase.auth
+    private val auth: FirebaseAuth? = runCatching { Firebase.auth }.getOrNull()
 ) {
     constructor(context: Context) : this(
         FirebaseFirestore.getInstance(
@@ -30,7 +30,7 @@ class FirebaseCloudRepository(
     )
 
     private fun requireUserId(): String {
-        return auth.currentUser?.uid
+        return auth?.currentUser?.uid
             ?: throw IllegalStateException("User must be signed in with Google before accessing Firestore.")
     }
 
@@ -58,7 +58,7 @@ class FirebaseCloudRepository(
                         .firstOrNull()
                     if (firestoreError == null && error is CancellationException) throw error
                     val exceptionToLog = firestoreError ?: (error as? Exception)
-                    if (exceptionToLog != null && auth.currentUser?.uid == uid) {
+                    if (exceptionToLog != null && auth?.currentUser?.uid == uid) {
                         handleFirestoreError(exceptionToLog, OperationType.LIST, path)
                     }
                     throw error
@@ -85,7 +85,7 @@ class FirebaseCloudRepository(
                         .firstOrNull()
                     if (firestoreError == null && error is CancellationException) throw error
                     val exceptionToLog = firestoreError ?: (error as? Exception)
-                    if (exceptionToLog != null && auth.currentUser?.uid == uid) {
+                    if (exceptionToLog != null && auth?.currentUser?.uid == uid) {
                         handleFirestoreError(exceptionToLog, OperationType.LIST, path)
                     }
                     throw error
@@ -104,7 +104,7 @@ class FirebaseCloudRepository(
         vercelUrl: String
     ): Result<Unit> {
         val safeId = sanitizeDocId(deviceId, "dl")
-        var docPath = "users/${auth.currentUser?.uid ?: "unauthenticated"}/devices/$safeId"
+        var docPath = "users/${auth?.currentUser?.uid ?: "unauthenticated"}/devices/$safeId"
         return try {
             val uid = requireUserId()
             val docRef = db.collection("users").document(uid).collection("devices").document(safeId)
@@ -160,7 +160,7 @@ class FirebaseCloudRepository(
     ): Result<Unit> {
         val safeRecId = sanitizeDocId("rec_${recording.id}", "rec")
         val safeDevId = sanitizeDocId(deviceId, "dl")
-        var docPath = "users/${auth.currentUser?.uid ?: "unauthenticated"}/recordings/$safeRecId"
+        var docPath = "users/${auth?.currentUser?.uid ?: "unauthenticated"}/recordings/$safeRecId"
         return try {
             val uid = requireUserId()
             val docRef = db.collection("users").document(uid).collection("recordings").document(safeRecId)
@@ -218,7 +218,7 @@ class FirebaseCloudRepository(
 
     suspend fun deleteDevice(deviceId: String): Result<Unit> {
         val safeId = sanitizeDocId(deviceId, "dl")
-        var docPath = "users/${auth.currentUser?.uid ?: "unauthenticated"}/devices/$safeId"
+        var docPath = "users/${auth?.currentUser?.uid ?: "unauthenticated"}/devices/$safeId"
         return try {
             val uid = requireUserId()
             val docRef = db.collection("users").document(uid).collection("devices").document(safeId)
@@ -235,7 +235,7 @@ class FirebaseCloudRepository(
 
     suspend fun deleteRecordingLog(recordingId: String): Result<Unit> {
         val safeId = sanitizeDocId(recordingId, "rec")
-        var docPath = "users/${auth.currentUser?.uid ?: "unauthenticated"}/recordings/$safeId"
+        var docPath = "users/${auth?.currentUser?.uid ?: "unauthenticated"}/recordings/$safeId"
         return try {
             val uid = requireUserId()
             val docRef = db.collection("users").document(uid).collection("recordings").document(safeId)

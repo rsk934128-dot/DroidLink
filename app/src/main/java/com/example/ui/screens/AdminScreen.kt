@@ -876,8 +876,8 @@ fun AdminScreen(
                             )
                             OutlinedButton(
                                 onClick = {
-                                    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                                    cm.setPrimaryClip(ClipData.newPlainText("DroidLink Device Owner", provisionCmd))
+                                    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                    cm?.setPrimaryClip(ClipData.newPlainText("DroidLink Device Owner", provisionCmd))
                                     onCopiedMessage("Copied: $provisionCmd")
                                 },
                                 modifier = Modifier
@@ -949,8 +949,8 @@ fun AdminScreen(
                         }
                         OutlinedButton(
                             onClick = {
-                                val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                                cm.setPrimaryClip(ClipData.newPlainText("Enterprise Provisioning JSON", enterpriseQrJson))
+                                val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                cm?.setPrimaryClip(ClipData.newPlainText("Enterprise Provisioning JSON", enterpriseQrJson))
                                 onCopiedMessage("Enterprise QR JSON copied")
                             },
                             modifier = Modifier

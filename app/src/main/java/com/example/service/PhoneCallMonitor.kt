@@ -8,8 +8,10 @@ import android.telephony.PhoneStateListener
 import android.telephony.TelephonyCallback
 import android.telephony.TelephonyManager
 import androidx.core.content.ContextCompat
+import android.util.Log
 import com.example.data.model.CallMode
 import com.example.data.repository.DroidLinkRepository
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -19,7 +21,11 @@ class PhoneCallMonitor(
     private val context: Context,
     private val repository: DroidLinkRepository
 ) {
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+    private val scope = CoroutineScope(
+        SupervisorJob() + Dispatchers.Main + CoroutineExceptionHandler { _, err ->
+            Log.w("PhoneCallMonitor", "Unhandled call monitor error", err)
+        }
+    )
     private val telephonyManager = context.getSystemService(Context.TELEPHONY_SERVICE) as? TelephonyManager
 
     private var telephonyCallback: Any? = null
@@ -84,29 +90,31 @@ class PhoneCallMonitor(
 
     private fun handleCallState(state: Int, phoneNumber: String) {
         scope.launch {
-            val settings = repository.getSettings()
-            if (!settings.autoRecordPhoneCalls) return@launch
-            val hasAudioPerm = ContextCompat.checkSelfPermission(
-                context,
-                Manifest.permission.RECORD_AUDIO
-            ) == PackageManager.PERMISSION_GRANTED
+            runCatching {
+                val settings = repository.getSettings()
+                if (!settings.autoRecordPhoneCalls) return@launch
+                val hasAudioPerm = ContextCompat.checkSelfPermission(
+                    context,
+                    Manifest.permission.RECORD_AUDIO
+                ) == PackageManager.PERMISSION_GRANTED
 
-            when (state) {
-                TelephonyManager.CALL_STATE_OFFHOOK -> {
-                    if (hasAudioPerm && !ServiceStateBus.state.value.isCallRecording) {
-                        activeCallStartedByMonitor = true
-                        RemoteBridgeActivity.launchViaBridgeOrDirect(
-                            context = context,
-                            action = RemoteBridgeActivity.ACTION_RECORDING,
-                            callMode = CallMode.OFFLINE_GSM.name,
-                            phoneNumber = phoneNumber
-                        )
+                when (state) {
+                    TelephonyManager.CALL_STATE_OFFHOOK -> {
+                        if (hasAudioPerm && !ServiceStateBus.state.value.isCallRecording) {
+                            activeCallStartedByMonitor = true
+                            RemoteBridgeActivity.launchViaBridgeOrDirect(
+                                context = context,
+                                action = RemoteBridgeActivity.ACTION_RECORDING,
+                                callMode = CallMode.OFFLINE_GSM.name,
+                                phoneNumber = phoneNumber
+                            )
+                        }
                     }
-                }
-                TelephonyManager.CALL_STATE_IDLE -> {
-                    if (activeCallStartedByMonitor && ServiceStateBus.state.value.isCallRecording) {
-                        activeCallStartedByMonitor = false
-                        CallRecorderService.stop(context)
+                    TelephonyManager.CALL_STATE_IDLE -> {
+                        if (activeCallStartedByMonitor && ServiceStateBus.state.value.isCallRecording) {
+                            activeCallStartedByMonitor = false
+                            CallRecorderService.stop(context)
+                        }
                     }
                 }
             }

@@ -116,7 +116,9 @@ fun AuthScreen(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val focusManager = LocalFocusManager.current
-    val credentialManager = remember(context) { CredentialManager.create(context) }
+    val credentialManager = remember(context) {
+        runCatching { CredentialManager.create(context) }.getOrNull()
+    }
 
     var isRegisterMode by remember { mutableStateOf(false) }
     var emailInput by remember { mutableStateOf(savedEmail) }
@@ -126,8 +128,16 @@ fun AuthScreen(
 
     var isSubmittingCreds by remember { mutableStateOf(false) }
     var isGoogleLoading by remember { mutableStateOf(false) }
+    var authCompleted by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
     var errorCode by remember { mutableStateOf("") }
+
+    fun completeAuthOnce() {
+        if (!authCompleted) {
+            authCompleted = true
+            onAuthSuccess()
+        }
+    }
 
     LaunchedEffect(savedEmail) {
         if (emailInput.isBlank() && savedEmail.isNotBlank()) {
@@ -145,7 +155,11 @@ fun AuthScreen(
         attemptAutoSignIn(
             context = context,
             credentialManager = credentialManager,
-            onAuthSuccess = onAuthSuccess,
+            onAuthSuccess = {
+                if (!isSubmittingCreds && !isGoogleLoading) {
+                    completeAuthOnce()
+                }
+            },
             onUnauthenticated = {},
             scope = scope
         )
@@ -166,7 +180,7 @@ fun AuthScreen(
         ) { result ->
             isSubmittingCreds = false
             result.onSuccess {
-                onAuthSuccess()
+                completeAuthOnce()
             }.onFailure { err ->
                 val flowEx = err as? AuthFlowException
                 errorCode = flowEx?.errorCode.orEmpty()
@@ -712,7 +726,7 @@ fun AuthScreen(
                                 credentialManager = credentialManager,
                                 onAuthSuccess = {
                                     isGoogleLoading = false
-                                    onAuthSuccess()
+                                    completeAuthOnce()
                                 },
                                 onAuthError = { msg ->
                                     isGoogleLoading = false

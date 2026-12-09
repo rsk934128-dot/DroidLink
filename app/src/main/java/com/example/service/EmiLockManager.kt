@@ -2,16 +2,24 @@ package com.example.service
 
 import android.content.Context
 import android.content.Intent
+import android.util.Log
 import com.example.DroidLinkApp
 import com.example.data.prefs.AppSettings
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
 object EmiLockManager {
+    private val scope = CoroutineScope(
+        SupervisorJob() + Dispatchers.IO + CoroutineExceptionHandler { _, err ->
+            Log.w("EmiLockManager", "Unhandled EMI lock error", err)
+        }
+    )
 
     private val dateFormat = SimpleDateFormat("yyyy-MM-dd", Locale.US).apply {
         isLenient = false
@@ -145,7 +153,7 @@ object EmiLockManager {
     }
 
     fun triggerEvaluateAsync(context: Context) {
-        CoroutineScope(Dispatchers.IO).launch {
+        scope.launch {
             runCatching { evaluateAndEnforce(context) }
         }
     }

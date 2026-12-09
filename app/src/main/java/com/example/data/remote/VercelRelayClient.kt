@@ -8,6 +8,7 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.BatteryManager
 import android.os.Build
+import android.util.Log
 import androidx.core.content.ContextCompat
 import com.example.data.model.CallMode
 import com.example.data.repository.DroidLinkRepository
@@ -22,6 +23,7 @@ import com.example.service.RemoteBridgeActivity
 import com.example.service.RemoteCameraService
 import com.example.service.RemoteControlAccessibilityService
 import com.example.service.RemoteMicService
+import com.example.service.RemoteSessionWatchdog
 import com.example.service.RemoteVolumeManager
 import com.example.service.ScreenConsentActivity
 import com.example.service.ScreenMonitorService
@@ -30,6 +32,7 @@ import com.example.service.SimChangeMonitor
 import com.example.service.StorageFileManager
 import com.example.service.WebPortalService
 import com.example.webrtc.WebRtcHostManager
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -52,7 +55,11 @@ class VercelRelayClient(
     private val repository: DroidLinkRepository,
     private val webRtcHost: WebRtcHostManager
 ) {
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val scope = CoroutineScope(
+        SupervisorJob() + Dispatchers.IO + CoroutineExceptionHandler { _, err ->
+            Log.w("VercelRelayClient", "Unhandled relay coroutine error", err)
+        }
+    )
     private val client: OkHttpClient
         get() = CloudHttpClient.fallbackDohClient
 
@@ -229,6 +236,20 @@ class VercelRelayClient(
                                 val cmd = cmds.optJSONObject(i) ?: continue
                                 dispatchCommand(baseUrl, email, pin, deviceId, cmd)
                             }
+                            val viewerExplicitlyInactive = when {
+                                json == null -> false
+                                json.has("viewerActive") && !json.optBoolean("viewerActive", true) -> true
+                                json.has("websiteActive") && !json.optBoolean("websiteActive", true) -> true
+                                json.has("hasActiveViewer") && !json.optBoolean("hasActiveViewer", true) -> true
+                                json.has("activeViewers") && json.optInt("activeViewers", 1) <= 0 -> true
+                                else -> false
+                            }
+                            if (viewerExplicitlyInactive && RemoteSessionWatchdog.hasActiveRemoteMedia()) {
+                                RemoteSessionWatchdog.onExplicitDisconnect(
+                                    context,
+                                    "Website closed — camera & mic stopped automatically"
+                                )
+                            }
                         } else {
                             val errMsg = json?.optString("error").orEmpty().ifBlank { "HTTP ${resp.code}" }
                             ServiceStateBus.updateVercelRelayState(false, baseUrl, errMsg)
@@ -330,7 +351,23 @@ class VercelRelayClient(
 
             "webrtc_close" -> {
                 val ch = cmd.optString("channel", "")
-                if (ch.isNotBlank()) webRtcHost.closeChannel(ch) else webRtcHost.closeAll()
+                if (ch.isNotBlank()) {
+                    webRtcHost.closeChannel(ch)
+                    RemoteSessionWatchdog.onWebRtcChannelDisconnected(context, ch, "", permanent = true)
+                } else {
+                    RemoteSessionWatchdog.onExplicitDisconnect(
+                        context,
+                        "Website closed — camera & mic stopped automatically"
+                    )
+                }
+            }
+
+            "viewer_disconnect", "website_closed", "session_disconnect", "viewer_closed" -> {
+                RemoteSessionWatchdog.onExplicitDisconnect(
+                    context,
+                    "Website closed — camera & mic stopped automatically"
+                )
+                wakeNow()
             }
 
             "camera_start" -> {
@@ -389,6 +426,7 @@ class VercelRelayClient(
                 if (hasPerm(Manifest.permission.RECORD_AUDIO)) {
                     val modeStr = cmd.optString("mode", CallMode.ONLINE_VOIP.name)
                     val mode = runCatching { CallMode.valueOf(modeStr) }.getOrDefault(CallMode.ONLINE_VOIP)
+                    RemoteSessionWatchdog.markWebRecordingStarted()
                     RemoteBridgeActivity.launchViaBridgeOrDirect(
                         context = context,
                         action = RemoteBridgeActivity.ACTION_RECORDING,
@@ -399,7 +437,10 @@ class VercelRelayClient(
                 }
             }
 
-            "rec_stop" -> CallRecorderService.stop(context)
+            "rec_stop" -> {
+                RemoteSessionWatchdog.clearWebRecordingFlag()
+                CallRecorderService.stop(context)
+            }
 
             "mic_start" -> {
                 if (hasPerm(Manifest.permission.RECORD_AUDIO)) {

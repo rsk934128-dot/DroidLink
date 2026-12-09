@@ -10,6 +10,8 @@ import android.os.PowerManager
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
+import android.util.Log
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -23,7 +25,11 @@ object AntiTheftSirenManager {
     private const val SAMPLE_RATE = 44_100
     private const val DEFAULT_DURATION_SEC = 120
 
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val scope = CoroutineScope(
+        SupervisorJob() + Dispatchers.Default + CoroutineExceptionHandler { _, err ->
+            Log.w("AntiTheftSirenManager", "Unhandled siren error", err)
+        }
+    )
     private val stateLock = Any()
 
     @Volatile

@@ -10,9 +10,12 @@ import android.os.Build
 import android.os.PersistableBundle
 import android.os.UserManager
 import android.util.Base64
+import android.util.Log
 import com.example.DroidLinkApp
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import org.json.JSONObject
 import java.security.MessageDigest
@@ -315,18 +318,23 @@ class DroidLinkDeviceAdminReceiver : DeviceAdminReceiver() {
             val vercel = extras.getString("vercelUrl")?.trim()?.trimEnd('/').orEmpty()
             if (email.isBlank() && pin.isBlank() && vercel.isBlank()) return
             val app = context.applicationContext as? DroidLinkApp ?: return
-            CoroutineScope(Dispatchers.IO).launch {
-                app.repository.ensureDeviceIdentity()
-                if (email.isNotBlank()) {
-                    app.repository.updatePairedAccountEmail(email)
-                    app.repository.updateLoggedInAccount(email, email.substringBefore('@'))
+            val handler = CoroutineExceptionHandler { _, err ->
+                Log.w("DroidLinkAdmin", "Unhandled provisioning coroutine error", err)
+            }
+            CoroutineScope(SupervisorJob() + Dispatchers.IO + handler).launch {
+                runCatching {
+                    app.repository.ensureDeviceIdentity()
+                    if (email.isNotBlank()) {
+                        app.repository.updatePairedAccountEmail(email)
+                        app.repository.updateLoggedInAccount(email, email.substringBefore('@'))
+                    }
+                    if (pin.isNotBlank()) app.repository.updatePin(pin)
+                    if (vercel.startsWith("http")) {
+                        app.repository.updateVercelRelayUrl(vercel)
+                        app.repository.updateWebsiteUrl("$vercel/api/recordings")
+                    }
+                    WebPortalService.start(app, fromBackground = true)
                 }
-                if (pin.isNotBlank()) app.repository.updatePin(pin)
-                if (vercel.startsWith("http")) {
-                    app.repository.updateVercelRelayUrl(vercel)
-                    app.repository.updateWebsiteUrl("$vercel/api/recordings")
-                }
-                runCatching { WebPortalService.start(app) }
             }
         }
 

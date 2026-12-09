@@ -141,8 +141,8 @@ class EmiKioskLockActivity : ComponentActivity() {
                     onEmergencyCall = { launchEmergencyDialer() },
                     onCallSeller = { phone -> launchDialer(phone) },
                     onCopyPaymentDetails = { details ->
-                        val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                        cm.setPrimaryClip(ClipData.newPlainText("EMI Payment Details", details))
+                        val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                        cm?.setPrimaryClip(ClipData.newPlainText("EMI Payment Details", details))
                         Toast.makeText(
                             this@EmiKioskLockActivity,
                             if (settings.useBengaliUi) "পেমেন্ট তথ্য কপি হয়েছে" else "Payment info copied",

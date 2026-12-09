@@ -5,9 +5,12 @@ import android.content.Context
 import android.content.pm.PackageManager
 import android.media.Image
 import androidx.core.content.ContextCompat
+import android.util.Log
 import com.example.service.RemoteControlAccessibilityService
+import com.example.service.RemoteSessionWatchdog
 import com.example.service.ServiceStateBus
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -53,7 +56,11 @@ data class WebRtcOfferAnswer(
 class WebRtcHostManager(private val context: Context) {
 
     private val appContext = context.applicationContext
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val scope = CoroutineScope(
+        SupervisorJob() + Dispatchers.IO + CoroutineExceptionHandler { _, err ->
+            Log.w("WebRtcHostManager", "Unhandled WebRTC coroutine error", err)
+        }
+    )
 
     private val lock = Any()
     private var initialized = false
@@ -74,7 +81,8 @@ class WebRtcHostManager(private val context: Context) {
         val pendingRemoteIce: ConcurrentLinkedQueue<IceCandidate> = ConcurrentLinkedQueue(),
         val iceGatheringComplete: CompletableDeferred<Unit> = CompletableDeferred(),
         @Volatile var remoteDescSet: Boolean = false,
-        @Volatile var dataChannel: DataChannel? = null
+        @Volatile var dataChannel: DataChannel? = null,
+        @Volatile var closedExplicitlyByServer: Boolean = false
     )
 
     private val sessionsByChannel = ConcurrentHashMap<String, PeerSession>()
@@ -83,24 +91,26 @@ class WebRtcHostManager(private val context: Context) {
     init {
         scope.launch {
             ServiceStateBus.state.collectLatest { state ->
-                val dc = sessionsByChannel["control"]?.dataChannel
-                if (dc != null && dc.state() == DataChannel.State.OPEN) {
-                    val payload = JSONObject().apply {
-                        put("type", "telemetry")
-                        put("cameraStreaming", state.isCameraStreaming)
-                        put("screenMonitoring", state.isScreenMonitoring)
-                        put("screenWidth", state.screenWidth)
-                        put("screenHeight", state.screenHeight)
-                        put("accessibilityReady", state.isAccessibilityEnabled)
-                        put("callRecording", state.isCallRecording)
-                        put("recordingElapsedMs", state.recordingElapsedMs)
-                        put("cameraLens", if (state.cameraLensFacing == 0) "FRONT" else "BACK")
-                        put("torchEnabled", state.isTorchEnabled)
-                        put("micActive", state.isMicExchangeActive)
-                        put("micMuted", state.isMicMuted)
-                        put("speakerphoneOn", state.isSpeakerphoneOn)
+                runCatching {
+                    val dc = sessionsByChannel["control"]?.dataChannel
+                    if (dc != null && dc.state() == DataChannel.State.OPEN) {
+                        val payload = JSONObject().apply {
+                            put("type", "telemetry")
+                            put("cameraStreaming", state.isCameraStreaming)
+                            put("screenMonitoring", state.isScreenMonitoring)
+                            put("screenWidth", state.screenWidth)
+                            put("screenHeight", state.screenHeight)
+                            put("accessibilityReady", state.isAccessibilityEnabled)
+                            put("callRecording", state.isCallRecording)
+                            put("recordingElapsedMs", state.recordingElapsedMs)
+                            put("cameraLens", if (state.cameraLensFacing == 0) "FRONT" else "BACK")
+                            put("torchEnabled", state.isTorchEnabled)
+                            put("micActive", state.isMicExchangeActive)
+                            put("micMuted", state.isMicMuted)
+                            put("speakerphoneOn", state.isSpeakerphoneOn)
+                        }
+                        sendDataChannelJson(dc, payload)
                     }
-                    sendDataChannelJson(dc, payload)
                 }
             }
         }
@@ -203,6 +213,7 @@ class WebRtcHostManager(private val context: Context) {
         closeChannel(channel)
 
         val sessionId = UUID.randomUUID().toString()
+        RemoteSessionWatchdog.onWebRtcOfferStarted(channel, sessionId)
         val iceServers = listOf(
             PeerConnection.IceServer.builder("stun:stun.l.google.com:19302").createIceServer()
         )
@@ -217,25 +228,37 @@ class WebRtcHostManager(private val context: Context) {
             override fun onSignalingChange(newState: PeerConnection.SignalingState?) {}
 
             override fun onIceConnectionChange(newState: PeerConnection.IceConnectionState?) {
+                if (session.closedExplicitlyByServer) return
                 val connected = newState == PeerConnection.IceConnectionState.CONNECTED ||
                     newState == PeerConnection.IceConnectionState.COMPLETED
                 ServiceStateBus.updateWebRtcChannelState(channel, connected)
-                if (newState == PeerConnection.IceConnectionState.FAILED ||
-                    newState == PeerConnection.IceConnectionState.CLOSED
+                if (connected) {
+                    RemoteSessionWatchdog.onWebRtcChannelConnected(appContext, channel, sessionId)
+                } else if (newState == PeerConnection.IceConnectionState.FAILED ||
+                    newState == PeerConnection.IceConnectionState.CLOSED ||
+                    newState == PeerConnection.IceConnectionState.DISCONNECTED
                 ) {
                     ServiceStateBus.updateWebRtcChannelState(channel, false)
+                    val permanent = newState == PeerConnection.IceConnectionState.FAILED ||
+                        newState == PeerConnection.IceConnectionState.CLOSED
+                    RemoteSessionWatchdog.onWebRtcChannelDisconnected(appContext, channel, sessionId, permanent)
                 }
             }
 
             override fun onConnectionChange(newState: PeerConnection.PeerConnectionState?) {
+                if (session.closedExplicitlyByServer) return
                 val connected = newState == PeerConnection.PeerConnectionState.CONNECTED
                 if (connected) {
                     ServiceStateBus.updateWebRtcChannelState(channel, true)
+                    RemoteSessionWatchdog.onWebRtcChannelConnected(appContext, channel, sessionId)
                 } else if (newState == PeerConnection.PeerConnectionState.FAILED ||
                     newState == PeerConnection.PeerConnectionState.CLOSED ||
                     newState == PeerConnection.PeerConnectionState.DISCONNECTED
                 ) {
                     ServiceStateBus.updateWebRtcChannelState(channel, false)
+                    val permanent = newState == PeerConnection.PeerConnectionState.FAILED ||
+                        newState == PeerConnection.PeerConnectionState.CLOSED
+                    RemoteSessionWatchdog.onWebRtcChannelDisconnected(appContext, channel, sessionId, permanent)
                 }
             }
 
@@ -263,11 +286,26 @@ class WebRtcHostManager(private val context: Context) {
                 if (dc == null) return
                 session.dataChannel = dc
                 dc.registerObserver(object : DataChannel.Observer {
+                    private var wasOpen = false
                     override fun onBufferedAmountChange(previousAmount: Long) {}
                     override fun onStateChange() {
-                        val open = dc.state() == DataChannel.State.OPEN
+                        val dcState = dc.state()
+                        val open = dcState == DataChannel.State.OPEN
                         if (channel == "control") {
                             ServiceStateBus.updateWebRtcChannelState("control", open)
+                            if (open) {
+                                wasOpen = true
+                                RemoteSessionWatchdog.onWebRtcChannelConnected(appContext, "control", sessionId)
+                            } else if (wasOpen && !session.closedExplicitlyByServer &&
+                                (dcState == DataChannel.State.CLOSING || dcState == DataChannel.State.CLOSED)
+                            ) {
+                                RemoteSessionWatchdog.onWebRtcChannelDisconnected(
+                                    appContext,
+                                    "control",
+                                    sessionId,
+                                    permanent = true
+                                )
+                            }
                         }
                         if (open) {
                             sendDataChannelJson(
@@ -438,17 +476,37 @@ class WebRtcHostManager(private val context: Context) {
         return arr
     }
 
-    fun closeSessionById(sessionId: String) {
-        val session = sessionsById.remove(sessionId) ?: return
+    fun hasActiveSessionFor(channel: String): Boolean {
+        val session = sessionsByChannel[channel] ?: return false
+        if (session.closedExplicitlyByServer) return false
+        val pcState = runCatching { session.peerConnection.connectionState() }.getOrNull()
+        return pcState == PeerConnection.PeerConnectionState.CONNECTED ||
+            pcState == PeerConnection.PeerConnectionState.CONNECTING ||
+            pcState == PeerConnection.PeerConnectionState.NEW
+    }
+
+    fun hasAnyConnectedSession(): Boolean {
+        return sessionsByChannel.values.any { session ->
+            if (session.closedExplicitlyByServer) return@any false
+            val pcState = runCatching { session.peerConnection.connectionState() }.getOrNull()
+            pcState == PeerConnection.PeerConnectionState.CONNECTED
+        }
+    }
+
+    fun closeSessionById(sessionId: String): String? {
+        val session = sessionsById.remove(sessionId) ?: return null
+        session.closedExplicitlyByServer = true
         sessionsByChannel.remove(session.channel, session)
         runCatching { session.dataChannel?.close() }
         runCatching { session.peerConnection.close() }
         runCatching { session.peerConnection.dispose() }
         ServiceStateBus.updateWebRtcChannelState(session.channel, false)
+        return session.channel
     }
 
     fun closeChannel(channel: String) {
         val session = sessionsByChannel.remove(channel) ?: return
+        session.closedExplicitlyByServer = true
         sessionsById.remove(session.sessionId)
         runCatching { session.dataChannel?.close() }
         runCatching { session.peerConnection.close() }

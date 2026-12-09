@@ -14,6 +14,8 @@ import com.example.DroidLinkApp
 import com.example.data.model.CallMode
 import com.example.data.model.CallRecordingEntity
 import com.example.data.model.SyncStatus
+import android.util.Log
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -37,13 +39,51 @@ class CallRecorderService : Service() {
         const val EXTRA_FROM_BRIDGE = "extra_from_bridge"
 
         fun start(context: Context, mode: CallMode, phoneNumber: String = "", fromBridge: Boolean = false) {
+            if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO)
+                != PackageManager.PERMISSION_GRANTED
+            ) {
+                ServiceStateBus.updateCallRecordingState(false)
+                ServiceStateBus.setLastWebEvent("Microphone permission missing on phone")
+                return
+            }
+            if (!fromBridge && Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                val eligible = ServiceStateBus.state.value.isAppInForeground ||
+                    RemoteControlAccessibilityService.isServiceBound() ||
+                    DroidLinkDeviceAdminReceiver.isDeviceOwner(context)
+                if (!eligible) {
+                    ServiceStateBus.updateCallRecordingState(false)
+                    RemoteBridgeActivity.onBackgroundBlocked(
+                        context = context.applicationContext,
+                        action = RemoteBridgeActivity.ACTION_RECORDING,
+                        title = "DroidLink Call Recorder Ready",
+                        text = "Tap here to start recording on Android 14+",
+                        callMode = mode.name,
+                        event = "Android 14+ blocked background Recording — tap DroidLink notification or enable Accessibility"
+                    )
+                    return
+                }
+            }
             val intent = Intent(context, CallRecorderService::class.java).apply {
                 action = ACTION_START
                 putExtra(EXTRA_CALL_MODE, mode.name)
                 putExtra(EXTRA_PHONE_NUMBER, phoneNumber)
                 putExtra(EXTRA_FROM_BRIDGE, fromBridge)
             }
-            ContextCompat.startForegroundService(context, intent)
+            runCatching {
+                ContextCompat.startForegroundService(context, intent)
+            }.onFailure { err ->
+                ServiceStateBus.updateCallRecordingState(false)
+                if (!fromBridge) {
+                    RemoteBridgeActivity.onBackgroundBlocked(
+                        context = context.applicationContext,
+                        action = RemoteBridgeActivity.ACTION_RECORDING,
+                        title = "DroidLink Call Recorder Ready",
+                        text = "Tap here to start recording on Android 14+",
+                        callMode = mode.name,
+                        event = "Recording start deferred: ${err.localizedMessage ?: "OS restriction"}"
+                    )
+                }
+            }
         }
 
         fun stop(context: Context) {
@@ -57,7 +97,11 @@ class CallRecorderService : Service() {
         }
     }
 
-    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val serviceScope = CoroutineScope(
+        SupervisorJob() + Dispatchers.IO + CoroutineExceptionHandler { _, err ->
+            Log.w("CallRecorderService", "Unhandled coroutine error", err)
+        }
+    )
     private var recorder: MediaRecorder? = null
     private var timerJob: Job? = null
     private var activeEntityId: Long = -1L
@@ -143,7 +187,16 @@ class CallRecorderService : Service() {
     private fun startRecording(mode: CallMode, phoneNumber: String) {
         if (recorder != null) return
         currentMode = mode
-        val repo = (application as DroidLinkApp).repository
+        if (mode == CallMode.OFFLINE_GSM) {
+            RemoteSessionWatchdog.clearWebRecordingFlag()
+        }
+        val repo = (application as? DroidLinkApp ?: applicationContext as? DroidLinkApp)?.repository
+            ?: run {
+                ServiceStateBus.updateCallRecordingState(false)
+                runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
+                stopSelf()
+                return
+            }
         val timestamp = System.currentTimeMillis()
         val timeSlug = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date(timestamp))
         val file = File(repo.recordingsDir(), "call_${mode.name.lowercase()}_$timeSlug.m4a")
@@ -298,9 +351,15 @@ class CallRecorderService : Service() {
             rec?.release()
         }
 
+        RemoteSessionWatchdog.clearWebRecordingFlag()
         ServiceStateBus.updateCallRecordingState(false)
 
-        val repo = (application as DroidLinkApp).repository
+        val repo = (application as? DroidLinkApp ?: applicationContext as? DroidLinkApp)?.repository
+        if (repo == null) {
+            runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
+            stopSelf()
+            return
+        }
         serviceScope.launch {
             if (entityId > 0L) {
                 val existing = repo.getRecordingById(entityId)

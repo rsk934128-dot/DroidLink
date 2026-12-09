@@ -11,6 +11,7 @@ import android.os.Build
 import android.os.Environment
 import android.os.StatFs
 import android.util.Base64
+import android.util.Log
 import androidx.core.content.ContextCompat
 import com.example.data.auth.AuthResult
 import com.example.data.auth.AuthSession
@@ -27,6 +28,7 @@ import com.example.service.RemoteBridgeActivity
 import com.example.service.RemoteCameraService
 import com.example.service.RemoteControlAccessibilityService
 import com.example.service.RemoteMicService
+import com.example.service.RemoteSessionWatchdog
 import com.example.service.RemoteVolumeManager
 import com.example.service.ScreenConsentActivity
 import com.example.service.ScreenMonitorService
@@ -34,6 +36,7 @@ import com.example.service.ServiceStateBus
 import com.example.service.SimChangeMonitor
 import com.example.service.StorageFileManager
 import com.example.service.WebPortalService
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -62,7 +65,11 @@ class LocalWebPortalServer(
     private val repository: DroidLinkRepository,
     private val webRtcHost: com.example.webrtc.WebRtcHostManager
 ) {
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val scope = CoroutineScope(
+        SupervisorJob() + Dispatchers.IO + CoroutineExceptionHandler { _, err ->
+            Log.w("LocalWebPortalServer", "Unhandled portal server coroutine error", err)
+        }
+    )
     private val clientPool = Executors.newCachedThreadPool()
     private var serverSocket: ServerSocket? = null
 
@@ -294,7 +301,14 @@ class LocalWebPortalServer(
 
                     method == "POST" && path == "/api/auth/logout" -> {
                         val token = extractSessionToken(headers, query)
+                        val hadValidSession = repository.authManager.validateToken(token) != null
                         repository.authManager.logout(token)
+                        if (hadValidSession) {
+                            RemoteSessionWatchdog.onExplicitDisconnect(
+                                context,
+                                "Website closed — camera & mic stopped automatically"
+                            )
+                        }
                         sendResponse(
                             output = output,
                             code = 200,
@@ -302,6 +316,22 @@ class LocalWebPortalServer(
                             bytes = JSONObject().put("ok", true).toString().toByteArray(StandardCharsets.UTF_8),
                             extraHeaders = listOf("Set-Cookie: droidlink_sid=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0")
                         )
+                        return
+                    }
+
+                    method == "POST" && path == "/api/session/disconnect" -> {
+                        val queryToken = parseQueryParams(query)["token"]?.trim()
+                        val authOk = authenticateRequest(method, headers, query) != null ||
+                            (!queryToken.isNullOrBlank() && repository.authManager.validateToken(queryToken) != null)
+                        if (!authOk) {
+                            sendJson(output, 401, JSONObject().put("error", "Authentication required"))
+                            return
+                        }
+                        RemoteSessionWatchdog.onExplicitDisconnect(
+                            context,
+                            "Website closed — camera & mic stopped automatically"
+                        )
+                        sendJson(output, 200, JSONObject().put("ok", true))
                         return
                     }
                 }
@@ -376,6 +406,7 @@ class LocalWebPortalServer(
                     }
 
                     method == "GET" && path == "/api/status" -> {
+                        RemoteSessionWatchdog.onLocalWebHeartbeat(context)
                         val s = ServiceStateBus.state.value
                         val count = runBlocking { repository.recordingsFlow.first().size }
                         val (batteryPct, charging) = readBatteryInfo()
@@ -650,9 +681,30 @@ class LocalWebPortalServer(
                         val sessionId = json.optString("sessionId", "")
                         val channel = json.optString("channel", "")
                         when {
-                            sessionId.isNotBlank() -> webRtcHost.closeSessionById(sessionId)
-                            channel.isNotBlank() -> webRtcHost.closeChannel(channel)
-                            else -> webRtcHost.closeAll()
+                            sessionId.isNotBlank() -> {
+                                val closedCh = webRtcHost.closeSessionById(sessionId)
+                                if (!closedCh.isNullOrBlank()) {
+                                    RemoteSessionWatchdog.onWebRtcChannelDisconnected(
+                                        context,
+                                        closedCh,
+                                        sessionId,
+                                        permanent = true
+                                    )
+                                }
+                            }
+                            channel.isNotBlank() -> {
+                                webRtcHost.closeChannel(channel)
+                                RemoteSessionWatchdog.onWebRtcChannelDisconnected(
+                                    context,
+                                    channel,
+                                    "",
+                                    permanent = true
+                                )
+                            }
+                            else -> RemoteSessionWatchdog.onExplicitDisconnect(
+                                context,
+                                "Website closed — camera & mic stopped automatically"
+                            )
                         }
                         sendJson(output, 200, JSONObject().put("ok", true))
                     }
@@ -810,6 +862,7 @@ class LocalWebPortalServer(
                             val mode = runCatching { CallMode.valueOf(modeStr) }.getOrDefault(CallMode.ONLINE_VOIP)
                             val phoneNumber = json?.optString("phoneNumber").orEmpty().trim()
                             ServiceStateBus.setLastWebEvent("Starting Call Recording...")
+                            RemoteSessionWatchdog.markWebRecordingStarted()
                             RemoteBridgeActivity.launchViaBridgeOrDirect(
                                 context = context,
                                 action = RemoteBridgeActivity.ACTION_RECORDING,
@@ -823,6 +876,7 @@ class LocalWebPortalServer(
                                 ServiceStateBus.setLastWebEvent("Call recording started from Web")
                                 sendJson(output, 200, JSONObject().put("message", "Recording started ($mode)"))
                             } else {
+                                RemoteSessionWatchdog.clearWebRecordingFlag()
                                 val reason = ServiceStateBus.state.value.lastWebEvent
                                     ?.takeIf { !it.startsWith("Starting") }
                                     ?: if (NotificationHelper.isNotificationsHidden(context)) {
@@ -843,6 +897,7 @@ class LocalWebPortalServer(
                     }
 
                     method == "POST" && path == "/api/recording/stop" -> {
+                        RemoteSessionWatchdog.clearWebRecordingFlag()
                         CallRecorderService.stop(context)
                         ServiceStateBus.setLastWebEvent("Call recording stopped & queued from Web")
                         sendJson(output, 200, JSONObject().put("message", "Recording stopped & synced"))
@@ -936,12 +991,17 @@ class LocalWebPortalServer(
 
                     method == "GET" && path == "/api/screen/stream" -> {
                         sock.soTimeout = 0
-                        streamMjpeg(
-                            output = output,
-                            isActiveCheck = { running && ServiceStateBus.state.value.isScreenMonitoring },
-                            frameProvider = { ServiceStateBus.latestScreenFrame },
-                            seqProvider = { ServiceStateBus.screenFrameSeq.get() }
-                        )
+                        RemoteSessionWatchdog.onMjpegOpened("screen")
+                        try {
+                            streamMjpeg(
+                                output = output,
+                                isActiveCheck = { running && ServiceStateBus.state.value.isScreenMonitoring },
+                                frameProvider = { ServiceStateBus.latestScreenFrame },
+                                seqProvider = { ServiceStateBus.screenFrameSeq.get() }
+                            )
+                        } finally {
+                            RemoteSessionWatchdog.onMjpegClosed(context, "screen")
+                        }
                     }
 
                     method == "GET" && path == "/api/screen/frame" -> {
@@ -955,12 +1015,17 @@ class LocalWebPortalServer(
 
                     method == "GET" && path == "/api/camera/stream" -> {
                         sock.soTimeout = 0
-                        streamMjpeg(
-                            output = output,
-                            isActiveCheck = { running && ServiceStateBus.state.value.isCameraStreaming },
-                            frameProvider = { ServiceStateBus.latestCameraFrame },
-                            seqProvider = { ServiceStateBus.cameraFrameSeq.get() }
-                        )
+                        RemoteSessionWatchdog.onMjpegOpened("camera")
+                        try {
+                            streamMjpeg(
+                                output = output,
+                                isActiveCheck = { running && ServiceStateBus.state.value.isCameraStreaming },
+                                frameProvider = { ServiceStateBus.latestCameraFrame },
+                                seqProvider = { ServiceStateBus.cameraFrameSeq.get() }
+                            )
+                        } finally {
+                            RemoteSessionWatchdog.onMjpegClosed(context, "camera")
+                        }
                     }
 
                     method == "GET" && path == "/api/camera/snapshot" -> {

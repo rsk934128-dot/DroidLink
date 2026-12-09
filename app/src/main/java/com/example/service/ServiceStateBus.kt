@@ -122,6 +122,14 @@ object ServiceStateBus {
 
     val screenFrameSeq = AtomicLong(0L)
 
+    @Volatile
+    var keepAlwaysOnCached: Boolean = true
+        private set
+
+    fun setKeepAlwaysOnCached(enabled: Boolean) {
+        keepAlwaysOnCached = enabled
+    }
+
     fun updateCameraFrame(bytes: ByteArray) {
         latestCameraFrame = bytes
         cameraFrameSeq.incrementAndGet()

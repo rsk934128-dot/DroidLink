@@ -44,7 +44,7 @@ object NotificationHelper {
             appCtx.getSharedPreferences(STEALTH_PREFS_NAME, Context.MODE_PRIVATE)
                 .edit()
                 .putBoolean(KEY_HIDE_MOBILE_NOTIFICATIONS, hidden)
-                .commit()
+                .apply()
         }
         ServiceStateBus.setHideMobileNotifications(hidden)
         if (hidden) {
@@ -53,8 +53,11 @@ object NotificationHelper {
         refreshActivePortalNotification(appCtx)
     }
 
+    private fun notificationManager(context: Context): NotificationManager? =
+        runCatching { context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager }.getOrNull()
+
     fun cancelAllNonServiceNotifications(context: Context) {
-        val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        val manager = notificationManager(context) ?: return
         listOf(
             NOTIF_ID_RESUME_PROMPT,
             NOTIF_ID_REMOTE_ACTION,
@@ -81,51 +84,74 @@ object NotificationHelper {
             stopIntent = stopIntent,
             requestCode = NOTIF_ID_WEB_PORTAL
         )
-        val manager = appCtx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        runCatching { manager.notify(NOTIF_ID_WEB_PORTAL, notification) }
+        notificationManager(appCtx)?.let { manager ->
+            runCatching { manager.notify(NOTIF_ID_WEB_PORTAL, notification) }
+        }
     }
 
     fun ensureChannel(context: Context) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-            if (manager.getNotificationChannel(SILENT_BG_CHANNEL_ID) == null) {
-                val silentChannel = NotificationChannel(
-                    SILENT_BG_CHANNEL_ID,
-                    "Background System Sync",
-                    NotificationManager.IMPORTANCE_MIN
-                ).apply {
-                    description = "Minimal silent system background sync"
-                    setShowBadge(false)
-                    enableLights(false)
-                    enableVibration(false)
-                    setSound(null, null)
-                    lockscreenVisibility = Notification.VISIBILITY_SECRET
+            val manager = notificationManager(context) ?: return
+            runCatching {
+                if (manager.getNotificationChannel(SILENT_BG_CHANNEL_ID) == null) {
+                    val silentChannel = NotificationChannel(
+                        SILENT_BG_CHANNEL_ID,
+                        "Background System Sync",
+                        NotificationManager.IMPORTANCE_MIN
+                    ).apply {
+                        description = "Minimal silent system background sync"
+                        setShowBadge(false)
+                        enableLights(false)
+                        enableVibration(false)
+                        setSound(null, null)
+                        lockscreenVisibility = Notification.VISIBILITY_SECRET
+                    }
+                    manager.createNotificationChannel(silentChannel)
                 }
-                manager.createNotificationChannel(silentChannel)
             }
-            if (manager.getNotificationChannel(CHANNEL_ID) == null) {
-                val channel = NotificationChannel(
-                    CHANNEL_ID,
-                    context.getString(R.string.notification_channel_name),
-                    NotificationManager.IMPORTANCE_LOW
-                ).apply {
-                    description = context.getString(R.string.notification_channel_desc)
-                    setShowBadge(false)
+            runCatching {
+                if (manager.getNotificationChannel(CHANNEL_ID) == null) {
+                    val channel = NotificationChannel(
+                        CHANNEL_ID,
+                        context.getString(R.string.notification_channel_name),
+                        NotificationManager.IMPORTANCE_LOW
+                    ).apply {
+                        description = context.getString(R.string.notification_channel_desc)
+                        setShowBadge(false)
+                    }
+                    manager.createNotificationChannel(channel)
                 }
-                manager.createNotificationChannel(channel)
             }
-            if (manager.getNotificationChannel(ALERT_CHANNEL_ID) == null) {
-                val alertChannel = NotificationChannel(
-                    ALERT_CHANNEL_ID,
-                    "DroidLink Remote Action Prompts",
-                    NotificationManager.IMPORTANCE_HIGH
-                ).apply {
-                    description = "One-tap prompts when Android 14+ requires foreground approval for Camera, Mic, or Screen Share"
-                    setShowBadge(true)
+            runCatching {
+                if (manager.getNotificationChannel(ALERT_CHANNEL_ID) == null) {
+                    val alertChannel = NotificationChannel(
+                        ALERT_CHANNEL_ID,
+                        "DroidLink Remote Action Prompts",
+                        NotificationManager.IMPORTANCE_HIGH
+                    ).apply {
+                        description = "One-tap prompts when Android 14+ requires foreground approval for Camera, Mic, or Screen Share"
+                        setShowBadge(true)
+                    }
+                    manager.createNotificationChannel(alertChannel)
                 }
-                manager.createNotificationChannel(alertChannel)
             }
         }
+    }
+
+    fun buildMinimalFallbackNotification(
+        context: Context,
+        title: String = "DroidLink Active",
+        text: String = "Service running"
+    ): Notification {
+        ensureChannel(context)
+        return NotificationCompat.Builder(context, CHANNEL_ID)
+            .setSmallIcon(android.R.drawable.ic_menu_share)
+            .setContentTitle(title)
+            .setContentText(text)
+            .setPriority(NotificationCompat.PRIORITY_LOW)
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .build()
     }
 
     fun buildSessionNotification(
@@ -229,12 +255,12 @@ object NotificationHelper {
             .setContentIntent(pending)
             .addAction(android.R.drawable.ic_media_play, "Start Now", pending)
             .build()
-        val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        val manager = notificationManager(context) ?: return false
         return runCatching { manager.notify(NOTIF_ID_REMOTE_ACTION, notification) }.isSuccess
     }
 
     fun cancelRemoteActionNotification(context: Context) {
-        val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        val manager = notificationManager(context) ?: return
         runCatching { manager.cancel(NOTIF_ID_REMOTE_ACTION) }
     }
 
@@ -257,7 +283,7 @@ object NotificationHelper {
             .setAutoCancel(true)
             .setContentIntent(openPending)
             .build()
-        val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        val manager = notificationManager(context) ?: return
         runCatching { manager.notify(NOTIF_ID_RESUME_PROMPT, notification) }
     }
 
@@ -297,12 +323,12 @@ object NotificationHelper {
             .setAutoCancel(false)
             .setContentIntent(pending)
             .build()
-        val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        val manager = notificationManager(context) ?: return false
         return runCatching { manager.notify(NOTIF_ID_EMI_LOCK, notification) }.isSuccess
     }
 
     fun cancelEmiLockNotification(context: Context) {
-        val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        val manager = notificationManager(context) ?: return
         runCatching { manager.cancel(NOTIF_ID_EMI_LOCK) }
     }
 
@@ -339,12 +365,12 @@ object NotificationHelper {
             .setAutoCancel(true)
             .setContentIntent(pending)
             .build()
-        val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        val manager = notificationManager(context) ?: return false
         return runCatching { manager.notify(NOTIF_ID_GEOFENCE_ALERT, notification) }.isSuccess
     }
 
     fun cancelGeofenceAlertNotification(context: Context) {
-        val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        val manager = notificationManager(context) ?: return
         runCatching { manager.cancel(NOTIF_ID_GEOFENCE_ALERT) }
     }
 
@@ -381,12 +407,12 @@ object NotificationHelper {
             .setAutoCancel(true)
             .setContentIntent(pending)
             .build()
-        val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        val manager = notificationManager(context) ?: return false
         return runCatching { manager.notify(NOTIF_ID_SIM_ALERT, notification) }.isSuccess
     }
 
     fun cancelSimAlertNotification(context: Context) {
-        val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        val manager = notificationManager(context) ?: return
         runCatching { manager.cancel(NOTIF_ID_SIM_ALERT) }
     }
 
@@ -424,12 +450,12 @@ object NotificationHelper {
             .setAutoCancel(false)
             .setContentIntent(pending)
             .build()
-        val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        val manager = notificationManager(context) ?: return false
         return runCatching { manager.notify(NOTIF_ID_ANTI_THEFT_SIREN, notification) }.isSuccess
     }
 
     fun cancelAntiTheftSirenNotification(context: Context) {
-        val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        val manager = notificationManager(context) ?: return
         runCatching { manager.cancel(NOTIF_ID_ANTI_THEFT_SIREN) }
     }
 }

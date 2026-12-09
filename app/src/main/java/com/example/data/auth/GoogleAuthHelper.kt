@@ -46,15 +46,22 @@ private tailrec fun Context.findActivity(): Activity? = when (this) {
     else -> null
 }
 
+private fun safeAuth(): FirebaseAuth? = runCatching { Firebase.auth }.getOrNull()
+
 fun attemptAutoSignIn(
     context: Context,
-    credentialManager: CredentialManager,
+    credentialManager: CredentialManager?,
     onAuthSuccess: () -> Unit,
     onUnauthenticated: () -> Unit,
     scope: CoroutineScope
 ) {
-    if (Firebase.auth.currentUser != null) {
+    val firebaseAuth = safeAuth()
+    if (firebaseAuth?.currentUser != null) {
         onAuthSuccess()
+        return
+    }
+    if (credentialManager == null || firebaseAuth == null) {
+        onUnauthenticated()
         return
     }
     val clientId = try {
@@ -81,8 +88,8 @@ fun attemptAutoSignIn(
             val cred = credentialManager.getCredential(activityContext, request).credential
             if (cred is CustomCredential && cred.type == TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
                 val token = GoogleIdTokenCredential.createFrom(cred.data).idToken
-                Firebase.auth.signInWithCredential(GoogleAuthProvider.getCredential(token, null)).await()
-                if (Firebase.auth.currentUser != null) {
+                firebaseAuth.signInWithCredential(GoogleAuthProvider.getCredential(token, null)).await()
+                if (firebaseAuth.currentUser != null) {
                     onAuthSuccess()
                 } else {
                     onUnauthenticated()
@@ -100,12 +107,21 @@ fun attemptAutoSignIn(
 
 fun onGoogleSignInClicked(
     context: Context,
-    credentialManager: CredentialManager,
+    credentialManager: CredentialManager?,
     onAuthSuccess: () -> Unit,
     onAuthError: (String) -> Unit,
     scope: CoroutineScope,
     onAuthCancelled: (String?) -> Unit = {}
 ) {
+    if (credentialManager == null) {
+        onAuthError("Google Credential Manager is unavailable on this device. Please sign in with Gmail & Password.")
+        return
+    }
+    val firebaseAuth = safeAuth()
+    if (firebaseAuth == null) {
+        onAuthError("Firebase Authentication is unavailable right now. Please sign in with Gmail & Password.")
+        return
+    }
     val clientId = try {
         context.getString(R.string.default_web_client_id)
     } catch (_: Exception) {
@@ -132,10 +148,10 @@ fun onGoogleSignInClicked(
             val cred = credentialManager.getCredential(activityContext, request).credential
             if (cred is CustomCredential && cred.type == TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
                 val token = GoogleIdTokenCredential.createFrom(cred.data).idToken
-                val authResult = Firebase.auth
+                val authResult = firebaseAuth
                     .signInWithCredential(GoogleAuthProvider.getCredential(token, null))
                     .await()
-                if (authResult.user != null || Firebase.auth.currentUser != null) {
+                if (authResult.user != null || firebaseAuth.currentUser != null) {
                     onAuthSuccess()
                 } else {
                     onAuthError("Firebase authentication returned no user session. Please try again.")
@@ -164,18 +180,18 @@ fun onGoogleSignInClicked(
 }
 
 fun signOutFromGoogle(
-    credentialManager: CredentialManager,
+    credentialManager: CredentialManager?,
     scope: CoroutineScope,
     onSignOutComplete: () -> Unit = {}
 ) {
     scope.launch {
         withContext(NonCancellable) {
             try {
-                credentialManager.clearCredentialState(ClearCredentialStateRequest())
+                credentialManager?.clearCredentialState(ClearCredentialStateRequest())
             } catch (e: Exception) {
                 Log.w("Auth", "Failed to clear credential state: ${e.message}")
             } finally {
-                Firebase.auth.signOut()
+                runCatching { safeAuth()?.signOut() }
                 onSignOutComplete()
             }
         }
@@ -184,13 +200,14 @@ fun signOutFromGoogle(
 
 fun verifyFirebaseSessionToken(
     context: Context,
-    credentialManager: CredentialManager,
+    credentialManager: CredentialManager?,
     scope: CoroutineScope,
     onSessionValid: () -> Unit = {},
     onSessionInvalid: () -> Unit = {}
 ) {
-    val user = Firebase.auth.currentUser
-    if (user == null) {
+    val firebaseAuth = safeAuth()
+    val user = firebaseAuth?.currentUser
+    if (firebaseAuth == null || user == null) {
         onSessionInvalid()
         return
     }
@@ -209,7 +226,7 @@ fun verifyFirebaseSessionToken(
         } catch (e: FirebaseAuthInvalidUserException) {
             Log.w("Auth", "Firebase user session invalidated, attempting re-auth: ${e.message}")
             withContext(NonCancellable) {
-                Firebase.auth.signOut()
+                runCatching { firebaseAuth.signOut() }
             }
             attemptAutoSignIn(
                 context = context,
@@ -221,7 +238,7 @@ fun verifyFirebaseSessionToken(
         } catch (e: FirebaseAuthInvalidCredentialsException) {
             Log.w("Auth", "Firebase credential token expired/invalid, attempting re-auth: ${e.message}")
             withContext(NonCancellable) {
-                Firebase.auth.signOut()
+                runCatching { firebaseAuth.signOut() }
             }
             attemptAutoSignIn(
                 context = context,

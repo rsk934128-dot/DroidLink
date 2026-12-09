@@ -79,6 +79,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -215,6 +216,8 @@ class MainActivity : ComponentActivity() {
             return
         }
         val target = uri.path.orEmpty().trim('/').lowercase()
+        // Consume once so config/theme recreation never replays background moveTaskToBack()
+        incoming.data = null
         executeActionTarget(target)
     }
 
@@ -311,38 +314,48 @@ class MainActivity : ComponentActivity() {
     }
 }
 
+private fun safeFirebaseAuth(): FirebaseAuth? = runCatching { Firebase.auth }.getOrNull()
+
 @Composable
 fun DroidLinkRoot(viewModel: DroidLinkViewModel = viewModel()) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val coroutineScope = rememberCoroutineScope()
-    val credentialManager = remember(context) { CredentialManager.create(context) }
+    val credentialManager = remember(context) {
+        runCatching { CredentialManager.create(context) }.getOrNull()
+    }
     val settings by viewModel.settings.collectAsStateWithLifecycle()
-    var currentUser by remember { mutableStateOf(Firebase.auth.currentUser) }
+    var currentUser by remember { mutableStateOf(safeFirebaseAuth()?.currentUser) }
 
     LaunchedEffect(settings.emiLocked) {
         if (settings.emiLocked && !com.example.service.EmiKioskLockActivity.isShowing) {
-            com.example.service.EmiLockManager.launchKioskLockScreen(context, settings)
+            runCatching { com.example.service.EmiLockManager.launchKioskLockScreen(context, settings) }
         }
     }
 
     DisposableEffect(Unit) {
-        val listener = FirebaseAuth.AuthStateListener { auth ->
-            currentUser = auth.currentUser
+        val firebaseAuth = safeFirebaseAuth()
+        if (firebaseAuth == null) {
+            onDispose { }
+        } else {
+            val listener = FirebaseAuth.AuthStateListener { auth ->
+                currentUser = auth.currentUser
+            }
+            firebaseAuth.addAuthStateListener(listener)
+            onDispose { runCatching { firebaseAuth.removeAuthStateListener(listener) } }
         }
-        Firebase.auth.addAuthStateListener(listener)
-        onDispose { Firebase.auth.removeAuthStateListener(listener) }
     }
 
-    DisposableEffect(lifecycleOwner) {
+    DisposableEffect(lifecycleOwner, credentialManager) {
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_START && Firebase.auth.currentUser != null) {
+            val firebaseAuth = safeFirebaseAuth()
+            if (event == Lifecycle.Event.ON_START && firebaseAuth?.currentUser != null) {
                 verifyFirebaseSessionToken(
                     context = context,
                     credentialManager = credentialManager,
                     scope = coroutineScope,
                     onSessionValid = {
-                        currentUser = Firebase.auth.currentUser
+                        currentUser = safeFirebaseAuth()?.currentUser
                     },
                     onSessionInvalid = {
                         currentUser = null
@@ -366,7 +379,7 @@ fun DroidLinkRoot(viewModel: DroidLinkViewModel = viewModel()) {
             onToggleLanguage = { viewModel.toggleLanguage() },
             onToggleTheme = { viewModel.toggleTheme() },
             onAuthSuccess = {
-                currentUser = Firebase.auth.currentUser
+                currentUser = safeFirebaseAuth()?.currentUser
             },
             onGmailPasswordSubmit = { email, password, isRegister, vercelUrl, name, skipWebsiteCheck, onResult ->
                 viewModel.authenticateWithGmailPassword(
@@ -390,7 +403,7 @@ fun DroidLinkRoot(viewModel: DroidLinkViewModel = viewModel()) {
                 userDisplayName = user?.displayName?.takeIf { it.isNotBlank() }
                     ?: settings.loggedInAccountName,
                 onFirebaseAuthUpdated = {
-                    currentUser = Firebase.auth.currentUser
+                    currentUser = safeFirebaseAuth()?.currentUser
                 }
             )
         }
@@ -411,7 +424,9 @@ private fun DroidLinkAuthenticatedShell(
     val navController = rememberNavController()
     val snackbarHostState = remember { SnackbarHostState() }
     val coroutineScope = rememberCoroutineScope()
-    val credentialManager = remember(context) { CredentialManager.create(context) }
+    val credentialManager = remember(context) {
+        runCatching { CredentialManager.create(context) }.getOrNull()
+    }
 
     val cloudViewModel: CloudSyncViewModel? = if (!firebaseUserId.isNullOrBlank()) {
         val firestoreDb = remember(firebaseUserId) {
@@ -546,13 +561,15 @@ private fun DroidLinkAuthenticatedShell(
     LaunchedEffect(liveState.isAccessibilityEnabled) {
         viewModel.refreshPermissions()
     }
+    val currentLiveState by rememberUpdatedState(liveState)
+    val currentSettings by rememberUpdatedState(settings)
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
                 viewModel.refreshPermissions()
-                if (liveState.isPortalRunning) {
+                if (currentLiveState.isPortalRunning || com.example.service.WebPortalService.isServiceActive) {
                     com.example.service.WebPortalService.refreshPrivilegedCapabilities(context)
-                } else if (settings.keepAlwaysOn) {
+                } else if (currentSettings.keepAlwaysOn) {
                     viewModel.startWebPortal()
                 }
             }

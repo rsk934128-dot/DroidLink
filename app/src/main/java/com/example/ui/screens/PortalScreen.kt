@@ -169,8 +169,8 @@ fun PortalScreen(
                             ) {
                                 FilledTonalButton(
                                     onClick = {
-                                        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                                        cm.setPrimaryClip(ClipData.newPlainText("DroidLink URL", displayUrl))
+                                        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                        cm?.setPrimaryClip(ClipData.newPlainText("DroidLink URL", displayUrl))
                                         onCopiedMessage("Copied $displayUrl")
                                     },
                                     modifier = Modifier

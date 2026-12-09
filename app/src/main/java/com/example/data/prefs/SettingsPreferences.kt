@@ -5,20 +5,27 @@ import android.content.Context
 import android.os.Build
 import android.provider.Settings
 import androidx.datastore.core.DataStore
+import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.doublePreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.map
+import java.io.IOException
 import java.util.UUID
 import kotlin.random.Random
 
-private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(name = "droidlink_settings")
+private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(
+    name = "droidlink_settings",
+    corruptionHandler = ReplaceFileCorruptionHandler { emptyPreferences() }
+)
 
 data class AppSettings(
     val websiteUploadUrl: String = "",
@@ -124,7 +131,15 @@ class SettingsPreferences(private val context: Context) {
         }
     }
 
-    val settingsFlow: Flow<AppSettings> = context.dataStore.data.map { prefs ->
+    val settingsFlow: Flow<AppSettings> = context.dataStore.data
+        .catch { err ->
+            if (err is IOException) {
+                emit(emptyPreferences())
+            } else {
+                throw err
+            }
+        }
+        .map { prefs ->
         AppSettings(
             websiteUploadUrl = prefs[Keys.WEBSITE_UPLOAD_URL] ?: "",
             pairingPin = prefs[Keys.PAIRING_PIN] ?: "482910",

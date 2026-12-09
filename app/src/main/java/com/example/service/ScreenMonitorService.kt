@@ -79,7 +79,7 @@ class ScreenMonitorService : Service() {
                 putExtra(EXTRA_RESULT_DATA, data)
                 putExtra(EXTRA_ARM_STANDBY, false)
             }
-            ContextCompat.startForegroundService(context, intent)
+            runCatching { ContextCompat.startForegroundService(context, intent) }
         }
 
         fun armStandby(context: Context, resultCode: Int, data: Intent) {
@@ -90,14 +90,18 @@ class ScreenMonitorService : Service() {
                 putExtra(EXTRA_RESULT_DATA, data)
                 putExtra(EXTRA_ARM_STANDBY, true)
             }
-            ContextCompat.startForegroundService(context, intent)
+            runCatching { ContextCompat.startForegroundService(context, intent) }
         }
 
         fun resume(context: Context) {
+            if (!hasActiveGrant && (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE || !hasCachedConsent())) {
+                ScreenConsentActivity.launch(context.applicationContext)
+                return
+            }
             val intent = Intent(context, ScreenMonitorService::class.java).apply {
                 action = ACTION_RESUME
             }
-            runCatching { ContextCompat.startForegroundService(context, intent) }
+            runCatching { context.startService(intent) }
         }
 
         fun stop(context: Context) {
@@ -255,7 +259,8 @@ class ScreenMonitorService : Service() {
     private fun startProjection(resultCode: Int, data: Intent, standbyOnly: Boolean = false) {
         releaseCaptureResources()
         try {
-            val manager = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+            val manager = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as? MediaProjectionManager
+                ?: throw IllegalStateException("MediaProjectionManager unavailable")
             val projection = manager.getMediaProjection(resultCode, data) ?: run {
                 ServiceStateBus.setLastWebEvent("Screen Share token unavailable")
                 stopScreenCapture()
@@ -263,7 +268,8 @@ class ScreenMonitorService : Service() {
             }
             mediaProjection = projection
 
-            val wm = getSystemService(Context.WINDOW_SERVICE) as WindowManager
+            val wm = getSystemService(Context.WINDOW_SERVICE) as? WindowManager
+                ?: throw IllegalStateException("WindowManager unavailable")
             val (fullW, fullH, dpi) = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                 val bounds = wm.maximumWindowMetrics.bounds
                 Triple(bounds.width(), bounds.height(), resources.configuration.densityDpi)
@@ -289,7 +295,11 @@ class ScreenMonitorService : Service() {
             // Android 14+ (SDK 34+) strictly requires registering MediaProjection.Callback BEFORE createVirtualDisplay()
             projection.registerCallback(projectionCallback, threadHandler)
 
-            val webRtcHost = (application as DroidLinkApp).webRtcHost
+            val webRtcHost = (application as? DroidLinkApp ?: applicationContext as? DroidLinkApp)?.webRtcHost
+                ?: run {
+                    stopScreenCapture()
+                    return
+                }
             val sth = webRtcHost.createSurfaceTextureHelper("DroidLinkScreenSTH")
             surfaceTextureHelper = sth
             sth.setTextureSize(captureWidth, captureHeight)

@@ -1,10 +1,22 @@
 package com.example
 
 import android.content.Context
+import android.content.Intent
 import androidx.test.core.app.ApplicationProvider
+import com.example.service.NotificationHelper
+import com.example.service.ServiceStateBus
+import com.example.service.WebPortalService
+import com.example.ui.DroidLinkViewModel
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
@@ -12,10 +24,71 @@ import org.robolectric.annotation.Config
 @Config(sdk = [36])
 class ExampleRobolectricTest {
 
-  @Test
-  fun `read string from context`() {
-    val context = ApplicationProvider.getApplicationContext<Context>()
-    val appName = context.getString(R.string.app_name)
-    assertEquals("DroidLink", appName)
-  }
+    @Test
+    fun `read string from context`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val appName = context.getString(R.string.app_name)
+        assertEquals("DroidLink", appName)
+    }
+
+    @Test
+    fun `offline gmail login updates session without crashing`() = runBlocking {
+        val app = ApplicationProvider.getApplicationContext<DroidLinkApp>()
+        val vm = DroidLinkViewModel(app)
+        val resultDeferred = CompletableDeferred<Result<String>>()
+
+        vm.authenticateWithGmailPassword(
+            email = "tester@gmail.com",
+            password = "password123",
+            isRegister = true,
+            vercelUrl = "https://droidlink-sage.vercel.app/",
+            skipWebsiteCheck = true
+        ) { res ->
+            resultDeferred.complete(res)
+        }
+
+        val outcome = withTimeout(5_000L) { resultDeferred.await() }
+        assertTrue(outcome.isSuccess)
+        assertEquals("tester@gmail.com", outcome.getOrNull())
+
+        val settings = app.repository.getSettings()
+        assertEquals("tester@gmail.com", settings.loggedInAccountEmail)
+    }
+
+    @Test
+    fun `web portal service start and refresh capabilities handle lifecycle safely`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val controller = Robolectric.buildService(WebPortalService::class.java).create()
+        val service = controller.get()
+
+        service.onStartCommand(
+            Intent(context, WebPortalService::class.java).setAction(WebPortalService.ACTION_START),
+            0,
+            1
+        )
+        assertTrue(WebPortalService.isServiceActive)
+
+        service.onStartCommand(
+            Intent(context, WebPortalService::class.java).setAction(WebPortalService.ACTION_REFRESH_CAPS),
+            0,
+            2
+        )
+
+        service.onStartCommand(
+            Intent(context, WebPortalService::class.java).setAction(WebPortalService.ACTION_STOP),
+            0,
+            3
+        )
+        assertFalse(WebPortalService.isServiceActive)
+        assertFalse(ServiceStateBus.state.value.isPortalRunning)
+
+        controller.destroy()
+    }
+
+    @Test
+    fun `notification helper builds fallback notification cleanly`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val notif = NotificationHelper.buildMinimalFallbackNotification(context)
+        assertNotNull(notif)
+    }
 }
