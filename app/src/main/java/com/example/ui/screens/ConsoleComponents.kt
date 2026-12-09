@@ -220,6 +220,26 @@ fun StatusPill(
 }
 
 @Composable
+fun rememberSampledDrawableBitmap(
+    @androidx.annotation.DrawableRes resId: Int,
+    inSampleSize: Int = 2
+): ImageBitmap? {
+    val context = LocalContext.current
+    return remember(resId, inSampleSize) {
+        runCatching {
+            val opts = BitmapFactory.Options().apply {
+                this.inScaled = false
+                this.inSampleSize = inSampleSize
+                this.inPreferredConfig = android.graphics.Bitmap.Config.RGB_565
+            }
+            context.resources.openRawResource(resId).use { stream ->
+                BitmapFactory.decodeStream(stream, null, opts)?.asImageBitmap()
+            }
+        }.getOrNull()
+    }
+}
+
+@Composable
 fun LiveJpegPreviewBox(
     isActive: Boolean,
     frameProvider: () -> ByteArray?,

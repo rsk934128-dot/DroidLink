@@ -75,6 +75,10 @@ class WebPortalService : Service(), LifecycleOwner {
         var isInlineRecordingActive: Boolean = false
             private set
 
+        @Volatile
+        private var lastStartRequestMs: Long = 0L
+        private val startLock = Any()
+
         fun hasCameraFgsCapability(): Boolean =
             ServiceStateBus.state.value.isPortalRunning && activeCameraFgsCapability
 
@@ -93,33 +97,39 @@ class WebPortalService : Service(), LifecycleOwner {
         }
 
         fun start(context: Context, fromBackground: Boolean = false) {
-            if (isServiceActive && ServiceStateBus.state.value.isPortalRunning) return
-            if (fromBackground && !canStartForegroundFromBackground(context)) {
-                NotificationHelper.showResumeHostNotification(context.applicationContext)
-                ServiceStateBus.setLastWebEvent(
-                    "Background host deferred until battery optimization is Unrestricted or app is opened"
-                )
-                return
-            }
-            val intent = Intent(context, WebPortalService::class.java).apply { action = ACTION_START }
-            if (isServiceActive) {
-                runCatching { context.startService(intent) }
-                return
-            }
-            runCatching {
-                ContextCompat.startForegroundService(context, intent)
-            }.onFailure { err ->
-                if (ServiceStateBus.state.value.isAppInForeground) {
-                    runCatching { context.startService(intent) }.onFailure {
-                        ServiceStateBus.setLastWebEvent(
-                            "Host start deferred: ${err.localizedMessage ?: "OS restriction"}"
-                        )
-                    }
-                } else {
+            synchronized(startLock) {
+                if (isServiceActive && ServiceStateBus.state.value.isPortalRunning) return
+                val now = SystemClock.elapsedRealtime()
+                if (!isServiceActive && now - lastStartRequestMs < 1_500L) return
+                if (fromBackground && !canStartForegroundFromBackground(context)) {
                     NotificationHelper.showResumeHostNotification(context.applicationContext)
                     ServiceStateBus.setLastWebEvent(
-                        "Host background start deferred: ${err.localizedMessage ?: "OS restriction"}"
+                        "Background host deferred until battery optimization is Unrestricted or app is opened"
                     )
+                    return
+                }
+                val intent = Intent(context, WebPortalService::class.java).apply { action = ACTION_START }
+                if (isServiceActive) {
+                    runCatching { context.startService(intent) }
+                    return
+                }
+                lastStartRequestMs = now
+                runCatching {
+                    ContextCompat.startForegroundService(context, intent)
+                }.onFailure { err ->
+                    lastStartRequestMs = 0L
+                    if (ServiceStateBus.state.value.isAppInForeground) {
+                        runCatching { context.startService(intent) }.onFailure {
+                            ServiceStateBus.setLastWebEvent(
+                                "Host start deferred: ${err.localizedMessage ?: "OS restriction"}"
+                            )
+                        }
+                    } else {
+                        NotificationHelper.showResumeHostNotification(context.applicationContext)
+                        ServiceStateBus.setLastWebEvent(
+                            "Host background start deferred: ${err.localizedMessage ?: "OS restriction"}"
+                        )
+                    }
                 }
             }
         }
@@ -247,6 +257,7 @@ class WebPortalService : Service(), LifecycleOwner {
         when (intent?.action) {
             ACTION_STOP -> {
                 explicitlyStopped = true
+                lastStartRequestMs = 0L
                 portalStartJob?.cancel()
                 portalStartJob = null
                 emiWatchdogJob?.cancel()
@@ -339,7 +350,9 @@ class WebPortalService : Service(), LifecycleOwner {
                 val promoted = startForegroundInternal(initialUrl)
                 if (!promoted) {
                     isServiceActive = false
+                    lastStartRequestMs = 0L
                     ServiceStateBus.updatePortalState(false, null, ServiceStateBus.state.value.localIpAddress)
+                    runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
                     stopSelf()
                     return START_NOT_STICKY
                 }
@@ -483,58 +496,63 @@ class WebPortalService : Service(), LifecycleOwner {
             if (wantCam) fullMask = fullMask or ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA
             if (wantMic) fullMask = fullMask or ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
 
-            val upgraded = runCatching {
+            val specialOk = runCatching {
                 startForeground(
                     NotificationHelper.NOTIF_ID_WEB_PORTAL,
                     notification,
-                    fullMask
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
                 )
             }.isSuccess
 
-            val promoted = if (upgraded) {
-                activeCameraFgsCapability = wantCam
-                activeMicFgsCapability = wantMic
+            val promoted = if (specialOk) {
+                val wantUpgradedMask = wantLoc || wantCam || wantMic
+                if (wantUpgradedMask) {
+                    val upgraded = runCatching {
+                        startForeground(
+                            NotificationHelper.NOTIF_ID_WEB_PORTAL,
+                            notification,
+                            fullMask
+                        )
+                    }.isSuccess
+                    if (upgraded) {
+                        activeCameraFgsCapability = wantCam
+                        activeMicFgsCapability = wantMic
+                    } else {
+                        activeCameraFgsCapability = false
+                        activeMicFgsCapability = false
+                        if (wantLoc) {
+                            runCatching {
+                                startForeground(
+                                    NotificationHelper.NOTIF_ID_WEB_PORTAL,
+                                    notification,
+                                    ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE or
+                                        ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION
+                                )
+                            }
+                        }
+                    }
+                } else {
+                    activeCameraFgsCapability = false
+                    activeMicFgsCapability = false
+                }
                 true
             } else {
                 activeCameraFgsCapability = false
                 activeMicFgsCapability = false
-                val baseLocMask = if (wantLoc) {
-                    ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE or ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION
-                } else {
-                    ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
-                }
-                val locOk = if (baseLocMask != ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE) {
-                    runCatching {
-                        startForeground(
-                            NotificationHelper.NOTIF_ID_WEB_PORTAL,
-                            notification,
-                            baseLocMask
-                        )
-                    }.isSuccess
-                } else {
-                    false
-                }
-                if (locOk) {
+                val fallbackSpecial = runCatching {
+                    startForeground(
+                        NotificationHelper.NOTIF_ID_WEB_PORTAL,
+                        fallbackNotification,
+                        ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
+                    )
+                }.isSuccess
+                if (fallbackSpecial) {
                     true
                 } else {
-                    val specialOk = runCatching {
-                        startForeground(
-                            NotificationHelper.NOTIF_ID_WEB_PORTAL,
-                            notification,
-                            ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
-                        )
+                    @Suppress("DEPRECATION")
+                    runCatching {
+                        startForeground(NotificationHelper.NOTIF_ID_WEB_PORTAL, fallbackNotification)
                     }.isSuccess
-                    if (specialOk) {
-                        true
-                    } else {
-                        runCatching {
-                            startForeground(
-                                NotificationHelper.NOTIF_ID_WEB_PORTAL,
-                                fallbackNotification,
-                                ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
-                            )
-                        }.isSuccess
-                    }
                 }
             }
             if (promoted) isForegroundPromoted = true
@@ -573,6 +591,7 @@ class WebPortalService : Service(), LifecycleOwner {
     override fun onDestroy() {
         isServiceActive = false
         isForegroundPromoted = false
+        lastStartRequestMs = 0L
         emiWatchdogJob?.cancel()
         emiWatchdogJob = null
         watchdogScope.cancel()

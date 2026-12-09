@@ -147,15 +147,36 @@ class RemoteMicService : Service() {
             stopIntent = stopIntent,
             requestCode = NotificationHelper.NOTIF_ID_REMOTE_MIC
         )
+        val fallbackNotification by lazy {
+            NotificationHelper.buildMinimalFallbackNotification(
+                context = this,
+                title = "DroidLink Remote Mic Exchange",
+                text = "Microphone audio active"
+            )
+        }
         return try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                startForeground(
-                    NotificationHelper.NOTIF_ID_REMOTE_MIC,
-                    notification,
-                    ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
-                )
+                val primaryOk = runCatching {
+                    startForeground(
+                        NotificationHelper.NOTIF_ID_REMOTE_MIC,
+                        notification,
+                        ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
+                    )
+                }.isSuccess
+                if (!primaryOk) {
+                    startForeground(
+                        NotificationHelper.NOTIF_ID_REMOTE_MIC,
+                        fallbackNotification,
+                        ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
+                    )
+                }
             } else {
-                startForeground(NotificationHelper.NOTIF_ID_REMOTE_MIC, notification)
+                val primaryOk = runCatching {
+                    startForeground(NotificationHelper.NOTIF_ID_REMOTE_MIC, notification)
+                }.isSuccess
+                if (!primaryOk) {
+                    startForeground(NotificationHelper.NOTIF_ID_REMOTE_MIC, fallbackNotification)
+                }
             }
             true
         } catch (e: Exception) {

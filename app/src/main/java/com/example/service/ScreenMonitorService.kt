@@ -72,6 +72,7 @@ class ScreenMonitorService : Service() {
         }
 
         fun start(context: Context, resultCode: Int, data: Intent) {
+            if (resultCode != Activity.RESULT_OK) return
             cacheConsent(resultCode, data)
             val intent = Intent(context, ScreenMonitorService::class.java).apply {
                 action = ACTION_START
@@ -83,6 +84,7 @@ class ScreenMonitorService : Service() {
         }
 
         fun armStandby(context: Context, resultCode: Int, data: Intent) {
+            if (resultCode != Activity.RESULT_OK) return
             cacheConsent(resultCode, data)
             val intent = Intent(context, ScreenMonitorService::class.java).apply {
                 action = ACTION_ARM_STANDBY
@@ -237,15 +239,36 @@ class ScreenMonitorService : Service() {
             stopIntent = stopIntent,
             requestCode = NotificationHelper.NOTIF_ID_SCREEN_MONITOR
         )
+        val fallbackNotification by lazy {
+            NotificationHelper.buildMinimalFallbackNotification(
+                context = this,
+                title = "DroidLink Screen Monitor",
+                text = "Screen sharing active"
+            )
+        }
         return try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                startForeground(
-                    NotificationHelper.NOTIF_ID_SCREEN_MONITOR,
-                    notification,
-                    ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
-                )
+                val primaryOk = runCatching {
+                    startForeground(
+                        NotificationHelper.NOTIF_ID_SCREEN_MONITOR,
+                        notification,
+                        ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
+                    )
+                }.isSuccess
+                if (!primaryOk) {
+                    startForeground(
+                        NotificationHelper.NOTIF_ID_SCREEN_MONITOR,
+                        fallbackNotification,
+                        ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
+                    )
+                }
             } else {
-                startForeground(NotificationHelper.NOTIF_ID_SCREEN_MONITOR, notification)
+                val primaryOk = runCatching {
+                    startForeground(NotificationHelper.NOTIF_ID_SCREEN_MONITOR, notification)
+                }.isSuccess
+                if (!primaryOk) {
+                    startForeground(NotificationHelper.NOTIF_ID_SCREEN_MONITOR, fallbackNotification)
+                }
             }
             true
         } catch (e: Exception) {

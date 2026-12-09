@@ -98,7 +98,25 @@ class ExampleRobolectricTest {
     @Test
     fun `notification helper builds fallback notification cleanly`() {
         val context = ApplicationProvider.getApplicationContext<Context>()
+        NotificationHelper.ensureChannel(context)
+        val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as android.app.NotificationManager
+        val silentChannel = manager.getNotificationChannel(NotificationHelper.SILENT_BG_CHANNEL_ID)
+        assertNotNull(silentChannel)
+        assertTrue(
+            "Foreground service channel importance must be at least IMPORTANCE_LOW",
+            silentChannel!!.importance >= android.app.NotificationManager.IMPORTANCE_LOW
+        )
         val notif = NotificationHelper.buildMinimalFallbackNotification(context)
         assertNotNull(notif)
+    }
+
+    @Test
+    fun `rapid web portal start calls and crash diagnostics handle cleanly`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        WebPortalService.start(context, fromBackground = false)
+        WebPortalService.start(context, fromBackground = false)
+
+        assertEquals(null, DroidLinkApp.peekLastCrashReport(context))
+        DroidLinkApp.clearLastCrashReport(context)
     }
 }

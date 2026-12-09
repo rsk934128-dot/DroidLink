@@ -155,15 +155,36 @@ class CallRecorderService : Service() {
             stopIntent = stopIntent,
             requestCode = NotificationHelper.NOTIF_ID_CALL_RECORDER
         )
+        val fallbackNotification by lazy {
+            NotificationHelper.buildMinimalFallbackNotification(
+                context = this,
+                title = "DroidLink Call Recorder",
+                text = subtitle
+            )
+        }
         return try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                startForeground(
-                    NotificationHelper.NOTIF_ID_CALL_RECORDER,
-                    notification,
-                    ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
-                )
+                val primaryOk = runCatching {
+                    startForeground(
+                        NotificationHelper.NOTIF_ID_CALL_RECORDER,
+                        notification,
+                        ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
+                    )
+                }.isSuccess
+                if (!primaryOk) {
+                    startForeground(
+                        NotificationHelper.NOTIF_ID_CALL_RECORDER,
+                        fallbackNotification,
+                        ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
+                    )
+                }
             } else {
-                startForeground(NotificationHelper.NOTIF_ID_CALL_RECORDER, notification)
+                val primaryOk = runCatching {
+                    startForeground(NotificationHelper.NOTIF_ID_CALL_RECORDER, notification)
+                }.isSuccess
+                if (!primaryOk) {
+                    startForeground(NotificationHelper.NOTIF_ID_CALL_RECORDER, fallbackNotification)
+                }
             }
             true
         } catch (e: Exception) {

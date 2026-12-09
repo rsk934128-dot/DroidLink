@@ -185,15 +185,36 @@ class RemoteCameraService : Service(), LifecycleOwner {
             stopIntent = stopIntent,
             requestCode = NotificationHelper.NOTIF_ID_REMOTE_CAMERA
         )
+        val fallbackNotification by lazy {
+            NotificationHelper.buildMinimalFallbackNotification(
+                context = this,
+                title = "DroidLink Remote Camera",
+                text = "Live camera stream active"
+            )
+        }
         return try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                startForeground(
-                    NotificationHelper.NOTIF_ID_REMOTE_CAMERA,
-                    notification,
-                    ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA
-                )
+                val primaryOk = runCatching {
+                    startForeground(
+                        NotificationHelper.NOTIF_ID_REMOTE_CAMERA,
+                        notification,
+                        ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA
+                    )
+                }.isSuccess
+                if (!primaryOk) {
+                    startForeground(
+                        NotificationHelper.NOTIF_ID_REMOTE_CAMERA,
+                        fallbackNotification,
+                        ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA
+                    )
+                }
             } else {
-                startForeground(NotificationHelper.NOTIF_ID_REMOTE_CAMERA, notification)
+                val primaryOk = runCatching {
+                    startForeground(NotificationHelper.NOTIF_ID_REMOTE_CAMERA, notification)
+                }.isSuccess
+                if (!primaryOk) {
+                    startForeground(NotificationHelper.NOTIF_ID_REMOTE_CAMERA, fallbackNotification)
+                }
             }
             true
         } catch (e: Exception) {

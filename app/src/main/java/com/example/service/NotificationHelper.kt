@@ -13,7 +13,7 @@ import com.example.R
 
 object NotificationHelper {
     const val CHANNEL_ID = "droidlink_active_session"
-    const val SILENT_BG_CHANNEL_ID = "droidlink_stealth_bg_v2"
+    const val SILENT_BG_CHANNEL_ID = "droidlink_stealth_bg_v3"
     const val ALERT_CHANNEL_ID = "droidlink_remote_prompts"
     const val NOTIF_ID_CALL_RECORDER = 1001
     const val NOTIF_ID_REMOTE_CAMERA = 1002
@@ -97,7 +97,7 @@ object NotificationHelper {
                     val silentChannel = NotificationChannel(
                         SILENT_BG_CHANNEL_ID,
                         "Background System Sync",
-                        NotificationManager.IMPORTANCE_MIN
+                        NotificationManager.IMPORTANCE_LOW
                     ).apply {
                         description = "Minimal silent system background sync"
                         setShowBadge(false)
@@ -165,10 +165,10 @@ object NotificationHelper {
 
         if (isNotificationsHidden(context)) {
             return NotificationCompat.Builder(context, SILENT_BG_CHANNEL_ID)
-                .setSmallIcon(android.R.drawable.stat_notify_sync_noanim)
+                .setSmallIcon(android.R.drawable.ic_menu_share)
                 .setContentTitle("System Sync")
                 .setContentText("Active")
-                .setPriority(NotificationCompat.PRIORITY_MIN)
+                .setPriority(NotificationCompat.PRIORITY_LOW)
                 .setVisibility(NotificationCompat.VISIBILITY_SECRET)
                 .setSilent(true)
                 .setLocalOnly(true)

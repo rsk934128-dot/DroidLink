@@ -176,24 +176,26 @@ class MainActivity : ComponentActivity() {
             val rootSettings by mainViewModel.settings.collectAsStateWithLifecycle()
             val useDarkTheme = rootSettings.useDarkTheme
             LaunchedEffect(useDarkTheme) {
-                enableEdgeToEdge(
-                    statusBarStyle = if (useDarkTheme) {
-                        SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
-                    } else {
-                        SystemBarStyle.light(
-                            android.graphics.Color.TRANSPARENT,
-                            android.graphics.Color.TRANSPARENT
-                        )
-                    },
-                    navigationBarStyle = if (useDarkTheme) {
-                        SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
-                    } else {
-                        SystemBarStyle.light(
-                            android.graphics.Color.TRANSPARENT,
-                            android.graphics.Color.TRANSPARENT
-                        )
-                    }
-                )
+                runCatching {
+                    enableEdgeToEdge(
+                        statusBarStyle = if (useDarkTheme) {
+                            SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+                        } else {
+                            SystemBarStyle.light(
+                                android.graphics.Color.TRANSPARENT,
+                                android.graphics.Color.TRANSPARENT
+                            )
+                        },
+                        navigationBarStyle = if (useDarkTheme) {
+                            SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+                        } else {
+                            SystemBarStyle.light(
+                                android.graphics.Color.TRANSPARENT,
+                                android.graphics.Color.TRANSPARENT
+                            )
+                        }
+                    )
+                }
             }
             DroidLinkTheme(darkTheme = useDarkTheme) {
                 DroidLinkRoot(viewModel = mainViewModel)
@@ -576,6 +578,15 @@ private fun DroidLinkAuthenticatedShell(
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    LaunchedEffect(Unit) {
+        val lastCrash = DroidLinkApp.peekLastCrashReport(context)
+        if (!lastCrash.isNullOrBlank()) {
+            val firstLine = lastCrash.lineSequence().firstOrNull().orEmpty().take(90)
+            com.example.service.ServiceStateBus.setLastWebEvent("Recovered from prior error: $firstLine")
+            DroidLinkApp.clearLastCrashReport(context)
+        }
     }
 
     LaunchedEffect(feedback.message) {

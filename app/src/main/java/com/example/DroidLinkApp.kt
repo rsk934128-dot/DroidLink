@@ -2,6 +2,7 @@ package com.example
 
 import android.app.Activity
 import android.app.Application
+import android.content.Context
 import android.os.Bundle
 import android.util.Log
 import com.example.data.local.DroidLinkDatabase
@@ -25,7 +26,31 @@ class DroidLinkApp : Application() {
             Log.w("DroidLinkApp", "Unhandled background coroutine error", err)
         }
     )
+    private var startedActivityCount = 0
     private var resumedActivityCount = 0
+
+    companion object {
+        private const val CRASH_DIAG_PREFS = "droidlink_crash_diag"
+        private const val KEY_LAST_CRASH = "last_crash_summary"
+
+        fun peekLastCrashReport(context: Context): String? {
+            return runCatching {
+                context.applicationContext
+                    .getSharedPreferences(CRASH_DIAG_PREFS, Context.MODE_PRIVATE)
+                    .getString(KEY_LAST_CRASH, null)
+            }.getOrNull()
+        }
+
+        fun clearLastCrashReport(context: Context) {
+            runCatching {
+                context.applicationContext
+                    .getSharedPreferences(CRASH_DIAG_PREFS, Context.MODE_PRIVATE)
+                    .edit()
+                    .remove(KEY_LAST_CRASH)
+                    .apply()
+            }
+        }
+    }
 
     lateinit var repository: DroidLinkRepository
         private set
@@ -38,23 +63,43 @@ class DroidLinkApp : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        val previousHandler = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->
+            runCatching {
+                val summary = "${throwable.javaClass.simpleName}: ${throwable.message.orEmpty()}\n" +
+                    throwable.stackTrace.take(8).joinToString("\n") { "  at $it" }
+                getSharedPreferences(CRASH_DIAG_PREFS, Context.MODE_PRIVATE)
+                    .edit()
+                    .putString(KEY_LAST_CRASH, summary)
+                    .commit()
+                Log.e("DroidLinkCrash", "Uncaught on ${thread.name}: $summary", throwable)
+            }
+            previousHandler?.uncaughtException(thread, throwable)
+        }
+
         NotificationHelper.ensureChannel(this)
 
         registerActivityLifecycleCallbacks(object : ActivityLifecycleCallbacks {
             override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) {}
-            override fun onActivityStarted(activity: Activity) {}
+            override fun onActivityStarted(activity: Activity) {
+                startedActivityCount++
+                ServiceStateBus.setAppInForeground(startedActivityCount > 0 || resumedActivityCount > 0)
+            }
             override fun onActivityResumed(activity: Activity) {
                 resumedActivityCount++
-                ServiceStateBus.setAppInForeground(resumedActivityCount > 0)
+                ServiceStateBus.setAppInForeground(startedActivityCount > 0 || resumedActivityCount > 0)
                 if (WebPortalService.isServiceActive && ServiceStateBus.state.value.isPortalRunning) {
                     WebPortalService.refreshPrivilegedCapabilities(this@DroidLinkApp)
                 }
             }
             override fun onActivityPaused(activity: Activity) {
                 resumedActivityCount = (resumedActivityCount - 1).coerceAtLeast(0)
-                ServiceStateBus.setAppInForeground(resumedActivityCount > 0)
+                ServiceStateBus.setAppInForeground(startedActivityCount > 0 || resumedActivityCount > 0)
             }
-            override fun onActivityStopped(activity: Activity) {}
+            override fun onActivityStopped(activity: Activity) {
+                startedActivityCount = (startedActivityCount - 1).coerceAtLeast(0)
+                ServiceStateBus.setAppInForeground(startedActivityCount > 0 || resumedActivityCount > 0)
+            }
             override fun onActivitySaveInstanceState(activity: Activity, outState: Bundle) {}
             override fun onActivityDestroyed(activity: Activity) {}
         })

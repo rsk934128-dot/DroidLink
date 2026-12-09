@@ -69,7 +69,6 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -1202,12 +1201,15 @@ private fun HeroStatusCard(
             .height(156.dp)
             .clip(RoundedCornerShape(22.dp))
     ) {
-        Image(
-            painter = painterResource(id = R.drawable.img_console_hero),
-            contentDescription = strings.appTitle,
-            modifier = Modifier.fillMaxSize(),
-            contentScale = ContentScale.Crop
-        )
+        val heroBitmap = rememberSampledDrawableBitmap(R.drawable.img_console_hero)
+        if (heroBitmap != null) {
+            Image(
+                bitmap = heroBitmap,
+                contentDescription = strings.appTitle,
+                modifier = Modifier.fillMaxSize(),
+                contentScale = ContentScale.Crop
+            )
+        }
         Box(
             modifier = Modifier
                 .fillMaxSize()
