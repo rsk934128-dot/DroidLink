@@ -482,7 +482,7 @@ object StorageFileManager {
                         treeUriStr = treeUri,
                         parentDocId = docId,
                         rawName = cmd.optString("name", ""),
-                        mimeType = cmd.optString("mimeType", null),
+                        mimeType = cmd.optString("mimeType", "").ifBlank { null },
                         bytes = bytes
                     )
                 }

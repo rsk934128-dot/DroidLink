@@ -77,7 +77,7 @@ class DroidLinkApp : Application() {
             previousHandler?.uncaughtException(thread, throwable)
         }
 
-        NotificationHelper.ensureChannel(this)
+        runCatching { NotificationHelper.ensureChannel(this) }
 
         registerActivityLifecycleCallbacks(object : ActivityLifecycleCallbacks {
             override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) {}
@@ -119,18 +119,20 @@ class DroidLinkApp : Application() {
                 NotificationHelper.setNotificationsHiddenSync(this@DroidLinkApp, s.hideMobileNotifications)
             }
         }
-        ServiceStateBus.setHideMobileNotifications(NotificationHelper.isNotificationsHidden(this))
-        ServiceStateBus.setOnlineState(syncManager.isNetworkAvailable())
+        runCatching { ServiceStateBus.setHideMobileNotifications(NotificationHelper.isNotificationsHidden(this)) }
+        runCatching { ServiceStateBus.setOnlineState(syncManager.isNetworkAvailable()) }
 
-        syncManager.registerNetworkAutoSync {
-            ServiceStateBus.setOnlineState(true)
-            appScope.launch {
-                runCatching {
-                    val settings = repository.getSettings()
-                    if (settings.autoUploadAfterCall &&
-                        (settings.websiteUploadUrl.isNotBlank() || settings.vercelRelayUrl.isNotBlank())
-                    ) {
-                        repository.syncAllPending()
+        runCatching {
+            syncManager.registerNetworkAutoSync {
+                ServiceStateBus.setOnlineState(true)
+                appScope.launch {
+                    runCatching {
+                        val settings = repository.getSettings()
+                        if (settings.autoUploadAfterCall &&
+                            (settings.websiteUploadUrl.isNotBlank() || settings.vercelRelayUrl.isNotBlank())
+                        ) {
+                            repository.syncAllPending()
+                        }
                     }
                 }
             }

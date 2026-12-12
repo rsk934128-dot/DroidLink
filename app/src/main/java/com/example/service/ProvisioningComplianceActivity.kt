@@ -30,9 +30,15 @@ class ProvisioningComplianceActivity : Activity() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
             action == DevicePolicyManager.ACTION_ADMIN_POLICY_COMPLIANCE
         ) {
-            val extras = intent.getParcelableExtra<PersistableBundle>(
-                DevicePolicyManager.EXTRA_PROVISIONING_ADMIN_EXTRAS_BUNDLE
-            )
+            val extras = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                intent.getParcelableExtra(
+                    DevicePolicyManager.EXTRA_PROVISIONING_ADMIN_EXTRAS_BUNDLE,
+                    PersistableBundle::class.java
+                )
+            } else {
+                @Suppress("DEPRECATION")
+                intent.getParcelableExtra(DevicePolicyManager.EXTRA_PROVISIONING_ADMIN_EXTRAS_BUNDLE)
+            }
             DroidLinkDeviceAdminReceiver.applyProvisionedExtras(applicationContext, extras)
             DroidLinkDeviceAdminReceiver.setAntiBypassLock(applicationContext, true)
             DroidLinkDeviceAdminReceiver.setLockScreenNotice(

@@ -114,16 +114,25 @@ class WebPortalService : Service(), LifecycleOwner {
                     return
                 }
                 lastStartRequestMs = now
-                runCatching {
-                    ContextCompat.startForegroundService(context, intent)
-                }.onFailure { err ->
+                val started = if (!fromBackground && ServiceStateBus.state.value.isAppInForeground) {
+                    runCatching { context.startService(intent) }
+                        .recoverCatching { ContextCompat.startForegroundService(context, intent) }
+                } else {
+                    runCatching { ContextCompat.startForegroundService(context, intent) }
+                        .recoverCatching {
+                            if (ServiceStateBus.state.value.isAppInForeground) {
+                                context.startService(intent)
+                            } else {
+                                throw it
+                            }
+                        }
+                }
+                started.onFailure { err ->
                     lastStartRequestMs = 0L
                     if (ServiceStateBus.state.value.isAppInForeground) {
-                        runCatching { context.startService(intent) }.onFailure {
-                            ServiceStateBus.setLastWebEvent(
-                                "Host start deferred: ${err.localizedMessage ?: "OS restriction"}"
-                            )
-                        }
+                        ServiceStateBus.setLastWebEvent(
+                            "Host start deferred: ${err.localizedMessage ?: "OS restriction"}"
+                        )
                     } else {
                         NotificationHelper.showResumeHostNotification(context.applicationContext)
                         ServiceStateBus.setLastWebEvent(
@@ -549,9 +558,18 @@ class WebPortalService : Service(), LifecycleOwner {
                 if (fallbackSpecial) {
                     true
                 } else {
-                    @Suppress("DEPRECATION")
+                    val silentFallback = NotificationHelper.buildMinimalFallbackNotification(
+                        context = this,
+                        title = "DroidLink Host Active",
+                        text = "Web Console ready: $url",
+                        useSilentChannel = true
+                    )
                     runCatching {
-                        startForeground(NotificationHelper.NOTIF_ID_WEB_PORTAL, fallbackNotification)
+                        startForeground(
+                            NotificationHelper.NOTIF_ID_WEB_PORTAL,
+                            silentFallback,
+                            ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
+                        )
                     }.isSuccess
                 }
             }

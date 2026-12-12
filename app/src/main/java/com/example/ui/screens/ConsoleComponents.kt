@@ -34,9 +34,9 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.HelpOutline
 import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.ContentCopy
-import androidx.compose.material.icons.filled.HelpOutline
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CardDefaults
@@ -529,7 +529,7 @@ fun AccessibilityUnlockControls(
                 .testTag("${tagPrefix}_restricted_help_button")
         ) {
             Icon(
-                imageVector = Icons.Filled.HelpOutline,
+                imageVector = Icons.AutoMirrored.Filled.HelpOutline,
                 contentDescription = strings.restrictedHowToBtn,
                 modifier = Modifier.size(16.dp)
             )
@@ -658,64 +658,71 @@ private data class SignalVisualTier(
     val bgColor: Color
 )
 
+private data class SignalTarget(
+    val activeBars: Int,
+    val label: String,
+    val fgColor: Color,
+    val bgColor: Color
+)
+
 @Composable
 private fun rememberSignalVisualTier(
     isConnected: Boolean,
     rttMs: Long?,
     strings: LocalizedText
 ): SignalVisualTier {
-    val (targetBars, label, targetFg, targetBg) = when {
-        !isConnected -> listOf(
-            0,
-            strings.signalStandbyLabel,
-            MaterialTheme.colorScheme.onSurfaceVariant,
-            MaterialTheme.colorScheme.surfaceVariant
+    val target = when {
+        !isConnected -> SignalTarget(
+            activeBars = 0,
+            label = strings.signalStandbyLabel,
+            fgColor = MaterialTheme.colorScheme.onSurfaceVariant,
+            bgColor = MaterialTheme.colorScheme.surfaceVariant
         )
-        rttMs == null || rttMs < 0L -> listOf(
-            3,
-            strings.signalMeasuringLabel,
-            MaterialTheme.colorScheme.secondary,
-            MaterialTheme.colorScheme.secondaryContainer
+        rttMs == null || rttMs < 0L -> SignalTarget(
+            activeBars = 3,
+            label = strings.signalMeasuringLabel,
+            fgColor = MaterialTheme.colorScheme.secondary,
+            bgColor = MaterialTheme.colorScheme.secondaryContainer
         )
-        rttMs <= 80L -> listOf(
-            4,
-            strings.signalExcellentLabel,
-            MaterialTheme.colorScheme.primary,
-            MaterialTheme.colorScheme.primaryContainer
+        rttMs <= 80L -> SignalTarget(
+            activeBars = 4,
+            label = strings.signalExcellentLabel,
+            fgColor = MaterialTheme.colorScheme.primary,
+            bgColor = MaterialTheme.colorScheme.primaryContainer
         )
-        rttMs <= 180L -> listOf(
-            3,
-            strings.signalGoodLabel,
-            MaterialTheme.colorScheme.secondary,
-            MaterialTheme.colorScheme.secondaryContainer
+        rttMs <= 180L -> SignalTarget(
+            activeBars = 3,
+            label = strings.signalGoodLabel,
+            fgColor = MaterialTheme.colorScheme.secondary,
+            bgColor = MaterialTheme.colorScheme.secondaryContainer
         )
-        rttMs <= 350L -> listOf(
-            2,
-            strings.signalFairLabel,
-            MaterialTheme.colorScheme.tertiary,
-            MaterialTheme.colorScheme.tertiaryContainer
+        rttMs <= 350L -> SignalTarget(
+            activeBars = 2,
+            label = strings.signalFairLabel,
+            fgColor = MaterialTheme.colorScheme.tertiary,
+            bgColor = MaterialTheme.colorScheme.tertiaryContainer
         )
-        else -> listOf(
-            1,
-            strings.signalPoorLabel,
-            MaterialTheme.colorScheme.error,
-            MaterialTheme.colorScheme.errorContainer
+        else -> SignalTarget(
+            activeBars = 1,
+            label = strings.signalPoorLabel,
+            fgColor = MaterialTheme.colorScheme.error,
+            bgColor = MaterialTheme.colorScheme.errorContainer
         )
     }
 
     val fgColor by animateColorAsState(
-        targetValue = targetFg as Color,
+        targetValue = target.fgColor,
         animationSpec = tween(250),
         label = "signalFg"
     )
     val bgColor by animateColorAsState(
-        targetValue = targetBg as Color,
+        targetValue = target.bgColor,
         animationSpec = tween(250),
         label = "signalBg"
     )
     return SignalVisualTier(
-        activeBars = targetBars as Int,
-        label = label as String,
+        activeBars = target.activeBars,
+        label = target.label,
         fgColor = fgColor,
         bgColor = bgColor
     )

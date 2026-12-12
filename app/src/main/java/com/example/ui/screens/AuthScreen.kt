@@ -39,8 +39,8 @@ import androidx.compose.material.icons.filled.Email
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.LightMode
+import androidx.compose.material.icons.automirrored.filled.Login
 import androidx.compose.material.icons.filled.Lock
-import androidx.compose.material.icons.filled.Login
 import androidx.compose.material.icons.filled.OfflineBolt
 import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material.icons.filled.Refresh
@@ -370,7 +370,7 @@ fun AuthScreen(
                         ) {
                             AuthModeTab(
                                 selected = !isRegisterMode,
-                                icon = Icons.Filled.Login,
+                                icon = Icons.AutoMirrored.Filled.Login,
                                 label = if (useBengali) "লগইন" else "Login",
                                 onClick = {
                                     isRegisterMode = false
@@ -684,7 +684,7 @@ fun AuthScreen(
                             )
                         } else {
                             Icon(
-                                imageVector = if (isRegisterMode) Icons.Filled.PersonAdd else Icons.Filled.Login,
+                                imageVector = if (isRegisterMode) Icons.Filled.PersonAdd else Icons.AutoMirrored.Filled.Login,
                                 contentDescription = null,
                                 modifier = Modifier.size(19.dp)
                             )
@@ -757,7 +757,7 @@ fun AuthScreen(
                             )
                         } else {
                             Icon(
-                                imageVector = Icons.Filled.Login,
+                                imageVector = Icons.AutoMirrored.Filled.Login,
                                 contentDescription = "Sign in with Google",
                                 modifier = Modifier.size(18.dp)
                             )

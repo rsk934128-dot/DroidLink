@@ -50,9 +50,13 @@ class RemoteMicService : Service() {
                 action = ACTION_START
                 putExtra(EXTRA_FROM_BRIDGE, fromBridge)
             }
-            runCatching {
-                ContextCompat.startForegroundService(context, intent)
-            }.onFailure { err ->
+            val started = if (ServiceStateBus.state.value.isAppInForeground) {
+                runCatching { context.startService(intent) }
+                    .recoverCatching { ContextCompat.startForegroundService(context, intent) }
+            } else {
+                runCatching { ContextCompat.startForegroundService(context, intent) }
+            }
+            started.onFailure { err ->
                 ServiceStateBus.updateMicExchangeState(active = false)
                 if (!fromBridge) {
                     RemoteBridgeActivity.onBackgroundBlocked(

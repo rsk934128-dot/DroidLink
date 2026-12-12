@@ -4,6 +4,7 @@ import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
 import android.media.Image
+import android.os.Build
 import androidx.core.content.ContextCompat
 import android.util.Log
 import com.example.service.RemoteControlAccessibilityService
@@ -36,6 +37,8 @@ import org.webrtc.RtpReceiver
 import org.webrtc.RtpTransceiver
 import org.webrtc.SdpObserver
 import org.webrtc.SessionDescription
+import org.webrtc.SoftwareVideoDecoderFactory
+import org.webrtc.SoftwareVideoEncoderFactory
 import org.webrtc.SurfaceTextureHelper
 import org.webrtc.VideoFrame
 import org.webrtc.VideoSource
@@ -46,6 +49,38 @@ import java.nio.charset.StandardCharsets
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ConcurrentLinkedQueue
+
+internal object WebRtcCapabilityHelper {
+    fun isEmulatorEnvironment(
+        fingerprint: String = Build.FINGERPRINT.orEmpty(),
+        model: String = Build.MODEL.orEmpty(),
+        manufacturer: String = Build.MANUFACTURER.orEmpty(),
+        brand: String = Build.BRAND.orEmpty(),
+        device: String = Build.DEVICE.orEmpty(),
+        product: String = Build.PRODUCT.orEmpty(),
+        hardware: String = Build.HARDWARE.orEmpty()
+    ): Boolean {
+        return fingerprint.startsWith("generic", ignoreCase = true) ||
+            fingerprint.startsWith("unknown", ignoreCase = true) ||
+            model.contains("google_sdk", ignoreCase = true) ||
+            model.contains("Emulator", ignoreCase = true) ||
+            model.contains("Android SDK built for", ignoreCase = true) ||
+            manufacturer.contains("Genymotion", ignoreCase = true) ||
+            (brand.startsWith("generic", ignoreCase = true) && device.startsWith("generic", ignoreCase = true)) ||
+            product.contains("sdk", ignoreCase = true) ||
+            hardware.contains("goldfish", ignoreCase = true) ||
+            hardware.contains("ranchu", ignoreCase = true)
+    }
+
+    fun queryHardwareAudioCapabilities(
+        aecCheck: () -> Boolean = { JavaAudioDeviceModule.isBuiltInAcousticEchoCancelerSupported() },
+        nsCheck: () -> Boolean = { JavaAudioDeviceModule.isBuiltInNoiseSuppressorSupported() }
+    ): Pair<Boolean, Boolean> {
+        val hwAec = runCatching { aecCheck() }.getOrDefault(false)
+        val hwNs = runCatching { nsCheck() }.getOrDefault(false)
+        return hwAec to hwNs
+    }
+}
 
 data class WebRtcOfferAnswer(
     val sessionId: String,
@@ -63,13 +98,14 @@ class WebRtcHostManager(private val context: Context) {
     )
 
     private val lock = Any()
+    @Volatile
     private var initialized = false
-    private lateinit var eglBase: EglBase
-    private lateinit var factory: PeerConnectionFactory
-    private lateinit var screenVideoSource: VideoSource
-    private lateinit var screenVideoTrack: VideoTrack
-    private lateinit var cameraVideoSource: VideoSource
-    private lateinit var cameraVideoTrack: VideoTrack
+    private var eglBase: EglBase? = null
+    private var factory: PeerConnectionFactory? = null
+    private var screenVideoSource: VideoSource? = null
+    private var screenVideoTrack: VideoTrack? = null
+    private var cameraVideoSource: VideoSource? = null
+    private var cameraVideoTrack: VideoTrack? = null
     private var micAudioSource: AudioSource? = null
     private var micAudioTrack: AudioTrack? = null
 
@@ -116,6 +152,18 @@ class WebRtcHostManager(private val context: Context) {
         }
     }
 
+    private fun getOrCreateEglBase(): EglBase? {
+        eglBase?.let { return it }
+        return synchronized(lock) {
+            eglBase ?: runCatching { EglBase.create(null, EglBase.CONFIG_PLAIN) }
+                .onFailure { err ->
+                    Log.w("WebRtcHostManager", "EglBase initialization unavailable, using software video fallback", err)
+                }
+                .getOrNull()
+                ?.also { eglBase = it }
+        }
+    }
+
     fun ensureInitialized() {
         if (initialized) return
         synchronized(lock) {
@@ -125,15 +173,62 @@ class WebRtcHostManager(private val context: Context) {
                     .setEnableInternalTracer(false)
                     .createInitializationOptions()
             )
-            eglBase = EglBase.create()
-            val encoderFactory = DefaultVideoEncoderFactory(eglBase.eglBaseContext, true, true)
-            val decoderFactory = DefaultVideoDecoderFactory(eglBase.eglBaseContext)
+            val useSoftwareVideoOnly = WebRtcCapabilityHelper.isEmulatorEnvironment()
+            val sharedEglContext = if (useSoftwareVideoOnly) {
+                null
+            } else {
+                getOrCreateEglBase()?.eglBaseContext
+            }
+            val encoderFactory = if (sharedEglContext != null) {
+                DefaultVideoEncoderFactory(sharedEglContext, true, true)
+            } else {
+                SoftwareVideoEncoderFactory()
+            }
+            val decoderFactory = if (sharedEglContext != null) {
+                DefaultVideoDecoderFactory(sharedEglContext)
+            } else {
+                SoftwareVideoDecoderFactory()
+            }
+
+            val (hwAecSupported, hwNsSupported) = WebRtcCapabilityHelper.queryHardwareAudioCapabilities()
             val audioDeviceModule = JavaAudioDeviceModule.builder(appContext)
-                .setUseHardwareAcousticEchoCanceler(true)
-                .setUseHardwareNoiseSuppressor(true)
+                .setUseHardwareAcousticEchoCanceler(hwAecSupported)
+                .setUseHardwareNoiseSuppressor(hwNsSupported)
+                .setAudioRecordErrorCallback(object : JavaAudioDeviceModule.AudioRecordErrorCallback {
+                    override fun onWebRtcAudioRecordInitError(errorMessage: String?) {
+                        Log.w("WebRtcHostManager", "AudioRecord init warning: $errorMessage")
+                    }
+
+                    override fun onWebRtcAudioRecordStartError(
+                        errorCode: JavaAudioDeviceModule.AudioRecordStartErrorCode?,
+                        errorMessage: String?
+                    ) {
+                        Log.w("WebRtcHostManager", "AudioRecord start warning ($errorCode): $errorMessage")
+                    }
+
+                    override fun onWebRtcAudioRecordError(errorMessage: String?) {
+                        Log.w("WebRtcHostManager", "AudioRecord warning: $errorMessage")
+                    }
+                })
+                .setAudioTrackErrorCallback(object : JavaAudioDeviceModule.AudioTrackErrorCallback {
+                    override fun onWebRtcAudioTrackInitError(errorMessage: String?) {
+                        Log.w("WebRtcHostManager", "AudioTrack init warning: $errorMessage")
+                    }
+
+                    override fun onWebRtcAudioTrackStartError(
+                        errorCode: JavaAudioDeviceModule.AudioTrackStartErrorCode?,
+                        errorMessage: String?
+                    ) {
+                        Log.w("WebRtcHostManager", "AudioTrack start warning ($errorCode): $errorMessage")
+                    }
+
+                    override fun onWebRtcAudioTrackError(errorMessage: String?) {
+                        Log.w("WebRtcHostManager", "AudioTrack warning: $errorMessage")
+                    }
+                })
                 .createAudioDeviceModule()
 
-            factory = PeerConnectionFactory.builder()
+            val createdFactory = PeerConnectionFactory.builder()
                 .setAudioDeviceModule(audioDeviceModule)
                 .setVideoEncoderFactory(encoderFactory)
                 .setVideoDecoderFactory(decoderFactory)
@@ -141,33 +236,41 @@ class WebRtcHostManager(private val context: Context) {
 
             audioDeviceModule.release()
 
-            screenVideoSource = factory.createVideoSource(true)
-            screenVideoTrack = factory.createVideoTrack("droidlink_screen_v0", screenVideoSource).apply {
+            val screenSrc = createdFactory.createVideoSource(true)
+            val screenTrk = createdFactory.createVideoTrack("droidlink_screen_v0", screenSrc).apply {
                 setEnabled(true)
             }
 
-            cameraVideoSource = factory.createVideoSource(false)
-            cameraVideoTrack = factory.createVideoTrack("droidlink_cam_v0", cameraVideoSource).apply {
+            val camSrc = createdFactory.createVideoSource(false)
+            val camTrk = createdFactory.createVideoTrack("droidlink_cam_v0", camSrc).apply {
                 setEnabled(true)
             }
+
+            factory = createdFactory
+            screenVideoSource = screenSrc
+            screenVideoTrack = screenTrk
+            cameraVideoSource = camSrc
+            cameraVideoTrack = camTrk
             initialized = true
         }
     }
 
-    fun getEglContext(): EglBase.Context {
+    fun getEglContext(): EglBase.Context? {
         ensureInitialized()
-        return eglBase.eglBaseContext
+        return getOrCreateEglBase()?.eglBaseContext
     }
 
     fun createSurfaceTextureHelper(threadName: String): SurfaceTextureHelper {
         ensureInitialized()
-        return SurfaceTextureHelper.create(threadName, eglBase.eglBaseContext)
+        val eglContext = getOrCreateEglBase()?.eglBaseContext
+            ?: throw IllegalStateException("EGL context unavailable for screen capture")
+        return SurfaceTextureHelper.create(threadName, eglContext)
     }
 
     fun pushScreenFrame(frame: VideoFrame) {
         if (!initialized) return
         runCatching {
-            screenVideoSource.capturerObserver.onFrameCaptured(frame)
+            screenVideoSource?.capturerObserver?.onFrameCaptured(frame)
         }
     }
 
@@ -176,7 +279,7 @@ class WebRtcHostManager(private val context: Context) {
         runCatching {
             val buffer = NV21Buffer(nv21, width, height, null)
             val frame = VideoFrame(buffer, rotationDegrees, System.nanoTime())
-            cameraVideoSource.capturerObserver.onFrameCaptured(frame)
+            cameraVideoSource?.capturerObserver?.onFrameCaptured(frame)
             frame.release()
         }
     }
@@ -189,14 +292,15 @@ class WebRtcHostManager(private val context: Context) {
         if (!granted) return null
         ensureInitialized()
         synchronized(lock) {
+            val activeFactory = factory ?: return null
             if (micAudioTrack == null) {
                 val constraints = MediaConstraints().apply {
                     mandatory.add(MediaConstraints.KeyValuePair("googEchoCancellation", "true"))
                     mandatory.add(MediaConstraints.KeyValuePair("googNoiseSuppression", "true"))
                     mandatory.add(MediaConstraints.KeyValuePair("googAutoGainControl", "true"))
                 }
-                micAudioSource = factory.createAudioSource(constraints)
-                micAudioTrack = factory.createAudioTrack("droidlink_mic_a0", micAudioSource).apply {
+                micAudioSource = activeFactory.createAudioSource(constraints)
+                micAudioTrack = activeFactory.createAudioTrack("droidlink_mic_a0", micAudioSource).apply {
                     setEnabled(true)
                 }
             }
@@ -210,6 +314,7 @@ class WebRtcHostManager(private val context: Context) {
         includeAudio: Boolean = false
     ): WebRtcOfferAnswer {
         ensureInitialized()
+        val activeFactory = factory ?: throw IllegalStateException("PeerConnectionFactory unavailable")
         closeChannel(channel)
 
         val sessionId = UUID.randomUUID().toString()
@@ -326,7 +431,7 @@ class WebRtcHostManager(private val context: Context) {
             }
         }
 
-        val pc = factory.createPeerConnection(rtcConfig, observer)
+        val pc = activeFactory.createPeerConnection(rtcConfig, observer)
             ?: throw IllegalStateException("Unable to create PeerConnection")
 
         session = PeerSession(sessionId = sessionId, channel = channel, peerConnection = pc)
@@ -355,9 +460,9 @@ class WebRtcHostManager(private val context: Context) {
 
         // Bind outgoing media tracks to matching Unified Plan transceivers
         when (channel) {
-            "screen" -> bindVideoTrackToTransceiver(pc, screenVideoTrack)
+            "screen" -> screenVideoTrack?.let { bindVideoTrackToTransceiver(pc, it) }
             "camera" -> {
-                bindVideoTrackToTransceiver(pc, cameraVideoTrack)
+                cameraVideoTrack?.let { bindVideoTrackToTransceiver(pc, it) }
                 if (includeAudio) {
                     getOrCreateMicAudioTrack()?.let {
                         bindAudioTrackToTransceiver(pc, it, RtpTransceiver.RtpTransceiverDirection.SEND_ONLY)
@@ -529,6 +634,29 @@ class WebRtcHostManager(private val context: Context) {
     fun closeAll() {
         sessionsByChannel.keys.toList().forEach { closeChannel(it) }
         ServiceStateBus.updateWebRtcRtt(null)
+    }
+
+    fun release() {
+        closeAll()
+        synchronized(lock) {
+            runCatching { micAudioTrack?.dispose() }
+            runCatching { micAudioSource?.dispose() }
+            runCatching { cameraVideoTrack?.dispose() }
+            runCatching { cameraVideoSource?.dispose() }
+            runCatching { screenVideoTrack?.dispose() }
+            runCatching { screenVideoSource?.dispose() }
+            runCatching { factory?.dispose() }
+            runCatching { eglBase?.release() }
+            micAudioTrack = null
+            micAudioSource = null
+            cameraVideoTrack = null
+            cameraVideoSource = null
+            screenVideoTrack = null
+            screenVideoSource = null
+            factory = null
+            eglBase = null
+            initialized = false
+        }
     }
 
     private fun handleDataChannelMessage(dc: DataChannel, raw: String) {

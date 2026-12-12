@@ -4,16 +4,25 @@ import android.content.Context
 import android.content.Intent
 import android.os.Looper
 import androidx.test.core.app.ApplicationProvider
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import com.example.service.NotificationHelper
 import com.example.service.ServiceStateBus
 import com.example.service.WebPortalService
 import com.example.ui.DroidLinkViewModel
+import com.example.webrtc.WebRtcCapabilityHelper
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
@@ -24,6 +33,9 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [36])
 class ExampleRobolectricTest {
+
+    @get:Rule
+    val composeTestRule = createEmptyComposeRule()
 
     @Test
     fun `read string from context`() {
@@ -118,5 +130,100 @@ class ExampleRobolectricTest {
 
         assertEquals(null, DroidLinkApp.peekLastCrashReport(context))
         DroidLinkApp.clearLastCrashReport(context)
+    }
+
+    @Test
+    fun `main activity cold launch when signed out renders auth screen without crashing`() {
+        val app = ApplicationProvider.getApplicationContext<DroidLinkApp>()
+        runBlocking { app.repository.clearLoggedInAccount() }
+
+        val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
+        composeTestRule.waitForIdle()
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+
+        assertFalse(controller.get().isFinishing)
+        composeTestRule.onNodeWithTag("google_sign_in_button").performScrollTo().assertIsDisplayed()
+
+        controller.pause().stop().destroy()
+    }
+
+    @Test
+    fun `main activity cold launch when signed in renders dashboard and starts host safely`() {
+        val app = ApplicationProvider.getApplicationContext<DroidLinkApp>()
+        runBlocking {
+            app.repository.updateLoggedInAccount("signedin@gmail.com", "Signed In User")
+        }
+
+        val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
+        val mainShadow = Shadows.shadowOf(Looper.getMainLooper())
+        composeTestRule.waitUntil(timeoutMillis = 10_000L) {
+            mainShadow.idle()
+            composeTestRule.onAllNodesWithTag("nav_dashboard").fetchSemanticsNodes().isNotEmpty()
+        }
+        composeTestRule.waitForIdle()
+
+        assertFalse(controller.get().isFinishing)
+        assertTrue(ServiceStateBus.state.value.isAppInForeground)
+        composeTestRule.onNodeWithTag("nav_dashboard").assertIsDisplayed()
+
+        controller.pause().stop().destroy()
+    }
+
+    @Test
+    fun `saved startup crash report dialog is shown on launch and clears when dismissed`() {
+        val app = ApplicationProvider.getApplicationContext<DroidLinkApp>()
+        runBlocking { app.repository.clearLoggedInAccount() }
+        app.getSharedPreferences("droidlink_crash_diag", Context.MODE_PRIVATE)
+            .edit()
+            .putString("last_crash_summary", "IllegalStateException: Test crash diagnostics")
+            .commit()
+
+        val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
+        composeTestRule.waitForIdle()
+
+        composeTestRule.onNodeWithTag("startup_crash_report_dialog").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("crash_dialog_dismiss_button").performClick()
+        composeTestRule.waitForIdle()
+
+        assertNull(DroidLinkApp.peekLastCrashReport(app))
+        controller.pause().stop().destroy()
+    }
+
+    @Test
+    fun `webrtc capability helper safely guards hardware audio checks and emulator detection`() {
+        assertTrue(
+            WebRtcCapabilityHelper.isEmulatorEnvironment(
+                fingerprint = "google/sdk_gphone64_x86_64/emu64xa:16/...",
+                model = "sdk_gphone64_x86_64",
+                manufacturer = "Google",
+                brand = "google",
+                device = "emu64xa",
+                product = "sdk_gphone64_x86_64",
+                hardware = "ranchu"
+            )
+        )
+        assertFalse(
+            WebRtcCapabilityHelper.isEmulatorEnvironment(
+                fingerprint = "google/husky/husky:15/AP3A.241105.007:user/release-keys",
+                model = "Pixel 8 Pro",
+                manufacturer = "Google",
+                brand = "google",
+                device = "husky",
+                product = "husky",
+                hardware = "husky"
+            )
+        )
+
+        val fallback = WebRtcCapabilityHelper.queryHardwareAudioCapabilities(
+            aecCheck = { throw UnsatisfiedLinkError("no native audio lib in test") },
+            nsCheck = { false }
+        )
+        assertEquals(false to false, fallback)
+
+        val supported = WebRtcCapabilityHelper.queryHardwareAudioCapabilities(
+            aecCheck = { true },
+            nsCheck = { true }
+        )
+        assertEquals(true to true, supported)
     }
 }

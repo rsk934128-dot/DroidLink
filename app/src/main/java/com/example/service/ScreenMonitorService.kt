@@ -80,7 +80,12 @@ class ScreenMonitorService : Service() {
                 putExtra(EXTRA_RESULT_DATA, data)
                 putExtra(EXTRA_ARM_STANDBY, false)
             }
-            runCatching { ContextCompat.startForegroundService(context, intent) }
+            if (ServiceStateBus.state.value.isAppInForeground) {
+                runCatching { context.startService(intent) }
+                    .recoverCatching { ContextCompat.startForegroundService(context, intent) }
+            } else {
+                runCatching { ContextCompat.startForegroundService(context, intent) }
+            }
         }
 
         fun armStandby(context: Context, resultCode: Int, data: Intent) {
@@ -92,7 +97,12 @@ class ScreenMonitorService : Service() {
                 putExtra(EXTRA_RESULT_DATA, data)
                 putExtra(EXTRA_ARM_STANDBY, true)
             }
-            runCatching { ContextCompat.startForegroundService(context, intent) }
+            if (ServiceStateBus.state.value.isAppInForeground) {
+                runCatching { context.startService(intent) }
+                    .recoverCatching { ContextCompat.startForegroundService(context, intent) }
+            } else {
+                runCatching { ContextCompat.startForegroundService(context, intent) }
+            }
         }
 
         fun resume(context: Context) {

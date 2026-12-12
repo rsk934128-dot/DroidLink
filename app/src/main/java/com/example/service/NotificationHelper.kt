@@ -141,10 +141,12 @@ object NotificationHelper {
     fun buildMinimalFallbackNotification(
         context: Context,
         title: String = "DroidLink Active",
-        text: String = "Service running"
+        text: String = "Service running",
+        useSilentChannel: Boolean = false
     ): Notification {
         ensureChannel(context)
-        return NotificationCompat.Builder(context, CHANNEL_ID)
+        val targetChannel = if (useSilentChannel) SILENT_BG_CHANNEL_ID else CHANNEL_ID
+        return NotificationCompat.Builder(context, targetChannel)
             .setSmallIcon(android.R.drawable.ic_menu_share)
             .setContentTitle(title)
             .setContentText(text)

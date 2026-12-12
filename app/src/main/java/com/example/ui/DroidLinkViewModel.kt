@@ -161,12 +161,13 @@ class DroidLinkViewModel(application: Application) : AndroidViewModel(applicatio
                         runCatching { Firebase.auth.currentUser != null }.getOrDefault(false)
                     if (hasLoggedInSession &&
                         s.keepAlwaysOn &&
+                        ServiceStateBus.state.value.isAppInForeground &&
                         !liveState.value.isPortalRunning &&
                         !WebPortalService.isServiceActive
                     ) {
                         WebPortalService.start(
                             context = app,
-                            fromBackground = !ServiceStateBus.state.value.isAppInForeground
+                            fromBackground = false
                         )
                     }
                     if (s.autoRecordPhoneCalls &&

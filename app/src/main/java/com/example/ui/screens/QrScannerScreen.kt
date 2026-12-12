@@ -94,8 +94,13 @@ fun QrScannerScreen(
 
     DisposableEffect(showQrCamera) {
         onDispose {
-            runCatching {
-                ProcessCameraProvider.getInstance(context).get().unbindAll()
+            if (showQrCamera) {
+                runCatching {
+                    val future = ProcessCameraProvider.getInstance(context)
+                    future.addListener({
+                        runCatching { future.get().unbindAll() }
+                    }, ContextCompat.getMainExecutor(context))
+                }
             }
         }
     }
@@ -255,7 +260,8 @@ fun QrScannerScreen(
                                 val previewView = PreviewView(ctx)
                                 val cameraProviderFuture = ProcessCameraProvider.getInstance(ctx)
                                 cameraProviderFuture.addListener({
-                                    val provider = cameraProviderFuture.get()
+                                    val provider = runCatching { cameraProviderFuture.get() }.getOrNull()
+                                        ?: return@addListener
                                     val preview = Preview.Builder().build().also {
                                         it.surfaceProvider = previewView.surfaceProvider
                                     }

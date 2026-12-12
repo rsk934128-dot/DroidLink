@@ -69,9 +69,13 @@ class CallRecorderService : Service() {
                 putExtra(EXTRA_PHONE_NUMBER, phoneNumber)
                 putExtra(EXTRA_FROM_BRIDGE, fromBridge)
             }
-            runCatching {
-                ContextCompat.startForegroundService(context, intent)
-            }.onFailure { err ->
+            val started = if (ServiceStateBus.state.value.isAppInForeground) {
+                runCatching { context.startService(intent) }
+                    .recoverCatching { ContextCompat.startForegroundService(context, intent) }
+            } else {
+                runCatching { ContextCompat.startForegroundService(context, intent) }
+            }
+            started.onFailure { err ->
                 ServiceStateBus.updateCallRecordingState(false)
                 if (!fromBridge) {
                     RemoteBridgeActivity.onBackgroundBlocked(

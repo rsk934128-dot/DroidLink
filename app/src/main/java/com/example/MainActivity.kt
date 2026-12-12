@@ -53,6 +53,11 @@ import androidx.compose.material.icons.outlined.Language
 import androidx.compose.material.icons.outlined.Map
 import androidx.compose.material.icons.outlined.Security
 import androidx.compose.material.icons.outlined.Settings
+import android.content.ClipData
+import android.content.ClipboardManager
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CenterAlignedTopAppBar
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
@@ -70,6 +75,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -170,7 +176,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        enableEdgeToEdge()
+        runCatching { enableEdgeToEdge() }
         setContent {
             val mainViewModel: DroidLinkViewModel = viewModel()
             val rootSettings by mainViewModel.settings.collectAsStateWithLifecycle()
@@ -201,7 +207,7 @@ class MainActivity : ComponentActivity() {
                 DroidLinkRoot(viewModel = mainViewModel)
             }
         }
-        handleActionDeepLink(intent)
+        runCatching { handleActionDeepLink(intent) }
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -328,6 +334,82 @@ fun DroidLinkRoot(viewModel: DroidLinkViewModel = viewModel()) {
     }
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     var currentUser by remember { mutableStateOf(safeFirebaseAuth()?.currentUser) }
+    var lastCrashReport by remember { mutableStateOf(DroidLinkApp.peekLastCrashReport(context)) }
+    var copiedCrashReport by remember { mutableStateOf(false) }
+
+    lastCrashReport?.takeIf { it.isNotBlank() }?.let { report ->
+        AlertDialog(
+            onDismissRequest = {
+                DroidLinkApp.clearLastCrashReport(context)
+                lastCrashReport = null
+            },
+            modifier = Modifier.testTag("startup_crash_report_dialog"),
+            title = {
+                Text(
+                    text = if (settings.useBengaliUi) "আগের অ্যাপ ক্র্যাশ রিপোর্ট" else "Previous App Crash Report",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold
+                )
+            },
+            text = {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = if (settings.useBengaliUi) {
+                            "আগের বার অ্যাপটি বন্ধ হওয়ার কারণ নিচে পাওয়া গেছে:"
+                        } else {
+                            "Captured error from the previous unexpected stop:"
+                        },
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    Surface(
+                        color = MaterialTheme.colorScheme.surfaceVariant,
+                        shape = RoundedCornerShape(10.dp)
+                    ) {
+                        Text(
+                            text = report,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontFamily = FontFamily.Monospace,
+                            modifier = Modifier.padding(10.dp)
+                        )
+                    }
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = {
+                        runCatching {
+                            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                            cm?.setPrimaryClip(ClipData.newPlainText("DroidLink Crash", report))
+                            copiedCrashReport = true
+                        }
+                    },
+                    modifier = Modifier.testTag("crash_dialog_copy_button")
+                ) {
+                    Text(
+                        if (copiedCrashReport) {
+                            if (settings.useBengaliUi) "কপি হয়েছে" else "Copied"
+                        } else {
+                            if (settings.useBengaliUi) "কপি করুন" else "Copy"
+                        }
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        DroidLinkApp.clearLastCrashReport(context)
+                        lastCrashReport = null
+                    },
+                    modifier = Modifier.testTag("crash_dialog_dismiss_button")
+                ) {
+                    Text(if (settings.useBengaliUi) "বন্ধ করুন" else "Dismiss")
+                }
+            }
+        )
+    }
 
     LaunchedEffect(settings.emiLocked) {
         if (settings.emiLocked && !com.example.service.EmiKioskLockActivity.isShowing) {
@@ -585,7 +667,6 @@ private fun DroidLinkAuthenticatedShell(
         if (!lastCrash.isNullOrBlank()) {
             val firstLine = lastCrash.lineSequence().firstOrNull().orEmpty().take(90)
             com.example.service.ServiceStateBus.setLastWebEvent("Recovered from prior error: $firstLine")
-            DroidLinkApp.clearLastCrashReport(context)
         }
     }
 

@@ -49,8 +49,8 @@ import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Map
+import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.MicNone
-import androidx.compose.material.icons.filled.OpenInNew
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Search
@@ -1157,7 +1157,7 @@ private fun SavedRecordingMapDialog(
                                 .height(48.dp)
                                 .testTag("open_recording_gmaps_${item.id}")
                         ) {
-                            Icon(Icons.Filled.OpenInNew, contentDescription = strings.openGoogleMapsBtn, modifier = Modifier.size(16.dp))
+                            Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = strings.openGoogleMapsBtn, modifier = Modifier.size(16.dp))
                             Spacer(modifier = Modifier.width(4.dp))
                             Text(strings.openGoogleMapsBtn, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
