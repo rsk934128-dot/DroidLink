@@ -184,25 +184,118 @@
       max-width: 1380px; width: 100%; margin: 20px auto; padding: 0 20px 30px;
       display: grid; grid-template-columns: 245px 1fr; gap: 20px; flex: 1;
     }
+    .mobile-sidebar-btn {
+      display: none;
+      align-items: center;
+      justify-content: center;
+      gap: 7px;
+      padding: 8px 12px;
+      border-radius: 11px;
+      background: var(--emerald-dim);
+      border: 1px solid var(--emerald-border);
+      color: var(--emerald);
+      font-weight: 700;
+      font-size: 0.84rem;
+      min-height: 42px;
+      flex-shrink: 0;
+    }
+    .sidebar-backdrop {
+      display: none;
+      position: fixed;
+      inset: 0;
+      z-index: 44;
+      background: rgba(5, 8, 17, 0.68);
+      backdrop-filter: blur(4px);
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.22s ease;
+    }
+    .sidebar-backdrop.open {
+      opacity: 1;
+      pointer-events: auto;
+    }
+    .sidebar-mobile-head {
+      display: none;
+    }
+    .mobile-sidebar-fab {
+      display: none;
+      position: fixed;
+      left: 14px;
+      bottom: 16px;
+      z-index: 38;
+      align-items: center;
+      gap: 8px;
+      padding: 10px 15px;
+      border-radius: 999px;
+      background: linear-gradient(135deg, var(--emerald), var(--emerald-strong));
+      color: var(--emerald-ink);
+      border: none;
+      font-weight: 800;
+      font-size: 0.84rem;
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.42);
+      max-width: calc(100vw - 28px);
+      transition: opacity 0.18s ease, transform 0.18s ease;
+    }
+    .mobile-sidebar-fab-tab {
+      font-weight: 600;
+      opacity: 0.9;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      max-width: 160px;
+    }
+    body.sidebar-open {
+      overflow: hidden;
+    }
+    body.sidebar-open .mobile-sidebar-fab {
+      opacity: 0;
+      pointer-events: none;
+      transform: translateY(10px);
+    }
+
     @media (max-width: 860px) {
       .topbar { padding: 10px 14px; gap: 8px; }
-      .shell { margin: 12px auto; padding: 0 12px 24px; grid-template-columns: 1fr; gap: 12px; }
+      .brand-text h1 { font-size: 1rem; }
+      .mobile-sidebar-btn { display: inline-flex; }
+      .sidebar-backdrop { display: block; }
+      .mobile-sidebar-fab { display: inline-flex; }
+      .toast { bottom: 72px; right: 14px; left: 14px; text-align: center; }
+      .shell { margin: 12px auto; padding: 0 12px 78px; grid-template-columns: 1fr; gap: 12px; }
       .sidebar {
-        display: grid !important;
-        grid-template-columns: repeat(2, minmax(0, 1fr));
-        gap: 6px;
-        padding: 8px !important;
-        overflow: visible;
+        position: fixed !important;
+        top: 0;
+        left: 0;
+        bottom: 0;
+        width: min(82vw, 310px);
+        height: 100dvh !important;
+        max-height: 100vh;
+        z-index: 45;
+        border-radius: 0 18px 18px 0 !important;
+        padding: 16px 14px 28px !important;
+        overflow-y: auto;
+        transform: translateX(-108%);
+        transition: transform 0.24s cubic-bezier(0.22, 1, 0.36, 1);
+        box-shadow: 12px 0 36px rgba(0, 0, 0, 0.48);
+      }
+      .sidebar.open {
+        transform: translateX(0);
+      }
+      .sidebar-mobile-head {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+        padding: 2px 4px 12px;
+        margin-bottom: 4px;
+        border-bottom: 1px solid var(--border);
       }
       .nav-btn {
-        padding: 9px 10px !important;
-        font-size: 0.78rem !important;
-        text-align: center !important;
-        white-space: normal !important;
-        line-height: 1.25;
-      }
-      .sidebar .nav-btn:last-child {
-        grid-column: auto;
+        padding: 12px 14px !important;
+        font-size: 0.9rem !important;
+        text-align: left !important;
+        white-space: nowrap !important;
+        line-height: 1.3;
+        min-height: 46px;
       }
       .tracker-map-box { height: 280px !important; }
       .card { padding: 14px; gap: 12px; }
@@ -684,6 +777,18 @@
 <body>
   <header class="topbar">
     <div class="brand">
+      <button
+        type="button"
+        id="mobileSidebarBtn"
+        class="mobile-sidebar-btn"
+        onclick="toggleMobileSidebar()"
+        aria-label="Toggle Programs Sidebar"
+        aria-expanded="false"
+        aria-controls="programSidebar"
+      >
+        <span aria-hidden="true" style="font-size:1.05rem; line-height:1;">☰</span>
+        <span data-i18n="btnProgramsMenu">প্রোগ্রাম</span>
+      </button>
       <div class="brand-logo" aria-label="DroidLink Logo">
         <img src="/images/droidlink-logo.jpg" alt="DroidLink Logo" />
       </div>
@@ -707,8 +812,17 @@
     </div>
   </header>
 
+  <div id="sidebarBackdrop" class="sidebar-backdrop" onclick="closeMobileSidebar()" aria-hidden="true"></div>
+
   <div class="shell">
-    <aside class="sidebar">
+    <aside id="programSidebar" class="sidebar" aria-label="Programs Navigation">
+      <div class="sidebar-mobile-head">
+        <div style="display:flex; align-items:center; gap:9px;">
+          <img src="/images/droidlink-logo.jpg" alt="DroidLink" style="width:28px; height:28px; border-radius:8px; object-fit:cover; border:1px solid var(--emerald-border);" />
+          <strong style="font-size:0.95rem; color:var(--text);" data-i18n="sidebarTitle">প্রোগ্রাম মেনু</strong>
+        </div>
+        <button type="button" onclick="closeMobileSidebar()" aria-label="Close Programs Sidebar" style="padding:6px 10px; min-height:36px;">✕</button>
+      </div>
       <button class="nav-btn active" onclick="switchTab('pair', this)" data-i18n="tabPair">QR কানেক্ট ও অ্যাকাউন্ট</button>
       <button class="nav-btn" onclick="switchTab('screen', this)" data-i18n="tabScreen">WebRTC স্ক্রিন ও কন্ট্রোল</button>
       <button class="nav-btn" onclick="switchTab('camera', this)" data-i18n="tabCamera">WebRTC রিমোট ক্যামেরা</button>
@@ -1526,6 +1640,20 @@
     </div>
   </div>
 
+  <button
+    type="button"
+    id="mobileSidebarFab"
+    class="mobile-sidebar-fab"
+    onclick="openMobileSidebar()"
+    aria-label="Open Programs Sidebar"
+    aria-controls="programSidebar"
+  >
+    <span aria-hidden="true">☰</span>
+    <span data-i18n="btnProgramsMenu">প্রোগ্রাম</span>
+    <span aria-hidden="true">•</span>
+    <span id="mobileSidebarFabTab" class="mobile-sidebar-fab-tab">QR কানেক্ট ও অ্যাকাউন্ট</span>
+  </button>
+
   <div id="toast" class="toast"></div>
 
   <script>
@@ -1704,7 +1832,9 @@
         batOptTitle: '⚡ ব্যাটারি অপ্টিমাইজেশন ও পাওয়ার ম্যানেজমেন্ট',
         batOptSub: 'ব্যাকগ্রাউন্ড হোস্ট নিরবচ্ছিন্ন রাখা ও স্মার্ট Eco ব্যাটারি সাশ্রয় নিয়ন্ত্রণ',
         batOptEcoLbl: 'স্মার্ট ব্যাটারি অপ্টিমাইজেশন (Eco মোড)',
-        btnOpenBatOpt: '🔋 ফোনে ব্যাটারি অপ্টিমাইজেশন সেটিংস খুলুন'
+        btnOpenBatOpt: '🔋 ফোনে ব্যাটারি অপ্টিমাইজেশন সেটিংস খুলুন',
+        btnProgramsMenu: 'প্রোগ্রাম',
+        sidebarTitle: 'প্রোগ্রাম মেনু'
       },
       en: {
         tabPair: 'QR Connect & Account',
@@ -1880,7 +2010,9 @@
         batOptTitle: '⚡ Battery Optimisation & Power Management',
         batOptSub: 'Keep background host unrestricted or enable Eco polling to conserve battery',
         batOptEcoLbl: 'Smart Battery Optimisation (Eco Mode)',
-        btnOpenBatOpt: '🔋 Open Battery Optimization on Phone'
+        btnOpenBatOpt: '🔋 Open Battery Optimization on Phone',
+        btnProgramsMenu: 'Programs',
+        sidebarTitle: 'Programs Menu'
       }
     };
 
@@ -1963,6 +2095,7 @@
       document.getElementById('langBtn').textContent = lang === 'bn' ? 'EN' : 'বাংলা';
       updateThemeBtnLabel();
       updateAuthSubmitLabel();
+      if (typeof syncMobileSidebarActiveLabel === 'function') syncMobileSidebarActiveLabel();
       if (typeof updateWebRtcPill === 'function') updateWebRtcPill();
     }
     function toggleLang() {
@@ -2233,11 +2366,57 @@
       redirectToLogin({ expired: false });
     }
 
+    function syncMobileSidebarActiveLabel(activeBtn) {
+      const fabTab = document.getElementById('mobileSidebarFabTab');
+      if (!fabTab) return;
+      const target = activeBtn || document.querySelector('.nav-btn.active');
+      if (target) fabTab.textContent = target.textContent.trim();
+    }
+
+    function openMobileSidebar() {
+      const sidebar = document.getElementById('programSidebar');
+      const backdrop = document.getElementById('sidebarBackdrop');
+      const topBtn = document.getElementById('mobileSidebarBtn');
+      if (sidebar) sidebar.classList.add('open');
+      if (backdrop) backdrop.classList.add('open');
+      if (topBtn) topBtn.setAttribute('aria-expanded', 'true');
+      document.body.classList.add('sidebar-open');
+    }
+
+    function closeMobileSidebar() {
+      const sidebar = document.getElementById('programSidebar');
+      const backdrop = document.getElementById('sidebarBackdrop');
+      const topBtn = document.getElementById('mobileSidebarBtn');
+      if (sidebar) sidebar.classList.remove('open');
+      if (backdrop) backdrop.classList.remove('open');
+      if (topBtn) topBtn.setAttribute('aria-expanded', 'false');
+      document.body.classList.remove('sidebar-open');
+    }
+
+    function toggleMobileSidebar() {
+      const sidebar = document.getElementById('programSidebar');
+      if (sidebar && sidebar.classList.contains('open')) {
+        closeMobileSidebar();
+      } else {
+        openMobileSidebar();
+      }
+    }
+
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') closeMobileSidebar();
+    });
+
     function switchTab(name, btn) {
       document.querySelectorAll('.tab-pane').forEach(p => p.classList.remove('active'));
       document.querySelectorAll('.nav-btn').forEach(b => b.classList.remove('active'));
       document.getElementById('tab-' + name).classList.add('active');
-      if (btn) btn.classList.add('active');
+      const targetBtn = btn || document.querySelector(`.nav-btn[onclick*="'${name}'"]`);
+      if (targetBtn) targetBtn.classList.add('active');
+      syncMobileSidebarActiveLabel(targetBtn);
+      closeMobileSidebar();
+      if (window.innerWidth <= 860) {
+        try { window.scrollTo({ top: 0, behavior: 'smooth' }); } catch (_e) {}
+      }
       if (name === 'map') {
         initTrackerMap();
         setTimeout(() => { if (trackerMap) trackerMap.invalidateSize(); }, 90);

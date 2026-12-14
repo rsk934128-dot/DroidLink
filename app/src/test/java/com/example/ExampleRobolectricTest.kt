@@ -268,4 +268,16 @@ class ExampleRobolectricTest {
         // Ensure network-change cleanup does not throw
         CloudHttpClient.onNetworkChanged()
     }
+
+    @Test
+    fun `web console html includes mobile program sidebar drawer and toggle buttons`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val html = context.assets.open("web_console.html").bufferedReader().use { it.readText() }
+        assertTrue(html.contains("id=\"mobileSidebarBtn\""))
+        assertTrue(html.contains("id=\"mobileSidebarFab\""))
+        assertTrue(html.contains("id=\"programSidebar\""))
+        assertTrue(html.contains("id=\"sidebarBackdrop\""))
+        assertTrue(html.contains("function toggleMobileSidebar()"))
+        assertTrue(html.contains("function closeMobileSidebar()"))
+    }
 }
