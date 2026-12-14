@@ -305,6 +305,7 @@ interface LocalizedText {
     val recNotesPlaceholder: String
     val recNotesEmptyHint: String
     val recNotesSavedBadge: String
+    val portalWifiVsCloudHint: String
 }
 
 object AppStrings {
@@ -610,6 +611,7 @@ object AppStrings {
         override val recNotesPlaceholder = "যেমন: মিটিংয়ের সারাংশ, করণীয় (Action items), গুরুত্বপূর্ণ তারিখ..."
         override val recNotesEmptyHint = "এখনও কোনো নোট লেখা হয়নি। মিটিং সারাংশ বা করণীয় লিখে রাখতে পারেন।"
         override val recNotesSavedBadge = "সেভ করা"
+        override val portalWifiVsCloudHint = "সতর্কতা: উপরের লোকাল http://... লিংক শুধু একই Wi-Fi বা হটস্পটে কাজ করে। মোবাইল ডাটা বা অন্য নেটওয়ার্ক থেকে দেখতে Vercel ক্লাউড ওয়েবসাইটে একই Gmail + PIN দিয়ে সংযুক্ত হোন।"
     }
 
     val english: LocalizedText = object : LocalizedText {
@@ -914,6 +916,7 @@ object AppStrings {
         override val recNotesPlaceholder = "e.g. Summary of meeting, action items, follow-up dates..."
         override val recNotesEmptyHint = "No notes added yet. Tap to add a meeting summary or action items."
         override val recNotesSavedBadge = "Saved"
+        override val portalWifiVsCloudHint = "Note: The local http://... address above only works on the same Wi-Fi/hotspot. To view over mobile data or another network, open your Vercel Cloud URL paired with the same Gmail + PIN."
     }
 
     fun forLang(useBengali: Boolean): LocalizedText = if (useBengali) bengali else english

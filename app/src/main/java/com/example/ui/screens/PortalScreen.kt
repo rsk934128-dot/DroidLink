@@ -146,6 +146,14 @@ fun PortalScreen(
                                     else MaterialTheme.colorScheme.tertiary
                                 )
                             }
+                            if (settings.vercelRelayUrl.isBlank()) {
+                                Text(
+                                    text = strings.portalWifiVsCloudHint,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.testTag("portal_wifi_vs_cloud_hint")
+                                )
+                            }
                             if (qrBitmap != null) {
                                 Surface(
                                     shape = RoundedCornerShape(12.dp),

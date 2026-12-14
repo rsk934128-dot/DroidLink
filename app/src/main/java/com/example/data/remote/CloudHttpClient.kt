@@ -54,6 +54,12 @@ object CloudHttpClient {
             .build()
     }
 
+    fun onNetworkChanged() {
+        dohCache.clear()
+        runCatching { primaryClient.connectionPool.evictAll() }
+        runCatching { fallbackDohClient.connectionPool.evictAll() }
+    }
+
     fun isRetryableNetworkFailure(error: Throwable): Boolean {
         return error is SocketTimeoutException ||
             error is ConnectException ||

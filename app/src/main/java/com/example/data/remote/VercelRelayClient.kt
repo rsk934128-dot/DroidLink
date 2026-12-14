@@ -60,8 +60,14 @@ class VercelRelayClient(
             Log.w("VercelRelayClient", "Unhandled relay coroutine error", err)
         }
     )
-    private val client: OkHttpClient
-        get() = CloudHttpClient.fallbackDohClient
+    companion object {
+        @Volatile
+        private var activeInstance: VercelRelayClient? = null
+
+        fun wakeActiveRelay() {
+            activeInstance?.wakeNow()
+        }
+    }
 
     private var loopJob: Job? = null
     private val wakeSignal = Channel<Unit>(Channel.CONFLATED)
@@ -71,6 +77,7 @@ class VercelRelayClient(
     }
 
     fun start() {
+        activeInstance = this
         if (loopJob?.isActive == true) {
             wakeNow()
             return
@@ -225,34 +232,39 @@ class VercelRelayClient(
                         .post(payload.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
                         .build()
 
-                    client.newCall(req).execute().use { resp ->
-                        val raw = resp.body?.string().orEmpty()
-                        val json = runCatching { JSONObject(raw) }.getOrNull()
-                        if (resp.isSuccessful) {
-                            ServiceStateBus.updateVercelRelayState(true, baseUrl, "Connected (Live)")
-                            val cmds = json?.optJSONArray("commands") ?: JSONArray()
-                            if (cmds.length() > 0) hadActivity = true
-                            for (i in 0 until cmds.length()) {
-                                val cmd = cmds.optJSONObject(i) ?: continue
-                                dispatchCommand(baseUrl, email, pin, deviceId, cmd)
+                    CloudHttpClient.executeWithFallback { httpClient ->
+                        httpClient.newCall(req).execute().use { resp ->
+                            val raw = resp.body?.string().orEmpty()
+                            val json = runCatching { JSONObject(raw) }.getOrNull()
+                            if (resp.isSuccessful) {
+                                ServiceStateBus.updateVercelRelayState(true, baseUrl, "Connected (Live)")
+                                json?.optJSONArray("iceServers")?.let { arr ->
+                                    webRtcHost.updateExternalIceServers(arr)
+                                }
+                                val cmds = json?.optJSONArray("commands") ?: JSONArray()
+                                if (cmds.length() > 0) hadActivity = true
+                                for (i in 0 until cmds.length()) {
+                                    val cmd = cmds.optJSONObject(i) ?: continue
+                                    dispatchCommand(baseUrl, email, pin, deviceId, cmd)
+                                }
+                                val viewerExplicitlyInactive = when {
+                                    json == null -> false
+                                    json.has("viewerActive") && !json.optBoolean("viewerActive", true) -> true
+                                    json.has("websiteActive") && !json.optBoolean("websiteActive", true) -> true
+                                    json.has("hasActiveViewer") && !json.optBoolean("hasActiveViewer", true) -> true
+                                    json.has("activeViewers") && json.optInt("activeViewers", 1) <= 0 -> true
+                                    else -> false
+                                }
+                                if (viewerExplicitlyInactive && RemoteSessionWatchdog.hasActiveRemoteMedia()) {
+                                    RemoteSessionWatchdog.onExplicitDisconnect(
+                                        context,
+                                        "Website closed — camera & mic stopped automatically"
+                                    )
+                                }
+                            } else {
+                                val errMsg = json?.optString("error").orEmpty().ifBlank { "HTTP ${resp.code}" }
+                                ServiceStateBus.updateVercelRelayState(false, baseUrl, errMsg)
                             }
-                            val viewerExplicitlyInactive = when {
-                                json == null -> false
-                                json.has("viewerActive") && !json.optBoolean("viewerActive", true) -> true
-                                json.has("websiteActive") && !json.optBoolean("websiteActive", true) -> true
-                                json.has("hasActiveViewer") && !json.optBoolean("hasActiveViewer", true) -> true
-                                json.has("activeViewers") && json.optInt("activeViewers", 1) <= 0 -> true
-                                else -> false
-                            }
-                            if (viewerExplicitlyInactive && RemoteSessionWatchdog.hasActiveRemoteMedia()) {
-                                RemoteSessionWatchdog.onExplicitDisconnect(
-                                    context,
-                                    "Website closed — camera & mic stopped automatically"
-                                )
-                            }
-                        } else {
-                            val errMsg = json?.optString("error").orEmpty().ifBlank { "HTTP ${resp.code}" }
-                            ServiceStateBus.updateVercelRelayState(false, baseUrl, errMsg)
                         }
                     }
                 } catch (e: Exception) {
@@ -277,6 +289,9 @@ class VercelRelayClient(
     }
 
     fun stop() {
+        if (activeInstance === this) {
+            activeInstance = null
+        }
         loopJob?.cancel()
         loopJob = null
         ServiceStateBus.updateVercelRelayState(false, null, "Stopped")
@@ -297,10 +312,11 @@ class VercelRelayClient(
                 val channel = cmd.optString("channel", "control")
                 val sdp = cmd.optString("sdp", "")
                 val includeAudio = cmd.optBoolean("audio", false)
+                val iceServersJson = cmd.optJSONArray("iceServers")
                 if (sdp.isNotBlank()) {
                     scope.launch {
                         runCatching {
-                            val answer = webRtcHost.handleOffer(channel, sdp, includeAudio)
+                            val answer = webRtcHost.handleOffer(channel, sdp, includeAudio, iceServersJson)
                             postSignal(
                                 baseUrl,
                                 email,
@@ -312,8 +328,8 @@ class VercelRelayClient(
                                     .put("sessionId", answer.sessionId)
                                     .put("sdp", answer.sdp)
                             )
-                            repeat(6) {
-                                delay(450L)
+                            repeat(24) { step ->
+                                delay(500L)
                                 val candidates = webRtcHost.drainLocalIceCandidates(answer.sessionId)
                                 for (idx in 0 until candidates.length()) {
                                     val c = candidates.getJSONObject(idx)
@@ -330,6 +346,9 @@ class VercelRelayClient(
                                             .put("sdpMid", c.optString("sdpMid"))
                                             .put("sdpMLineIndex", c.optInt("sdpMLineIndex", 0))
                                     )
+                                }
+                                if (step >= 5 && !webRtcHost.hasActiveSessionFor(channel)) {
+                                    return@repeat
                                 }
                             }
                         }.onFailure { err ->
@@ -795,7 +814,9 @@ class VercelRelayClient(
                 .header("X-DroidLink-Device-Id", deviceId)
                 .post(body.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
                 .build()
-            client.newCall(req).execute().close()
+            CloudHttpClient.executeWithFallback { httpClient ->
+                httpClient.newCall(req).execute().close()
+            }
         }
     }
 
@@ -809,7 +830,9 @@ class VercelRelayClient(
                 .header("X-DroidLink-Device-Id", deviceId)
                 .post(body.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
                 .build()
-            client.newCall(req).execute().close()
+            CloudHttpClient.executeWithFallback { httpClient ->
+                httpClient.newCall(req).execute().close()
+            }
         }
     }
 

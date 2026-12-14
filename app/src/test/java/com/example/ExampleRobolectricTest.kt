@@ -10,6 +10,7 @@ import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import com.example.data.remote.CloudHttpClient
 import com.example.service.NotificationHelper
 import com.example.service.ServiceStateBus
 import com.example.service.WebPortalService
@@ -17,6 +18,8 @@ import com.example.ui.DroidLinkViewModel
 import com.example.webrtc.WebRtcCapabilityHelper
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.runBlocking
+import org.json.JSONArray
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -225,5 +228,44 @@ class ExampleRobolectricTest {
             nsCheck = { true }
         )
         assertEquals(true to true, supported)
+    }
+
+    @Test
+    fun `webrtc ice server parser supports single, multi, turn credentials, and defaults`() {
+        val defaultServers = WebRtcCapabilityHelper.defaultStunIceServers()
+        assertTrue(defaultServers.size >= 4)
+
+        assertTrue(WebRtcCapabilityHelper.parseIceServersJson(null).isEmpty())
+
+        val arr = JSONArray().apply {
+            put(JSONObject().apply {
+                put("urls", "stun:stun.l.google.com:19302")
+            })
+            put(JSONObject().apply {
+                put("urls", JSONArray().apply {
+                    put("turn:relay.example.com:3478?transport=udp")
+                    put("turns:relay.example.com:5349?transport=tcp")
+                })
+                put("username", "droidlink_user")
+                put("credential", "secret_pass")
+            })
+            put(JSONObject()) // invalid entry without urls should be skipped
+        }
+
+        val parsed = WebRtcCapabilityHelper.parseIceServersJson(arr)
+        assertEquals(2, parsed.size)
+        assertEquals(listOf("stun:stun.l.google.com:19302"), parsed[0].urls)
+        assertEquals(
+            listOf(
+                "turn:relay.example.com:3478?transport=udp",
+                "turns:relay.example.com:5349?transport=tcp"
+            ),
+            parsed[1].urls
+        )
+        assertEquals("droidlink_user", parsed[1].username)
+        assertEquals("secret_pass", parsed[1].password)
+
+        // Ensure network-change cleanup does not throw
+        CloudHttpClient.onNetworkChanged()
     }
 }

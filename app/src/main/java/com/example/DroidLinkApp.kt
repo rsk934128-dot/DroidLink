@@ -7,8 +7,11 @@ import android.os.Bundle
 import android.util.Log
 import com.example.data.local.DroidLinkDatabase
 import com.example.data.prefs.SettingsPreferences
+import com.example.data.remote.CloudHttpClient
+import com.example.data.remote.VercelRelayClient
 import com.example.data.remote.WebsiteSyncManager
 import com.example.data.repository.DroidLinkRepository
+import com.example.service.DeviceTelemetryHelper
 import com.example.service.NotificationHelper
 import com.example.service.PhoneCallMonitor
 import com.example.service.ServiceStateBus
@@ -124,8 +127,16 @@ class DroidLinkApp : Application() {
 
         runCatching {
             syncManager.registerNetworkAutoSync {
-                ServiceStateBus.setOnlineState(true)
+                CloudHttpClient.onNetworkChanged()
+                ServiceStateBus.setOnlineState(syncManager.isNetworkAvailable())
+                VercelRelayClient.wakeActiveRelay()
                 appScope.launch {
+                    runCatching {
+                        DeviceTelemetryHelper.refreshDeviceTelemetry(
+                            this@DroidLinkApp,
+                            forcePublicIpLookup = true
+                        )
+                    }
                     runCatching {
                         val settings = repository.getSettings()
                         if (settings.autoUploadAfterCall &&

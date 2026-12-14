@@ -116,19 +116,9 @@ class LocalWebPortalServer(
     }
 
     fun getLocalIpAddress(): String {
-        runCatching {
-            val interfaces = NetworkInterface.getNetworkInterfaces()
-            while (interfaces != null && interfaces.hasMoreElements()) {
-                val intf = interfaces.nextElement()
-                if (!intf.isUp || intf.isLoopback) continue
-                val addrs = intf.inetAddresses
-                while (addrs.hasMoreElements()) {
-                    val addr = addrs.nextElement()
-                    if (!addr.isLoopbackAddress && addr is Inet4Address) {
-                        return addr.hostAddress ?: continue
-                    }
-                }
-            }
+        val preferred = DeviceTelemetryHelper.getLocalIpAddress()
+        if (preferred.startsWith("192.168.") || preferred.startsWith("172.")) {
+            return preferred
         }
         val ipInt = runCatching {
             val wm = context.applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
@@ -144,7 +134,7 @@ class LocalWebPortalServer(
                 ipInt shr 24 and 0xff
             )
         }
-        return "127.0.0.1"
+        return preferred
     }
 
     private fun buildPortalUrl(port: Int): String = "http://${getLocalIpAddress()}:$port"
@@ -613,12 +603,13 @@ class LocalWebPortalServer(
                         val channel = json.optString("channel", "control")
                         val sdp = json.optString("sdp", "")
                         val includeAudio = json.optBoolean("audio", false)
+                        val iceServersJson = json.optJSONArray("iceServers")
                         if (sdp.isBlank()) {
                             sendJson(output, 400, JSONObject().put("error", "Missing SDP offer"))
                         } else {
                             try {
                                 val answer = runBlocking {
-                                    webRtcHost.handleOffer(channel, sdp, includeAudio)
+                                    webRtcHost.handleOffer(channel, sdp, includeAudio, iceServersJson)
                                 }
                                 ServiceStateBus.setLastWebEvent("WebRTC $channel connected")
                                 sendJson(

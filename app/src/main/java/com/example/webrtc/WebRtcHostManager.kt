@@ -80,6 +80,47 @@ internal object WebRtcCapabilityHelper {
         val hwNs = runCatching { nsCheck() }.getOrDefault(false)
         return hwAec to hwNs
     }
+
+    fun parseIceServersJson(arr: JSONArray?): List<PeerConnection.IceServer> {
+        if (arr == null || arr.length() == 0) return emptyList()
+        val parsed = mutableListOf<PeerConnection.IceServer>()
+        for (i in 0 until arr.length()) {
+            val obj = arr.optJSONObject(i) ?: continue
+            val urls = buildList {
+                val rawUrls = obj.opt("urls")
+                when (rawUrls) {
+                    is String -> rawUrls.trim().takeIf { it.isNotBlank() }?.let { add(it) }
+                    is JSONArray -> {
+                        for (j in 0 until rawUrls.length()) {
+                            val u = (rawUrls.opt(j) as? String)?.trim().orEmpty()
+                            if (u.isNotBlank()) add(u)
+                        }
+                    }
+                }
+                val rawUrl = obj.opt("url")
+                if (rawUrl is String && rawUrl.trim().isNotBlank()) {
+                    add(rawUrl.trim())
+                }
+            }.distinct()
+            if (urls.isEmpty()) continue
+            runCatching {
+                val builder = PeerConnection.IceServer.builder(urls)
+                val username = obj.optString("username", "").trim()
+                val credential = obj.optString("credential", "").trim()
+                if (username.isNotBlank()) builder.setUsername(username)
+                if (credential.isNotBlank()) builder.setPassword(credential)
+                parsed.add(builder.createIceServer())
+            }
+        }
+        return parsed
+    }
+
+    fun defaultStunIceServers(): List<PeerConnection.IceServer> = listOf(
+        PeerConnection.IceServer.builder("stun:stun.l.google.com:19302").createIceServer(),
+        PeerConnection.IceServer.builder("stun:stun1.l.google.com:19302").createIceServer(),
+        PeerConnection.IceServer.builder("stun:stun2.l.google.com:19302").createIceServer(),
+        PeerConnection.IceServer.builder("stun:stun.cloudflare.com:3478").createIceServer()
+    )
 }
 
 data class WebRtcOfferAnswer(
@@ -108,6 +149,16 @@ class WebRtcHostManager(private val context: Context) {
     private var cameraVideoTrack: VideoTrack? = null
     private var micAudioSource: AudioSource? = null
     private var micAudioTrack: AudioTrack? = null
+
+    @Volatile
+    private var cachedExternalIceServers: List<PeerConnection.IceServer> = emptyList()
+
+    fun updateExternalIceServers(iceServersJson: JSONArray?) {
+        val parsed = WebRtcCapabilityHelper.parseIceServersJson(iceServersJson)
+        if (parsed.isNotEmpty()) {
+            cachedExternalIceServers = parsed
+        }
+    }
 
     private data class PeerSession(
         val sessionId: String,
@@ -311,7 +362,8 @@ class WebRtcHostManager(private val context: Context) {
     suspend fun handleOffer(
         channel: String,
         sdpOffer: String,
-        includeAudio: Boolean = false
+        includeAudio: Boolean = false,
+        iceServersJson: JSONArray? = null
     ): WebRtcOfferAnswer {
         ensureInitialized()
         val activeFactory = factory ?: throw IllegalStateException("PeerConnectionFactory unavailable")
@@ -319,13 +371,20 @@ class WebRtcHostManager(private val context: Context) {
 
         val sessionId = UUID.randomUUID().toString()
         RemoteSessionWatchdog.onWebRtcOfferStarted(channel, sessionId)
-        val iceServers = listOf(
-            PeerConnection.IceServer.builder("stun:stun.l.google.com:19302").createIceServer()
-        )
+        val offerIceServers = WebRtcCapabilityHelper.parseIceServersJson(iceServersJson)
+        if (offerIceServers.isNotEmpty()) {
+            cachedExternalIceServers = offerIceServers
+        }
+        val iceServers = buildList {
+            addAll(offerIceServers.ifEmpty { cachedExternalIceServers })
+            addAll(WebRtcCapabilityHelper.defaultStunIceServers())
+        }
         val rtcConfig = PeerConnection.RTCConfiguration(iceServers).apply {
             sdpSemantics = PeerConnection.SdpSemantics.UNIFIED_PLAN
             continualGatheringPolicy = PeerConnection.ContinualGatheringPolicy.GATHER_ONCE
             bundlePolicy = PeerConnection.BundlePolicy.MAXBUNDLE
+            tcpCandidatePolicy = PeerConnection.TcpCandidatePolicy.ENABLED
+            iceTransportsType = PeerConnection.IceTransportsType.ALL
         }
 
         lateinit var session: PeerSession

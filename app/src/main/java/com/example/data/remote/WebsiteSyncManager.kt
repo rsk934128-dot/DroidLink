@@ -222,6 +222,10 @@ class WebsiteSyncManager(
             override fun onAvailable(network: Network) {
                 onNetworkAvailable()
             }
+
+            override fun onLost(network: Network) {
+                onNetworkAvailable()
+            }
         }
         runCatching {
             val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager

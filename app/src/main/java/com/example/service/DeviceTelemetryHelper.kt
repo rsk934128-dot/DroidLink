@@ -174,19 +174,37 @@ object DeviceTelemetryHelper {
 
     fun getLocalIpAddress(): String {
         return runCatching {
+            var bestIp: String? = null
+            var bestScore = Int.MIN_VALUE
             val interfaces = NetworkInterface.getNetworkInterfaces()
-            while (interfaces.hasMoreElements()) {
+            while (interfaces != null && interfaces.hasMoreElements()) {
                 val intf = interfaces.nextElement()
                 if (!intf.isUp || intf.isLoopback) continue
+                val ifName = intf.name.orEmpty().lowercase()
                 val addrs = intf.inetAddresses
                 while (addrs.hasMoreElements()) {
                     val addr = addrs.nextElement()
-                    if (!addr.isLoopbackAddress && addr is Inet4Address) {
-                        return@runCatching addr.hostAddress ?: continue
+                    if (addr.isLoopbackAddress || addr !is Inet4Address) continue
+                    val ip = addr.hostAddress ?: continue
+                    var score = 0
+                    if (ifName.startsWith("wlan") || ifName.startsWith("ap") || ifName.startsWith("swlan")) {
+                        score += 100
+                    } else if (ifName.startsWith("eth")) {
+                        score += 80
+                    } else if (ifName.startsWith("rmnet") || ifName.startsWith("ccmni") || ifName.startsWith("pdp")) {
+                        score -= 40
+                    } else if (ifName.startsWith("tun") || ifName.startsWith("ppp")) {
+                        score -= 60
+                    }
+                    if (ip.startsWith("192.168.")) score += 50
+                    else if (addr.isSiteLocalAddress) score += 20
+                    if (score > bestScore) {
+                        bestScore = score
+                        bestIp = ip
                     }
                 }
             }
-            "127.0.0.1"
+            bestIp ?: "127.0.0.1"
         }.getOrDefault("127.0.0.1")
     }
 
