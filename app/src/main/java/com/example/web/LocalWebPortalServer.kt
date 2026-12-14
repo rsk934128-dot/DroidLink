@@ -80,6 +80,14 @@ class LocalWebPortalServer(
         context.assets.open("web_console.html").use { it.readBytes() }
     }
 
+    private val cachedManifest: ByteArray by lazy {
+        context.assets.open("manifest.webmanifest").use { it.readBytes() }
+    }
+
+    private val cachedServiceWorker: ByteArray by lazy {
+        context.assets.open("sw.js").use { it.readBytes() }
+    }
+
     fun start(port: Int): String {
         if (running) {
             val activePort = serverSocket?.localPort?.takeIf { it > 0 } ?: port
@@ -190,16 +198,61 @@ class LocalWebPortalServer(
                     return
                 }
 
+                if (method == "GET" && (path == "/manifest.webmanifest" || path == "/manifest.json")) {
+                    sendResponse(
+                        output = output,
+                        code = 200,
+                        contentType = "application/manifest+json; charset=utf-8",
+                        bytes = cachedManifest,
+                        extraHeaders = listOf("Cache-Control: public, max-age=3600")
+                    )
+                    return
+                }
+
+                if (method == "GET" && path == "/sw.js") {
+                    sendResponse(
+                        output = output,
+                        code = 200,
+                        contentType = "application/javascript; charset=utf-8",
+                        bytes = cachedServiceWorker,
+                        extraHeaders = listOf(
+                            "Cache-Control: no-cache",
+                            "Service-Worker-Allowed: /"
+                        )
+                    )
+                    return
+                }
+
+                if (method == "GET" && path == "/favicon.ico") {
+                    val iconBytes = runCatching {
+                        context.assets.open("images/droidlink-icon-192.png").use { it.readBytes() }
+                    }.getOrNull()
+                    if (iconBytes != null) {
+                        sendResponse(
+                            output = output,
+                            code = 200,
+                            contentType = "image/png",
+                            bytes = iconBytes,
+                            extraHeaders = listOf("Cache-Control: public, max-age=86400")
+                        )
+                        return
+                    }
+                }
+
                 if (method == "GET" && path.startsWith("/images/")) {
                     val fileName = path.removePrefix("/images/")
-                    val allowed = setOf(
-                        "droidlink-logo.jpg",
-                        "droidlink-hero.jpg",
-                        "remote-screen.jpg",
-                        "remote-camera.jpg",
-                        "remote-mic.jpg"
+                    val allowed = mapOf(
+                        "droidlink-logo.jpg" to "image/jpeg",
+                        "droidlink-hero.jpg" to "image/jpeg",
+                        "remote-screen.jpg" to "image/jpeg",
+                        "remote-camera.jpg" to "image/jpeg",
+                        "remote-mic.jpg" to "image/jpeg",
+                        "droidlink-icon-192.png" to "image/png",
+                        "droidlink-icon-512.png" to "image/png",
+                        "droidlink-apple-touch-icon.png" to "image/png"
                     )
-                    if (fileName in allowed) {
+                    val mimeType = allowed[fileName]
+                    if (mimeType != null) {
                         val imgBytes = runCatching {
                             context.assets.open("images/$fileName").use { it.readBytes() }
                         }.getOrNull()
@@ -207,7 +260,7 @@ class LocalWebPortalServer(
                             sendResponse(
                                 output = output,
                                 code = 200,
-                                contentType = "image/jpeg",
+                                contentType = mimeType,
                                 bytes = imgBytes,
                                 extraHeaders = listOf("Cache-Control: public, max-age=3600")
                             )

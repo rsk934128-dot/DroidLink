@@ -12,10 +12,12 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import com.example.data.remote.CloudHttpClient
 import com.example.service.NotificationHelper
+import com.example.service.RemoteSessionWatchdog
 import com.example.service.ServiceStateBus
 import com.example.service.WebPortalService
 import com.example.ui.DroidLinkViewModel
 import com.example.webrtc.WebRtcCapabilityHelper
+import java.io.File
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.runBlocking
 import org.json.JSONArray
@@ -279,5 +281,60 @@ class ExampleRobolectricTest {
         assertTrue(html.contains("id=\"sidebarBackdrop\""))
         assertTrue(html.contains("function toggleMobileSidebar()"))
         assertTrue(html.contains("function closeMobileSidebar()"))
+        assertTrue(html.contains("id=\"installAppBtn\""))
+        assertTrue(html.contains("href=\"/manifest.webmanifest\""))
+        assertTrue(html.contains("function triggerInstallWebApp()"))
+    }
+
+    @Test
+    fun `pwa manifest service worker and app icon assets are valid`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val manifestRaw = context.assets.open("manifest.webmanifest").bufferedReader().use { it.readText() }
+        val manifest = JSONObject(manifestRaw)
+        assertEquals("DroidLink Console", manifest.getString("name"))
+        assertEquals("standalone", manifest.getString("display"))
+        assertTrue(manifest.getJSONArray("icons").length() >= 3)
+
+        val swRaw = context.assets.open("sw.js").bufferedReader().use { it.readText() }
+        assertTrue(swRaw.contains("self.addEventListener('fetch'"))
+
+        listOf(
+            "images/droidlink-icon-192.png",
+            "images/droidlink-icon-512.png",
+            "images/droidlink-apple-touch-icon.png",
+            "images/droidlink-logo.jpg"
+        ).forEach { assetPath ->
+            val bytes = context.assets.open(assetPath).use { it.readBytes() }
+            assertTrue("Expected non-empty asset for $assetPath", bytes.isNotEmpty())
+        }
+    }
+
+    @Test
+    fun `web consoles buffer early webrtc ice candidates and recover on disconnects`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val localHtml = context.assets.open("web_console.html").bufferedReader().use { it.readText() }
+        assertTrue(localHtml.contains("function sendOrQueueLocalIce("))
+        assertTrue(localHtml.contains("pendingLocalIce"))
+        assertTrue(localHtml.contains("disconnectTimer"))
+        assertTrue(localHtml.contains("stun2.l.google.com:19302"))
+        assertTrue(localHtml.contains("statusFetchInFlight"))
+
+        val vercelHtmlFile = listOf(
+            File("vercel-web/public/index.html"),
+            File("../vercel-web/public/index.html")
+        ).firstOrNull { it.exists() }
+        if (vercelHtmlFile != null) {
+            val cloudHtml = vercelHtmlFile.readText()
+            assertTrue(cloudHtml.contains("function shouldRetryPeer("))
+            assertTrue(cloudHtml.contains("pendingLocalIce"))
+            assertTrue(cloudHtml.contains("pendingRemoteIce"))
+            assertTrue(cloudHtml.contains("disconnectTimer"))
+            assertTrue(cloudHtml.contains("pollStatusInFlight"))
+        }
+
+        // Verify cloud activity tracking and explicit disconnect reset cleanly
+        RemoteSessionWatchdog.onCloudViewerActivity()
+        RemoteSessionWatchdog.onExplicitDisconnect(context)
+        assertFalse(RemoteSessionWatchdog.hasActiveRemoteMedia())
     }
 }

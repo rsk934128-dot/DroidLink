@@ -1995,11 +1995,13 @@
     let selectedDeviceId = '';
     let knownDevices = [];
 
+    let latestCloudIceServers = null;
+    let pollStatusInFlight = false;
     const rtcPeers = {
-      control: { pc: null, dc: null, sessionId: null, pingTimer: null },
-      screen: { pc: null, sessionId: null },
-      camera: { pc: null, sessionId: null },
-      mic: { pc: null, sessionId: null, audioTransceiver: null }
+      control: { pc: null, dc: null, sessionId: null, connecting: false, offerStartedAt: 0, pingTimer: null, disconnectTimer: null, pendingLocalIce: [], pendingRemoteIce: [] },
+      screen: { pc: null, sessionId: null, connecting: false, offerStartedAt: 0, disconnectTimer: null, pendingLocalIce: [], pendingRemoteIce: [] },
+      camera: { pc: null, sessionId: null, connecting: false, offerStartedAt: 0, disconnectTimer: null, pendingLocalIce: [], pendingRemoteIce: [] },
+      mic: { pc: null, sessionId: null, connecting: false, offerStartedAt: 0, disconnectTimer: null, audioTransceiver: null, pendingLocalIce: [], pendingRemoteIce: [] }
     };
 
     let intercomStream = null;
@@ -2908,100 +2910,178 @@
       }
     }
 
-    async function startWebRtcOffer(channel) {
-      closePeer(channel, true);
+    function createPeerConfig() {
+      const fallback = [
+        { urls: 'stun:stun.l.google.com:19302' },
+        { urls: 'stun:stun1.l.google.com:19302' },
+        { urls: 'stun:stun2.l.google.com:19302' },
+        { urls: 'stun:stun.cloudflare.com:3478' }
+      ];
+      if (Array.isArray(latestCloudIceServers) && latestCloudIceServers.length > 0) {
+        return { iceServers: [...latestCloudIceServers, ...fallback] };
+      }
+      return { iceServers: fallback };
+    }
+
+    function shouldRetryPeer(channel) {
       const entry = rtcPeers[channel];
-      const pc = new RTCPeerConnection({
-        iceServers: [
-          { urls: 'stun:stun.l.google.com:19302' },
-          { urls: 'stun:stun1.l.google.com:19302' }
-        ]
-      });
+      if (!entry) return false;
+      if (entry.connecting && Date.now() - (entry.offerStartedAt || 0) < 15000) return false;
+      if (!entry.pc) return true;
+      const st = entry.pc.connectionState;
+      if (st === 'failed' || st === 'closed') return true;
+      if (!entry.sessionId && Date.now() - (entry.offerStartedAt || 0) >= 15000) return true;
+      return false;
+    }
+
+    async function startWebRtcOffer(channel) {
+      const entry = rtcPeers[channel];
+      if (!entry || typeof RTCPeerConnection === 'undefined') return;
+      if (entry.connecting && Date.now() - (entry.offerStartedAt || 0) < 15000) return;
+
+      closePeer(channel, channel === 'mic');
+      entry.connecting = true;
+      entry.offerStartedAt = Date.now();
+      entry.pendingLocalIce = [];
+      entry.pendingRemoteIce = [];
+
+      const pc = new RTCPeerConnection(createPeerConfig());
       entry.pc = pc;
 
-      if (channel === 'control') {
-        const dc = pc.createDataChannel('droidlink-control', { ordered: true });
-        entry.dc = dc;
-        dc.onopen = () => {
-          updateWebRtcPill();
-          entry.pingTimer = setInterval(() => {
-            if (dc.readyState === 'open') {
-              dc.send(JSON.stringify({ type: 'ping', ts: performance.now(), rtt: lastRttMs ?? -1 }));
-            }
-          }, 3000);
-        };
-        dc.onmessage = (ev) => {
-          try {
-            const msg = JSON.parse(ev.data);
-            if (msg.type === 'pong' && typeof msg.ts === 'number') {
-              lastRttMs = Math.max(1, Math.round(performance.now() - msg.ts));
+      try {
+        if (channel === 'control') {
+          const dc = pc.createDataChannel('droidlink-control', { ordered: true });
+          entry.dc = dc;
+          dc.onopen = () => {
+            if (entry.pc !== pc) return;
+            entry.connecting = false;
+            if (entry.disconnectTimer) { clearTimeout(entry.disconnectTimer); entry.disconnectTimer = null; }
+            updateWebRtcPill();
+            if (entry.pingTimer) clearInterval(entry.pingTimer);
+            entry.pingTimer = setInterval(() => {
+              if (dc.readyState === 'open') {
+                dc.send(JSON.stringify({ type: 'ping', ts: performance.now(), rtt: lastRttMs ?? -1 }));
+              }
+            }, 3000);
+          };
+          dc.onmessage = (ev) => {
+            try {
+              const msg = JSON.parse(ev.data);
+              if (msg.type === 'pong' && typeof msg.ts === 'number') {
+                lastRttMs = Math.max(1, Math.round(performance.now() - msg.ts));
+                updateWebRtcPill();
+              } else if (msg.type === 'error' && msg.error) {
+                showToast(msg.error);
+              }
+            } catch {}
+          };
+          dc.onclose = () => {
+            if (entry.pc === pc) {
+              closePeer('control');
+            } else {
               updateWebRtcPill();
-            } else if (msg.type === 'error' && msg.error) {
-              showToast(msg.error);
             }
-          } catch {}
-        };
-        dc.onclose = () => updateWebRtcPill();
-      } else if (channel === 'mic') {
-        const tx = pc.addTransceiver('audio', { direction: 'sendrecv' });
-        entry.audioTransceiver = tx;
-        if (intercomStream && intercomStream.getAudioTracks()[0]) {
-          await tx.sender.replaceTrack(intercomStream.getAudioTracks()[0]).catch(() => {});
+          };
+        } else if (channel === 'mic') {
+          const tx = pc.addTransceiver('audio', { direction: 'sendrecv' });
+          entry.audioTransceiver = tx;
+          if (intercomStream && intercomStream.getAudioTracks()[0]) {
+            await tx.sender.replaceTrack(intercomStream.getAudioTracks()[0]).catch(() => {});
+          }
+          const stream = new MediaStream();
+          pc.ontrack = (ev) => {
+            if (entry.pc !== pc) return;
+            remoteMicAudio.srcObject = (ev.streams && ev.streams[0]) ? ev.streams[0] : (stream.addTrack(ev.track), stream);
+            remoteMicAudio.play().catch(() => {});
+            startMicVisualizer(remoteMicAudio.srcObject);
+            updateWebRtcPill();
+          };
+        } else {
+          const videoEl = channel === 'screen' ? screenVideo : cameraVideo;
+          const emptyEl = document.getElementById(channel === 'screen' ? 'screenEmpty' : 'cameraEmpty');
+          const includeAudio = channel === 'camera' && document.getElementById('camAudioToggle').checked;
+          if (channel === 'camera') videoEl.muted = !includeAudio;
+          pc.addTransceiver('video', { direction: 'recvonly' });
+          if (includeAudio) pc.addTransceiver('audio', { direction: 'recvonly' });
+
+          const stream = new MediaStream();
+          pc.ontrack = (ev) => {
+            if (entry.pc !== pc) return;
+            videoEl.srcObject = (ev.streams && ev.streams[0]) ? ev.streams[0] : (stream.addTrack(ev.track), stream);
+            videoEl.style.display = 'block';
+            emptyEl.style.display = 'none';
+            videoEl.play().catch(() => {});
+            updateWebRtcPill();
+          };
         }
-        const stream = new MediaStream();
-        pc.ontrack = (ev) => {
-          remoteMicAudio.srcObject = (ev.streams && ev.streams[0]) ? ev.streams[0] : (stream.addTrack(ev.track), stream);
-          remoteMicAudio.play().catch(() => {});
-          startMicVisualizer(remoteMicAudio.srcObject);
-          updateWebRtcPill();
-        };
-      } else {
-        const videoEl = channel === 'screen' ? screenVideo : cameraVideo;
-        const emptyEl = document.getElementById(channel === 'screen' ? 'screenEmpty' : 'cameraEmpty');
-        const includeAudio = channel === 'camera' && document.getElementById('camAudioToggle').checked;
-        if (channel === 'camera') videoEl.muted = !includeAudio;
-        pc.addTransceiver('video', { direction: 'recvonly' });
-        if (includeAudio) pc.addTransceiver('audio', { direction: 'recvonly' });
 
-        const stream = new MediaStream();
-        pc.ontrack = (ev) => {
-          videoEl.srcObject = (ev.streams && ev.streams[0]) ? ev.streams[0] : (stream.addTrack(ev.track), stream);
-          videoEl.style.display = 'block';
-          emptyEl.style.display = 'none';
-          videoEl.play().catch(() => {});
-          updateWebRtcPill();
-        };
-      }
-
-      pc.onicecandidate = (e) => {
-        if (e.candidate && entry.sessionId) {
-          sendCloudCommand({
+        pc.onicecandidate = (e) => {
+          if (!e.candidate || entry.pc !== pc) return;
+          const icePayload = {
             type: 'webrtc_ice',
-            sessionId: entry.sessionId,
+            channel,
             candidate: e.candidate.candidate,
             sdpMid: e.candidate.sdpMid,
             sdpMLineIndex: e.candidate.sdpMLineIndex
-          });
+          };
+          if (entry.sessionId) {
+            sendCloudCommand({ ...icePayload, sessionId: entry.sessionId });
+          } else {
+            entry.pendingLocalIce.push(icePayload);
+          }
+        };
+
+        pc.onconnectionstatechange = () => {
+          if (entry.pc !== pc) return;
+          updateWebRtcPill();
+          const st = pc.connectionState;
+          if (st === 'connected') {
+            entry.connecting = false;
+            if (entry.disconnectTimer) {
+              clearTimeout(entry.disconnectTimer);
+              entry.disconnectTimer = null;
+            }
+          } else if (st === 'failed' || st === 'closed') {
+            closePeer(channel, channel === 'mic');
+          } else if (st === 'disconnected') {
+            if (!entry.disconnectTimer) {
+              entry.disconnectTimer = setTimeout(() => {
+                entry.disconnectTimer = null;
+                if (entry.pc === pc && (pc.connectionState === 'disconnected' || pc.connectionState === 'failed')) {
+                  closePeer(channel, channel === 'mic');
+                }
+              }, 4500);
+            }
+          }
+        };
+
+        const offer = await pc.createOffer();
+        await pc.setLocalDescription(offer);
+        if (entry.pc !== pc) return;
+        const includeAudio = channel === 'mic' || (channel === 'camera' && document.getElementById('camAudioToggle').checked);
+        await sendCloudCommand({
+          type: 'webrtc_offer',
+          channel,
+          sdp: offer.sdp,
+          audio: includeAudio
+        });
+      } catch (_err) {
+        if (entry.pc === pc) {
+          closePeer(channel, channel === 'mic');
+        } else {
+          entry.connecting = false;
         }
-      };
-
-      pc.onconnectionstatechange = () => updateWebRtcPill();
-
-      const offer = await pc.createOffer();
-      await pc.setLocalDescription(offer);
-      const includeAudio = channel === 'mic' || (channel === 'camera' && document.getElementById('camAudioToggle').checked);
-      await sendCloudCommand({
-        type: 'webrtc_offer',
-        channel,
-        sdp: offer.sdp,
-        audio: includeAudio
-      });
-      showToast(`WebRTC ${channel} offer sent via Vercel`);
+      }
     }
 
     function closePeer(channel, preserveIntercom = false) {
       const entry = rtcPeers[channel];
       if (!entry) return;
+      entry.connecting = false;
+      entry.offerStartedAt = 0;
+      entry.pendingLocalIce = [];
+      entry.pendingRemoteIce = [];
+      if (entry.disconnectTimer) { clearTimeout(entry.disconnectTimer); entry.disconnectTimer = null; }
       if (entry.pingTimer) { clearInterval(entry.pingTimer); entry.pingTimer = null; }
       if (entry.dc) { try { entry.dc.close(); } catch {} entry.dc = null; }
       if (entry.pc) { try { entry.pc.close(); } catch {} entry.pc = null; }
@@ -3234,13 +3314,32 @@
         if (!entry || !entry.pc) continue;
         if (sig.type === 'webrtc_answer' && sig.sdp) {
           entry.sessionId = sig.sessionId;
-          await entry.pc.setRemoteDescription({ type: 'answer', sdp: sig.sdp }).catch(() => {});
+          entry.connecting = false;
+          while (entry.pendingLocalIce && entry.pendingLocalIce.length) {
+            const pending = entry.pendingLocalIce.shift();
+            sendCloudCommand({ ...pending, sessionId: sig.sessionId });
+          }
+          const remoteSet = await entry.pc.setRemoteDescription({ type: 'answer', sdp: sig.sdp })
+            .then(() => true)
+            .catch(() => false);
+          if (remoteSet) {
+            while (entry.pendingRemoteIce && entry.pendingRemoteIce.length) {
+              const ice = entry.pendingRemoteIce.shift();
+              await entry.pc.addIceCandidate(ice).catch(() => {});
+            }
+          }
         } else if (sig.type === 'webrtc_ice' && sig.candidate) {
-          await entry.pc.addIceCandidate({
+          if (entry.sessionId && sig.sessionId && sig.sessionId !== entry.sessionId) continue;
+          const iceObj = {
             candidate: sig.candidate,
             sdpMid: sig.sdpMid,
             sdpMLineIndex: sig.sdpMLineIndex
-          }).catch(() => {});
+          };
+          if (!entry.pc.remoteDescription) {
+            entry.pendingRemoteIce.push(iceObj);
+          } else {
+            await entry.pc.addIceCandidate(iceObj).catch(() => {});
+          }
         }
       }
     }
@@ -3442,17 +3541,28 @@
 
     async function pollStatus(manual = false) {
       if (!sessionVerified && !manual) return;
+      if (pollStatusInFlight && !manual) return;
+      pollStatusInFlight = true;
+      let timeoutId = null;
       try {
         const qs = selectedDeviceId ? `&deviceId=${encodeURIComponent(selectedDeviceId)}` : '';
+        const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+        if (controller) {
+          timeoutId = setTimeout(() => controller.abort(), 8000);
+        }
         const res = await fetch('/api/device?action=status' + qs, {
           credentials: 'same-origin',
-          headers: authHeaders()
+          headers: authHeaders(),
+          signal: controller ? controller.signal : undefined
         });
         if (res.status === 401) {
           redirectToLogin({ expired: true });
           return;
         }
         const data = await res.json();
+        if (Array.isArray(data.iceServers) && data.iceServers.length > 0) {
+          latestCloudIceServers = data.iceServers;
+        }
 
         knownDevices = data.devices || [];
         if (data.activeDeviceId) {
@@ -3534,7 +3644,7 @@
             banner.style.display = 'none';
           }
 
-          if (!rtcPeers.control.pc) startWebRtcOffer('control');
+          if (shouldRetryPeer('control')) startWebRtcOffer('control');
 
           const scrBadge = document.getElementById('screenStatusBadge');
           const scrEmpty = document.getElementById('screenEmpty');
@@ -3542,7 +3652,7 @@
             scrBadge.className = 'pill live';
             scrBadge.textContent = 'WebRTC LIVE';
             scrEmpty.style.display = 'none';
-            if (!rtcPeers.screen.pc) startWebRtcOffer('screen');
+            if (shouldRetryPeer('screen')) startWebRtcOffer('screen');
           } else {
             scrBadge.className = 'pill';
             scrBadge.textContent = 'Offline';
@@ -3556,7 +3666,7 @@
             camBadge.className = 'pill live';
             camBadge.textContent = `${d.cameraLens || 'BACK'} • WebRTC`;
             camEmpty.style.display = 'none';
-            if (!rtcPeers.camera.pc) startWebRtcOffer('camera');
+            if (shouldRetryPeer('camera')) startWebRtcOffer('camera');
           } else {
             camBadge.className = 'pill';
             camBadge.textContent = 'Offline';
@@ -3574,7 +3684,7 @@
             micWaveLabel.textContent = (d.micMuted ? 'Phone Mic: MUTED' : 'Phone Mic: LIVE') + ' • ' + (d.speakerphoneOn ? 'Speakerphone ON' : 'Earpiece');
             muteBtn.textContent = d.micMuted ? 'Unmute Phone Mic' : 'Mute Phone Mic';
             spkBtn.textContent = d.speakerphoneOn ? 'Speakerphone: ON' : 'Speakerphone: OFF';
-            if (!rtcPeers.mic.pc) startWebRtcOffer('mic');
+            if (shouldRetryPeer('mic')) startWebRtcOffer('mic');
           } else {
             micBadge.className = 'pill';
             micBadge.textContent = 'Offline';
@@ -3646,7 +3756,11 @@
           renderAdminPanel({});
           if (d) updateMapDeviceTelemetry(d);
         }
-      } catch (_e) {}
+      } catch (_e) {
+      } finally {
+        if (timeoutId) clearTimeout(timeoutId);
+        pollStatusInFlight = false;
+      }
     }
 
     function renderDiag(pairs) {

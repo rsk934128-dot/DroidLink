@@ -17,6 +17,7 @@ import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityManager
 import android.util.Log
+import com.example.data.remote.VercelRelayClient
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -79,12 +80,25 @@ class RemoteControlAccessibilityService : AccessibilityService() {
         ServiceStateBus.setAccessibilityEnabled(true)
         ServiceStateBus.setLastWebEvent("Accessibility Remote Control connected")
         val app = application as? com.example.DroidLinkApp
-        if (app != null && !ServiceStateBus.state.value.isPortalRunning) {
+        if (app != null) {
             serviceScope.launch {
-                val alwaysOn = runCatching { app.repository.getSettings().keepAlwaysOn }.getOrDefault(false)
-                if (alwaysOn) {
-                    runCatching { WebPortalService.start(applicationContext) }
+                val settings = runCatching { app.repository.getSettings() }.getOrNull()
+                val hasSession = settings != null && (
+                    settings.loggedInAccountEmail.isNotBlank() ||
+                        settings.pairedAccountEmail.isNotBlank() ||
+                        settings.vercelRelayUrl.isNotBlank()
+                    )
+                if (settings?.keepAlwaysOn == true && hasSession && !ServiceStateBus.state.value.isPortalRunning) {
+                    runCatching {
+                        WebPortalService.start(
+                            context = applicationContext,
+                            fromBackground = !ServiceStateBus.state.value.isAppInForeground
+                        )
+                    }
+                } else if (WebPortalService.isServiceActive && ServiceStateBus.state.value.isPortalRunning) {
+                    runCatching { WebPortalService.refreshPrivilegedCapabilities(applicationContext) }
                 }
+                VercelRelayClient.wakeActiveRelay()
             }
         }
     }

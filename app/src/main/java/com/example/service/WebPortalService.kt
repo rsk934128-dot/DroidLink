@@ -98,7 +98,10 @@ class WebPortalService : Service(), LifecycleOwner {
 
         fun start(context: Context, fromBackground: Boolean = false) {
             synchronized(startLock) {
-                if (isServiceActive && ServiceStateBus.state.value.isPortalRunning) return
+                if (isServiceActive && ServiceStateBus.state.value.isPortalRunning) {
+                    VercelRelayClient.wakeActiveRelay()
+                    return
+                }
                 val now = SystemClock.elapsedRealtime()
                 if (!isServiceActive && now - lastStartRequestMs < 1_500L) return
                 if (fromBackground && !canStartForegroundFromBackground(context)) {
@@ -350,6 +353,8 @@ class WebPortalService : Service(), LifecycleOwner {
                 val url = ServiceStateBus.state.value.portalUrl
                     ?: "http://${ServiceStateBus.state.value.localIpAddress}:8080"
                 startForegroundInternal(url)
+                ServiceStateBus.setAccessibilityEnabled(RemoteControlAccessibilityService.isServiceBound())
+                VercelRelayClient.wakeActiveRelay()
             }
             ACTION_START, null -> {
                 explicitlyStopped = false
@@ -455,11 +460,11 @@ class WebPortalService : Service(), LifecycleOwner {
                     applicationContext,
                     7070,
                     restartIntent,
-                    PendingIntent.FLAG_ONE_SHOT or PendingIntent.FLAG_IMMUTABLE
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
                 )
                 val alarmManager = getSystemService(Context.ALARM_SERVICE) as? AlarmManager
-                alarmManager?.set(
-                    AlarmManager.ELAPSED_REALTIME,
+                alarmManager?.setAndAllowWhileIdle(
+                    AlarmManager.ELAPSED_REALTIME_WAKEUP,
                     SystemClock.elapsedRealtime() + 1200L,
                     pending
                 )

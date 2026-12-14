@@ -17,6 +17,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
 import org.json.JSONObject
@@ -174,6 +176,7 @@ class WebRtcHostManager(private val context: Context) {
 
     private val sessionsByChannel = ConcurrentHashMap<String, PeerSession>()
     private val sessionsById = ConcurrentHashMap<String, PeerSession>()
+    private val channelOfferLocks = ConcurrentHashMap<String, Mutex>()
 
     init {
         scope.launch {
@@ -365,6 +368,8 @@ class WebRtcHostManager(private val context: Context) {
         includeAudio: Boolean = false,
         iceServersJson: JSONArray? = null
     ): WebRtcOfferAnswer {
+        val offerMutex = channelOfferLocks.computeIfAbsent(channel) { Mutex() }
+        return offerMutex.withLock {
         ensureInitialized()
         val activeFactory = factory ?: throw IllegalStateException("PeerConnectionFactory unavailable")
         closeChannel(channel)
@@ -573,11 +578,12 @@ class WebRtcHostManager(private val context: Context) {
         }
 
         val finalSdp = pc.localDescription?.description ?: answerDesc.description
-        return WebRtcOfferAnswer(
+        WebRtcOfferAnswer(
             sessionId = sessionId,
             type = "answer",
             sdp = finalSdp
         )
+        }
     }
 
     private fun bindVideoTrackToTransceiver(pc: PeerConnection, track: VideoTrack) {

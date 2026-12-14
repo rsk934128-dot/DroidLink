@@ -21,10 +21,11 @@ import java.util.concurrent.atomic.AtomicInteger
 object RemoteSessionWatchdog {
 
     private const val TAG = "RemoteSessionWatchdog"
-    private const val WEBRTC_CLOSE_GRACE_MS = 3_500L
-    private const val WEBRTC_DISCONNECT_GRACE_MS = 5_000L
-    private const val MJPEG_CLOSE_GRACE_MS = 3_500L
-    private const val LOCAL_POLL_TIMEOUT_MS = 12_500L
+    private const val WEBRTC_CLOSE_GRACE_MS = 6_000L
+    private const val WEBRTC_DISCONNECT_GRACE_MS = 9_000L
+    private const val MJPEG_CLOSE_GRACE_MS = 4_500L
+    private const val LOCAL_POLL_TIMEOUT_MS = 14_000L
+    private const val CLOUD_ACTIVITY_GRACE_MS = 15_000L
 
     private val scope = CoroutineScope(
         SupervisorJob() + Dispatchers.IO + CoroutineExceptionHandler { _, err ->
@@ -37,6 +38,9 @@ object RemoteSessionWatchdog {
 
     @Volatile
     private var lastLocalWebActivityMs: Long = 0L
+
+    @Volatile
+    private var lastCloudActivityMs: Long = 0L
 
     @Volatile
     private var lastDisconnectAtMs: Long = 0L
@@ -67,6 +71,10 @@ object RemoteSessionWatchdog {
         lastLocalWebActivityMs = now
         localWebSessionActive = true
         ensureLocalPollWatchdog(context.applicationContext)
+    }
+
+    fun onCloudViewerActivity() {
+        lastCloudActivityMs = System.currentTimeMillis()
     }
 
     fun onMjpegOpened(channel: String) {
@@ -162,10 +170,17 @@ object RemoteSessionWatchdog {
             activeWebRtcSessionIds.remove(channel, sessionId)
 
             if (channel == "control") {
+                val now = System.currentTimeMillis()
                 val localPollRecent = localWebSessionActive &&
-                    (System.currentTimeMillis() - lastLocalWebActivityMs) <= 6_000L
+                    (now - lastLocalWebActivityMs) <= 10_000L
+                val cloudPollRecent = (now - lastCloudActivityMs) <= CLOUD_ACTIVITY_GRACE_MS
                 val mjpegRunning = activeCameraMjpegCount.get() > 0 || activeScreenMjpegCount.get() > 0
-                if (!localPollRecent && !mjpegRunning && hasActiveRemoteMedia()) {
+                val mediaRtcAlive = rtcHost != null && (
+                    rtcHost.hasActiveSessionFor("screen") ||
+                        rtcHost.hasActiveSessionFor("camera") ||
+                        rtcHost.hasActiveSessionFor("mic")
+                    )
+                if (!localPollRecent && !cloudPollRecent && !mjpegRunning && !mediaRtcAlive && hasActiveRemoteMedia()) {
                     stopAllRemoteMedia(appCtx, "Website closed — camera & mic stopped automatically")
                 }
             } else {

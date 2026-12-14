@@ -16,6 +16,8 @@ import com.example.service.NotificationHelper
 import com.example.service.PhoneCallMonitor
 import com.example.service.ServiceStateBus
 import com.example.service.WebPortalService
+import com.google.firebase.Firebase
+import com.google.firebase.auth.auth
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -119,7 +121,22 @@ class DroidLinkApp : Application() {
             runCatching {
                 repository.ensureDeviceIdentity()
                 val s = repository.getSettings()
+                ServiceStateBus.setKeepAlwaysOnCached(s.keepAlwaysOn)
+                ServiceStateBus.setRemoteControlEnabled(s.remoteControlEnabled)
                 NotificationHelper.setNotificationsHiddenSync(this@DroidLinkApp, s.hideMobileNotifications)
+                val hasSession = s.loggedInAccountEmail.isNotBlank() ||
+                    runCatching { Firebase.auth.currentUser != null }.getOrDefault(false)
+                if (s.keepAlwaysOn &&
+                    hasSession &&
+                    !ServiceStateBus.state.value.isPortalRunning &&
+                    !WebPortalService.isServiceActive &&
+                    WebPortalService.canStartForegroundFromBackground(this@DroidLinkApp)
+                ) {
+                    WebPortalService.start(
+                        context = this@DroidLinkApp,
+                        fromBackground = !ServiceStateBus.state.value.isAppInForeground
+                    )
+                }
             }
         }
         runCatching { ServiceStateBus.setHideMobileNotifications(NotificationHelper.isNotificationsHidden(this)) }
@@ -131,6 +148,23 @@ class DroidLinkApp : Application() {
                 ServiceStateBus.setOnlineState(syncManager.isNetworkAvailable())
                 VercelRelayClient.wakeActiveRelay()
                 appScope.launch {
+                    runCatching {
+                        val settings = repository.getSettings()
+                        ServiceStateBus.setKeepAlwaysOnCached(settings.keepAlwaysOn)
+                        val hasSession = settings.loggedInAccountEmail.isNotBlank() ||
+                            runCatching { Firebase.auth.currentUser != null }.getOrDefault(false)
+                        if (settings.keepAlwaysOn &&
+                            hasSession &&
+                            !WebPortalService.isServiceActive &&
+                            WebPortalService.canStartForegroundFromBackground(this@DroidLinkApp)
+                        ) {
+                            WebPortalService.start(
+                                context = this@DroidLinkApp,
+                                fromBackground = !ServiceStateBus.state.value.isAppInForeground
+                            )
+                        }
+                        VercelRelayClient.wakeActiveRelay()
+                    }
                     runCatching {
                         DeviceTelemetryHelper.refreshDeviceTelemetry(
                             this@DroidLinkApp,

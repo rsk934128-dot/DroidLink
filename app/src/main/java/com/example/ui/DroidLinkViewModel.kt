@@ -18,6 +18,7 @@ import com.example.data.model.CallRecordingEntity
 import com.example.data.prefs.AppSettings
 import com.example.data.remote.CloudHttpClient
 import com.example.data.remote.UploadResult
+import com.example.data.remote.VercelRelayClient
 import com.example.service.AntiTheftSirenManager
 import com.example.service.CallRecorderService
 import com.example.service.DeviceTelemetryHelper
@@ -161,13 +162,14 @@ class DroidLinkViewModel(application: Application) : AndroidViewModel(applicatio
                         runCatching { Firebase.auth.currentUser != null }.getOrDefault(false)
                     if (hasLoggedInSession &&
                         s.keepAlwaysOn &&
-                        ServiceStateBus.state.value.isAppInForeground &&
+                        (ServiceStateBus.state.value.isAppInForeground ||
+                            WebPortalService.canStartForegroundFromBackground(app)) &&
                         !liveState.value.isPortalRunning &&
                         !WebPortalService.isServiceActive
                     ) {
                         WebPortalService.start(
                             context = app,
-                            fromBackground = false
+                            fromBackground = !ServiceStateBus.state.value.isAppInForeground
                         )
                     }
                     if (s.autoRecordPhoneCalls &&
@@ -242,6 +244,7 @@ class DroidLinkViewModel(application: Application) : AndroidViewModel(applicatio
                     DeviceTelemetryHelper.startLiveLocationTracking(app)
                 }
                 DeviceTelemetryHelper.refreshDeviceTelemetry(app, forcePublicIpLookup = false)
+                VercelRelayClient.wakeActiveRelay()
             }
         }
     }
@@ -882,9 +885,11 @@ class DroidLinkViewModel(application: Application) : AndroidViewModel(applicatio
     fun setKeepAlwaysOn(enabled: Boolean) {
         viewModelScope.launch {
             repo.updateKeepAlwaysOn(enabled)
+            ServiceStateBus.setKeepAlwaysOnCached(enabled)
             if (enabled) {
                 runCatching { WebPortalService.start(app) }
             }
+            VercelRelayClient.wakeActiveRelay()
         }
     }
 
@@ -892,6 +897,7 @@ class DroidLinkViewModel(application: Application) : AndroidViewModel(applicatio
         NotificationHelper.setNotificationsHiddenSync(app, hidden)
         viewModelScope.launch {
             repo.setHideMobileNotifications(hidden)
+            VercelRelayClient.wakeActiveRelay()
         }
         showMessage(
             if (settings.value.useBengaliUi) {
@@ -918,6 +924,7 @@ class DroidLinkViewModel(application: Application) : AndroidViewModel(applicatio
         viewModelScope.launch {
             repo.setEcoBatteryOptimizationEnabled(enabled)
             DeviceTelemetryHelper.updateLocationTrackingInterval(app, enabled)
+            VercelRelayClient.wakeActiveRelay()
             showMessage(
                 if (settings.value.useBengaliUi) {
                     if (enabled) "স্মার্ট ব্যাটারি অপ্টিমাইজেশন (Eco) চালু হয়েছে"
@@ -937,6 +944,7 @@ class DroidLinkViewModel(application: Application) : AndroidViewModel(applicatio
             ServiceStateBus.setLastWebEvent(
                 if (enabled) "DroidLink Remote Control turned ON" else "DroidLink Remote Control turned OFF"
             )
+            VercelRelayClient.wakeActiveRelay()
             showMessage(
                 if (settings.value.useBengaliUi) {
                     if (enabled) "ড্রয়েডলিংক রিমোট কন্ট্রোল চালু করা হয়েছে"
@@ -970,6 +978,7 @@ class DroidLinkViewModel(application: Application) : AndroidViewModel(applicatio
                         }
                     }
                     runCatching { WebPortalService.start(app) }
+                    VercelRelayClient.wakeActiveRelay()
                     ServiceStateBus.setLastWebEvent("QR Paired: ${email.ifBlank { "Website" }}")
                     showMessage("Connected to ${email.ifBlank { "Website" }}")
                 }
@@ -987,6 +996,7 @@ class DroidLinkViewModel(application: Application) : AndroidViewModel(applicatio
                         repo.updateWebsiteUrl("$url/api/recordings")
                     }
                     runCatching { WebPortalService.start(app) }
+                    VercelRelayClient.wakeActiveRelay()
                     showMessage("Connected to ${email.ifBlank { "Website" }}")
                 }
                 true
@@ -996,6 +1006,7 @@ class DroidLinkViewModel(application: Application) : AndroidViewModel(applicatio
                     repo.updateVercelRelayUrl(clean)
                     repo.updateWebsiteUrl("$clean/api/recordings")
                     runCatching { WebPortalService.start(app) }
+                    VercelRelayClient.wakeActiveRelay()
                     showMessage("Vercel URL paired")
                 }
                 true
@@ -1023,6 +1034,7 @@ class DroidLinkViewModel(application: Application) : AndroidViewModel(applicatio
                 repo.updateWebsiteUrl("$cleanVercel/api/recordings")
             }
             runCatching { WebPortalService.start(app) }
+            VercelRelayClient.wakeActiveRelay()
             ServiceStateBus.setLastWebEvent("Paired: $cleanEmail")
             showMessage("Connected to $cleanEmail")
         }
@@ -1051,6 +1063,7 @@ class DroidLinkViewModel(application: Application) : AndroidViewModel(applicatio
             portText.toIntOrNull()?.let { repo.updatePortalPort(it) }
             if (pinText.isNotBlank()) repo.updatePin(pinText)
             runCatching { WebPortalService.start(app) }
+            VercelRelayClient.wakeActiveRelay()
             showMessage("Settings saved")
         }
     }
@@ -1059,6 +1072,7 @@ class DroidLinkViewModel(application: Application) : AndroidViewModel(applicatio
         viewModelScope.launch {
             val newPin = repo.regeneratePin()
             runCatching { WebPortalService.start(app) }
+            VercelRelayClient.wakeActiveRelay()
             showMessage("New PIN: $newPin")
         }
     }

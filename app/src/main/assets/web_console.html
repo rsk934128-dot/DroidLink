@@ -4,6 +4,14 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta name="theme-color" content="#070b14" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="DroidLink" />
+  <link rel="manifest" href="/manifest.webmanifest" />
+  <link rel="icon" type="image/png" sizes="192x192" href="/images/droidlink-icon-192.png" />
+  <link rel="icon" type="image/png" sizes="512x512" href="/images/droidlink-icon-512.png" />
+  <link rel="apple-touch-icon" sizes="180x180" href="/images/droidlink-apple-touch-icon.png" />
   <link rel="icon" type="image/jpeg" href="/images/droidlink-logo.jpg" />
   <title>DroidLink — WebRTC Remote Device Console</title>
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
@@ -806,6 +814,7 @@
     </div>
 
     <div class="auth-actions">
+      <button type="button" class="primary" onclick="triggerInstallWebApp()" id="installAppBtn" data-i18n="btnInstallApp">📲 অ্যাপ ইন্সটল</button>
       <button type="button" onclick="toggleTheme()" id="themeBtn" aria-label="Toggle Light and Dark mode">☀️ লাইট</button>
       <button onclick="toggleLang()" id="langBtn">EN</button>
       <button class="danger" onclick="logout()" id="logoutBtn" style="display:none;" data-i18n="btnLogout">লগআউট</button>
@@ -832,6 +841,9 @@
       <button id="navTabMapBtn" class="nav-btn" onclick="switchTab('map', this)" data-i18n="tabMap">🗺️ IP, সিম ও ম্যাপ</button>
       <button id="navTabAdminBtn" class="nav-btn" onclick="switchTab('admin', this)" data-i18n="tabAdmin">🛡️ এডমিন প্যানেল</button>
       <button id="navTabFilesBtn" class="nav-btn" onclick="switchTab('files', this)" data-i18n="tabFiles">📁 ফাইল ম্যানেজার</button>
+      <div style="margin-top:8px; padding-top:8px; border-top:1px solid var(--border);">
+        <button type="button" id="sidebarInstallAppBtn" class="primary" style="width:100%;" onclick="closeMobileSidebar(); triggerInstallWebApp()" data-i18n="btnInstallAppFull">📲 হোম স্ক্রিনে অ্যাপ ইন্সটল</button>
+      </div>
     </aside>
 
     <main>
@@ -898,6 +910,7 @@
             <div class="btn-row">
               <button class="primary" onclick="switchTab('screen', document.querySelectorAll('.nav-btn')[1])" data-i18n="btnQuickScreen">লাইভ স্ক্রিন খুলুন</button>
               <button class="cyan-btn" onclick="switchTab('camera', document.querySelectorAll('.nav-btn')[2])" data-i18n="btnQuickCam">রিমোট ক্যামেরা</button>
+              <button type="button" id="heroInstallAppBtn" class="cyan-btn" onclick="triggerInstallWebApp()" data-i18n="btnInstallApp">📲 অ্যাপ ইন্সটল</button>
             </div>
           </div>
         </div>
@@ -1605,6 +1618,26 @@
     </div>
   </div>
 
+  <!-- Install Mobile Web App Guide Modal -->
+  <div id="installGuideModal" class="auth-overlay" role="dialog" aria-modal="true" aria-labelledby="installGuideTitle" onclick="if (event.target === this) closeInstallGuideModal()">
+    <div class="auth-card" style="max-width:430px; gap:14px;">
+      <div style="display:flex; align-items:center; justify-content:space-between; gap:10px;">
+        <div style="display:flex; align-items:center; gap:10px;">
+          <img src="/images/droidlink-icon-192.png" alt="DroidLink App Icon" style="width:42px; height:42px; border-radius:11px; border:1px solid var(--emerald-border);" />
+          <div>
+            <h2 id="installGuideTitle" style="font-size:1.05rem; font-weight:800; color:var(--emerald);" data-i18n="installModalTitle">📲 মোবাইলে DroidLink অ্যাপ ইন্সটল</h2>
+            <div class="card-sub" data-i18n="installModalSub">নিজস্ব লোগো ও অ্যাপ আইকনসহ হোম স্ক্রিনে যুক্ত করুন</div>
+          </div>
+        </div>
+        <button type="button" onclick="closeInstallGuideModal()" aria-label="Close install guide" style="padding:6px 10px;">✕</button>
+      </div>
+      <div id="installGuideBody" style="background:var(--card); border:1px solid var(--border); border-radius:12px; padding:12px; font-size:0.86rem; line-height:1.55; color:var(--text); white-space:pre-line;"></div>
+      <div class="btn-row" style="justify-content:flex-end;">
+        <button type="button" class="primary" onclick="closeInstallGuideModal()" data-i18n="installModalOk">বুঝেছি</button>
+      </div>
+    </div>
+  </div>
+
   <!-- Gmail + Password Sign Up / Login / PIN Overlay -->
   <div id="authModal" class="auth-overlay visible">
     <div class="auth-card">
@@ -1834,7 +1867,12 @@
         batOptEcoLbl: 'স্মার্ট ব্যাটারি অপ্টিমাইজেশন (Eco মোড)',
         btnOpenBatOpt: '🔋 ফোনে ব্যাটারি অপ্টিমাইজেশন সেটিংস খুলুন',
         btnProgramsMenu: 'প্রোগ্রাম',
-        sidebarTitle: 'প্রোগ্রাম মেনু'
+        sidebarTitle: 'প্রোগ্রাম মেনু',
+        btnInstallApp: '📲 অ্যাপ ইন্সটল',
+        btnInstallAppFull: '📲 হোম স্ক্রিনে অ্যাপ ইন্সটল',
+        installModalTitle: '📲 মোবাইলে DroidLink অ্যাপ ইন্সটল',
+        installModalSub: 'নিজস্ব লোগো ও অ্যাপ আইকনসহ হোম স্ক্রিনে যুক্ত করুন',
+        installModalOk: 'বুঝেছি'
       },
       en: {
         tabPair: 'QR Connect & Account',
@@ -2012,7 +2050,12 @@
         batOptEcoLbl: 'Smart Battery Optimisation (Eco Mode)',
         btnOpenBatOpt: '🔋 Open Battery Optimization on Phone',
         btnProgramsMenu: 'Programs',
-        sidebarTitle: 'Programs Menu'
+        sidebarTitle: 'Programs Menu',
+        btnInstallApp: '📲 Install App',
+        btnInstallAppFull: '📲 Install to Home Screen',
+        installModalTitle: '📲 Install DroidLink on Mobile',
+        installModalSub: 'Add to your Home Screen with custom DroidLink App Icon',
+        installModalOk: 'Got it'
       }
     };
 
@@ -2034,12 +2077,13 @@
     let allRecordings = [];
     let lastRttMs = null;
 
+    let statusFetchInFlight = false;
     // WebRTC peer connections per channel: 'control' | 'screen' | 'camera' | 'mic'
     const rtcPeers = {
-      control: { pc: null, dc: null, sessionId: null, connecting: false, iceTimer: null, pingTimer: null },
-      screen: { pc: null, sessionId: null, connecting: false, iceTimer: null, fallbackTimer: null, mjpegFallback: false },
-      camera: { pc: null, sessionId: null, connecting: false, iceTimer: null, fallbackTimer: null, mjpegFallback: false },
-      mic: { pc: null, sessionId: null, connecting: false, iceTimer: null, audioTransceiver: null, remoteStream: null }
+      control: { pc: null, dc: null, sessionId: null, connecting: false, iceTimer: null, pingTimer: null, disconnectTimer: null, pendingLocalIce: [] },
+      screen: { pc: null, sessionId: null, connecting: false, iceTimer: null, fallbackTimer: null, disconnectTimer: null, mjpegFallback: false, pendingLocalIce: [] },
+      camera: { pc: null, sessionId: null, connecting: false, iceTimer: null, fallbackTimer: null, disconnectTimer: null, mjpegFallback: false, pendingLocalIce: [] },
+      mic: { pc: null, sessionId: null, connecting: false, iceTimer: null, disconnectTimer: null, audioTransceiver: null, remoteStream: null, pendingLocalIce: [] }
     };
 
     let intercomStream = null;
@@ -2887,9 +2931,29 @@
         iceServers: [
           { urls: 'stun:stun.l.google.com:19302' },
           { urls: 'stun:stun1.l.google.com:19302' },
+          { urls: 'stun:stun2.l.google.com:19302' },
           { urls: 'stun:stun.cloudflare.com:3478' }
         ]
       };
+    }
+
+    function sendOrQueueLocalIce(channel, candidate) {
+      const entry = rtcPeers[channel];
+      if (!entry || !candidate) return;
+      const payload = {
+        candidate: candidate.candidate,
+        sdpMid: candidate.sdpMid,
+        sdpMLineIndex: candidate.sdpMLineIndex
+      };
+      if (entry.sessionId) {
+        fetch('/api/webrtc/ice', {
+          method: 'POST',
+          headers: authHeaders(),
+          body: JSON.stringify({ sessionId: entry.sessionId, ...payload })
+        }).catch(() => {});
+      } else {
+        entry.pendingLocalIce.push(payload);
+      }
     }
 
     function updateWebRtcPill() {
@@ -2944,22 +3008,39 @@
       const offer = await pc.createOffer();
       await pc.setLocalDescription(offer);
 
-      const res = await fetch('/api/webrtc/offer', {
-        method: 'POST',
-        headers: authHeaders(),
-        body: JSON.stringify({
-          channel,
-          type: offer.type,
-          sdp: offer.sdp,
-          audio: includeAudio
-        })
-      });
+      const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+      const offerTimeout = controller ? setTimeout(() => controller.abort(), 10000) : null;
+      let res;
+      try {
+        res = await fetch('/api/webrtc/offer', {
+          method: 'POST',
+          headers: authHeaders(),
+          signal: controller ? controller.signal : undefined,
+          body: JSON.stringify({
+            channel,
+            type: offer.type,
+            sdp: offer.sdp,
+            audio: includeAudio
+          })
+        });
+      } finally {
+        if (offerTimeout) clearTimeout(offerTimeout);
+      }
       if (!res.ok) {
         const err = await res.json().catch(() => ({}));
         throw new Error(err.error || ('Offer rejected: ' + res.status));
       }
       const answer = await res.json();
+      if (entry.pc !== pc) return;
       entry.sessionId = answer.sessionId;
+      while (entry.pendingLocalIce && entry.pendingLocalIce.length) {
+        const queued = entry.pendingLocalIce.shift();
+        fetch('/api/webrtc/ice', {
+          method: 'POST',
+          headers: authHeaders(),
+          body: JSON.stringify({ sessionId: entry.sessionId, ...queued })
+        }).catch(() => {});
+      }
       await pc.setRemoteDescription({ type: 'answer', sdp: answer.sdp });
 
       // Trickle remote ICE polling for NAT/multi-interface cases
@@ -2979,7 +3060,7 @@
             entry.iceTimer = null;
           }
         } catch (_e) {}
-      }, 600);
+      }, 500);
     }
 
     async function ensureControlWebRtc() {
@@ -2996,28 +3077,34 @@
         entry.dc = dc;
 
         pc.onicecandidate = (e) => {
-          if (e.candidate && entry.sessionId) {
-            fetch('/api/webrtc/ice', {
-              method: 'POST',
-              headers: authHeaders(),
-              body: JSON.stringify({
-                sessionId: entry.sessionId,
-                candidate: e.candidate.candidate,
-                sdpMid: e.candidate.sdpMid,
-                sdpMLineIndex: e.candidate.sdpMLineIndex
-              })
-            }).catch(() => {});
+          if (e.candidate && entry.pc === pc) {
+            sendOrQueueLocalIce('control', e.candidate);
           }
         };
 
         pc.onconnectionstatechange = () => {
+          if (entry.pc !== pc) return;
           updateWebRtcPill();
-          if (pc.connectionState === 'failed' || pc.connectionState === 'closed') {
+          const st = pc.connectionState;
+          if (st === 'connected') {
+            if (entry.disconnectTimer) { clearTimeout(entry.disconnectTimer); entry.disconnectTimer = null; }
+          } else if (st === 'failed' || st === 'closed') {
             closePeer('control', false);
+          } else if (st === 'disconnected') {
+            if (!entry.disconnectTimer) {
+              entry.disconnectTimer = setTimeout(() => {
+                entry.disconnectTimer = null;
+                if (entry.pc === pc && (pc.connectionState === 'disconnected' || pc.connectionState === 'failed')) {
+                  closePeer('control', false);
+                }
+              }, 4000);
+            }
           }
         };
 
         dc.onopen = () => {
+          if (entry.pc !== pc) return;
+          if (entry.disconnectTimer) { clearTimeout(entry.disconnectTimer); entry.disconnectTimer = null; }
           updateWebRtcPill();
           if (entry.pingTimer) clearInterval(entry.pingTimer);
           entry.pingTimer = setInterval(() => {
@@ -3043,7 +3130,13 @@
           } catch (_e) {}
         };
 
-        dc.onclose = () => updateWebRtcPill();
+        dc.onclose = () => {
+          if (entry.pc === pc) {
+            closePeer('control', false);
+          } else {
+            updateWebRtcPill();
+          }
+        };
 
         await negotiatePeer('control', pc, false);
       } catch (_e) {
@@ -3081,7 +3174,7 @@
         if (!entry.mjpegFallback && videoEl.readyState < 2) {
           enableMjpegFallback(channel);
         }
-      }, 3500);
+      }, 5500);
 
       try {
         const pc = new RTCPeerConnection(createPeerConfig());
@@ -3093,6 +3186,7 @@
 
         const remoteStream = new MediaStream();
         pc.ontrack = (event) => {
+          if (entry.pc !== pc) return;
           if (event.streams && event.streams[0]) {
             videoEl.srcObject = event.streams[0];
           } else {
@@ -3111,24 +3205,29 @@
         };
 
         pc.onicecandidate = (e) => {
-          if (e.candidate && entry.sessionId) {
-            fetch('/api/webrtc/ice', {
-              method: 'POST',
-              headers: authHeaders(),
-              body: JSON.stringify({
-                sessionId: entry.sessionId,
-                candidate: e.candidate.candidate,
-                sdpMid: e.candidate.sdpMid,
-                sdpMLineIndex: e.candidate.sdpMLineIndex
-              })
-            }).catch(() => {});
+          if (e.candidate && entry.pc === pc) {
+            sendOrQueueLocalIce(channel, e.candidate);
           }
         };
 
         pc.onconnectionstatechange = () => {
+          if (entry.pc !== pc) return;
           updateWebRtcPill();
-          if (pc.connectionState === 'failed' || pc.connectionState === 'disconnected') {
+          const st = pc.connectionState;
+          if (st === 'connected') {
+            if (entry.disconnectTimer) { clearTimeout(entry.disconnectTimer); entry.disconnectTimer = null; }
+            if (entry.fallbackTimer) { clearTimeout(entry.fallbackTimer); entry.fallbackTimer = null; }
+          } else if (st === 'failed' || st === 'closed') {
             enableMjpegFallback(channel);
+          } else if (st === 'disconnected') {
+            if (!entry.disconnectTimer) {
+              entry.disconnectTimer = setTimeout(() => {
+                entry.disconnectTimer = null;
+                if (entry.pc === pc && (pc.connectionState === 'disconnected' || pc.connectionState === 'failed')) {
+                  enableMjpegFallback(channel);
+                }
+              }, 3500);
+            }
           }
         };
 
@@ -3143,12 +3242,23 @@
 
     function enableMjpegFallback(channel) {
       const entry = rtcPeers[channel];
+      if (!entry) return;
       if (entry.fallbackTimer) { clearTimeout(entry.fallbackTimer); entry.fallbackTimer = null; }
+      if (entry.disconnectTimer) { clearTimeout(entry.disconnectTimer); entry.disconnectTimer = null; }
       entry.mjpegFallback = true;
       const videoEl = channel === 'screen' ? screenVideo : cameraVideo;
       const imgEl = channel === 'screen' ? screenImg : cameraImg;
       videoEl.style.display = 'none';
       videoEl.srcObject = null;
+      imgEl.onerror = () => {
+        if (entry.mjpegFallback) {
+          setTimeout(() => {
+            if (entry.mjpegFallback) {
+              closePeer(channel, false);
+            }
+          }, 2000);
+        }
+      };
       imgEl.style.display = 'block';
       imgEl.src = withToken(`/api/${channel}/stream?t=` + Date.now());
     }
@@ -3169,9 +3279,12 @@
     function closePeer(channel, notifyServer = true, preserveIntercom = false) {
       const entry = rtcPeers[channel];
       if (!entry) return;
+      entry.connecting = false;
+      entry.pendingLocalIce = [];
       if (entry.iceTimer) { clearInterval(entry.iceTimer); entry.iceTimer = null; }
       if (entry.pingTimer) { clearInterval(entry.pingTimer); entry.pingTimer = null; }
       if (entry.fallbackTimer) { clearTimeout(entry.fallbackTimer); entry.fallbackTimer = null; }
+      if (entry.disconnectTimer) { clearTimeout(entry.disconnectTimer); entry.disconnectTimer = null; }
       const sid = entry.sessionId;
       entry.sessionId = null;
       entry.mjpegFallback = false;
@@ -3241,6 +3354,7 @@
         const remoteStream = new MediaStream();
         entry.remoteStream = remoteStream;
         pc.ontrack = (ev) => {
+          if (entry.pc !== pc) return;
           if (ev.streams && ev.streams[0]) {
             remoteMicAudio.srcObject = ev.streams[0];
           } else {
@@ -3253,24 +3367,33 @@
         };
 
         pc.onicecandidate = (e) => {
-          if (e.candidate && entry.sessionId) {
-            fetch('/api/webrtc/ice', {
-              method: 'POST',
-              headers: authHeaders(),
-              body: JSON.stringify({
-                sessionId: entry.sessionId,
-                candidate: e.candidate.candidate,
-                sdpMid: e.candidate.sdpMid,
-                sdpMLineIndex: e.candidate.sdpMLineIndex
-              })
-            }).catch(() => {});
+          if (e.candidate && entry.pc === pc) {
+            sendOrQueueLocalIce('mic', e.candidate);
           }
         };
 
-        pc.onconnectionstatechange = () => updateWebRtcPill();
+        pc.onconnectionstatechange = () => {
+          if (entry.pc !== pc) return;
+          updateWebRtcPill();
+          const st = pc.connectionState;
+          if (st === 'connected') {
+            if (entry.disconnectTimer) { clearTimeout(entry.disconnectTimer); entry.disconnectTimer = null; }
+          } else if (st === 'failed' || st === 'closed') {
+            closePeer('mic', false, true);
+          } else if (st === 'disconnected') {
+            if (!entry.disconnectTimer) {
+              entry.disconnectTimer = setTimeout(() => {
+                entry.disconnectTimer = null;
+                if (entry.pc === pc && (pc.connectionState === 'disconnected' || pc.connectionState === 'failed')) {
+                  closePeer('mic', false, true);
+                }
+              }, 4500);
+            }
+          }
+        };
         await negotiatePeer('mic', pc, true);
       } catch (_e) {
-        closePeer('mic', false);
+        closePeer('mic', false, true);
       } finally {
         entry.connecting = false;
         updateWebRtcPill();
@@ -3606,9 +3729,17 @@
     attachPointerControls(screenImg);
 
     async function refreshStatus() {
-      if (!sessionVerified) return;
+      if (!sessionVerified || statusFetchInFlight) return;
+      statusFetchInFlight = true;
+      let timeoutId = null;
       try {
-        const res = await fetch('/api/status', { credentials: 'same-origin', headers: authHeaders() });
+        const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+        if (controller) timeoutId = setTimeout(() => controller.abort(), 7000);
+        const res = await fetch('/api/status', {
+          credentials: 'same-origin',
+          headers: authHeaders(),
+          signal: controller ? controller.signal : undefined
+        });
         if (res.status === 401) {
           redirectToLogin({ expired: true });
           return;
@@ -3828,6 +3959,9 @@
       } catch (_e) {
         document.getElementById('connPill').className = 'pill';
         document.getElementById('connLabel').textContent = 'Reconnecting...';
+      } finally {
+        if (timeoutId) clearTimeout(timeoutId);
+        statusFetchInFlight = false;
       }
     }
 
@@ -5956,6 +6090,105 @@
         refreshStatus();
       }
     });
+
+    // PWA Service Worker & Mobile Home Screen App Installation
+    let deferredInstallPrompt = null;
+
+    function isAppInstalledMode() {
+      try {
+        return window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone === true;
+      } catch (_e) {
+        return false;
+      }
+    }
+
+    function updateInstallButtonsState() {
+      const installed = isAppInstalledMode();
+      ['installAppBtn', 'sidebarInstallAppBtn', 'heroInstallAppBtn'].forEach((id) => {
+        const el = document.getElementById(id);
+        if (el) el.style.display = installed ? 'none' : '';
+      });
+    }
+
+    function closeInstallGuideModal() {
+      const modal = document.getElementById('installGuideModal');
+      if (modal) modal.classList.remove('visible');
+    }
+
+    function showInstallGuideModal() {
+      const modal = document.getElementById('installGuideModal');
+      const body = document.getElementById('installGuideBody');
+      if (!modal || !body) return;
+      const ua = navigator.userAgent || '';
+      const isIos = /iPhone|iPad|iPod/i.test(ua);
+      if (lang === 'bn') {
+        if (isIos) {
+          body.textContent =
+            '১. Safari ব্রাউজারের নিচে Share (⬆️) আইকনে ট্যাপ করুন।\n' +
+            '২. "Add to Home Screen" সিলেক্ট করে Add চাপুন।\n' +
+            '৩. আপনার হোম স্ক্রিনে DroidLink অ্যাপ আইকন যুক্ত হয়ে যাবে।';
+        } else {
+          body.textContent =
+            '১. Chrome ব্রাউজারের উপরে ডানে ⋮ (৩ ডট) মেনুতে ট্যাপ করুন।\n' +
+            '২. "Add to Home screen" অথবা "Install app" সিলেক্ট করুন।\n' +
+            '৩. "Install" চাপলেই আপনার ফোনের হোম স্ক্রিনে DroidLink লোগোসহ অ্যাপ ইন্সটল হয়ে যাবে।\n\n' +
+            'টিপস: সরাসরি ১-ট্যাপ PWA ইন্সটল প্রম্পটের জন্য HTTPS (Vercel) লিংক ব্যবহার করুন।';
+        }
+      } else {
+        if (isIos) {
+          body.textContent =
+            '1. Tap the Share (⬆️) button at the bottom of Safari.\n' +
+            '2. Choose "Add to Home Screen" and tap Add.\n' +
+            '3. DroidLink will appear on your Home Screen with its custom app icon.';
+        } else {
+          body.textContent =
+            '1. Tap Chrome\'s top-right ⋮ menu.\n' +
+            '2. Choose "Install app" or "Add to Home screen".\n' +
+            '3. Confirm to install DroidLink to your Home Screen with its custom app icon.\n\n' +
+            'Tip: Open via your HTTPS (Vercel) URL for the direct 1-tap Chrome install prompt.';
+        }
+      }
+      modal.classList.add('visible');
+    }
+
+    async function triggerInstallWebApp() {
+      if (isAppInstalledMode()) {
+        showToast(lang === 'bn' ? 'অ্যাপটি ইতিমধ্যে ইন্সটল করা আছে' : 'App is already installed');
+        return;
+      }
+      if (deferredInstallPrompt) {
+        try {
+          deferredInstallPrompt.prompt();
+          const choice = await deferredInstallPrompt.userChoice;
+          if (choice && choice.outcome === 'accepted') {
+            showToast(lang === 'bn' ? 'DroidLink হোম স্ক্রিনে ইন্সটল হচ্ছে...' : 'Installing DroidLink app...');
+          }
+          deferredInstallPrompt = null;
+          updateInstallButtonsState();
+          return;
+        } catch (_e) {}
+      }
+      showInstallGuideModal();
+    }
+
+    window.addEventListener('beforeinstallprompt', (e) => {
+      e.preventDefault();
+      deferredInstallPrompt = e;
+      updateInstallButtonsState();
+    });
+
+    window.addEventListener('appinstalled', () => {
+      deferredInstallPrompt = null;
+      updateInstallButtonsState();
+      showToast(lang === 'bn' ? 'DroidLink সফলভাবে ইন্সটল হয়েছে!' : 'DroidLink installed successfully!');
+    });
+
+    if ('serviceWorker' in navigator) {
+      window.addEventListener('load', () => {
+        navigator.serviceWorker.register('/sw.js', { scope: '/' }).catch(() => {});
+      });
+    }
+    updateInstallButtonsState();
 
     // Verify current browser session token (HttpOnly cookie / in-memory Bearer) on app load and tab return
     verifySessionTokenOnLoad({ quietIfMissing: true });

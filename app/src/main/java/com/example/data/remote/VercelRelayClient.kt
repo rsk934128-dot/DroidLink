@@ -87,7 +87,10 @@ class VercelRelayClient(
                 repository.ensureDeviceIdentity()
                 val settings = repository.getSettings()
                 val baseUrl = normalizeOrigin(settings.vercelRelayUrl)
-                val email = settings.pairedAccountEmail.trim().lowercase()
+                val email = settings.pairedAccountEmail
+                    .ifBlank { settings.loggedInAccountEmail }
+                    .trim()
+                    .lowercase()
                 val pin = settings.pairingPin.trim()
                 val deviceId = settings.deviceId.trim()
                 val deviceName = settings.deviceName.trim().ifBlank { "${Build.MANUFACTURER} ${Build.MODEL}" }
@@ -242,7 +245,16 @@ class VercelRelayClient(
                                     webRtcHost.updateExternalIceServers(arr)
                                 }
                                 val cmds = json?.optJSONArray("commands") ?: JSONArray()
-                                if (cmds.length() > 0) hadActivity = true
+                                if (cmds.length() > 0) {
+                                    hadActivity = true
+                                    RemoteSessionWatchdog.onCloudViewerActivity()
+                                } else if (json?.optBoolean("viewerActive", false) == true ||
+                                    json?.optBoolean("websiteActive", false) == true ||
+                                    json?.optBoolean("hasActiveViewer", false) == true ||
+                                    json?.optInt("activeViewers", 0) ?: 0 > 0
+                                ) {
+                                    RemoteSessionWatchdog.onCloudViewerActivity()
+                                }
                                 for (i in 0 until cmds.length()) {
                                     val cmd = cmds.optJSONObject(i) ?: continue
                                     dispatchCommand(baseUrl, email, pin, deviceId, cmd)
@@ -309,6 +321,7 @@ class VercelRelayClient(
     private fun dispatchCommand(baseUrl: String, email: String, pin: String, deviceId: String, cmd: JSONObject) {
         when (cmd.optString("type")) {
             "webrtc_offer" -> {
+                RemoteSessionWatchdog.onCloudViewerActivity()
                 val channel = cmd.optString("channel", "control")
                 val sdp = cmd.optString("sdp", "")
                 val includeAudio = cmd.optBoolean("audio", false)
@@ -328,8 +341,10 @@ class VercelRelayClient(
                                     .put("sessionId", answer.sessionId)
                                     .put("sdp", answer.sdp)
                             )
-                            repeat(24) { step ->
-                                delay(500L)
+                            repeat(28) { step ->
+                                if (step > 0) {
+                                    delay(350L)
+                                }
                                 val candidates = webRtcHost.drainLocalIceCandidates(answer.sessionId)
                                 for (idx in 0 until candidates.length()) {
                                     val c = candidates.getJSONObject(idx)
@@ -347,7 +362,7 @@ class VercelRelayClient(
                                             .put("sdpMLineIndex", c.optInt("sdpMLineIndex", 0))
                                     )
                                 }
-                                if (step >= 5 && !webRtcHost.hasActiveSessionFor(channel)) {
+                                if (step >= 6 && !webRtcHost.hasActiveSessionFor(channel)) {
                                     return@repeat
                                 }
                             }
@@ -359,6 +374,7 @@ class VercelRelayClient(
             }
 
             "webrtc_ice" -> {
+                RemoteSessionWatchdog.onCloudViewerActivity()
                 val sid = cmd.optString("sessionId", "")
                 val cand = cmd.optString("candidate", "")
                 val mid = cmd.optString("sdpMid", "")
@@ -805,33 +821,38 @@ class VercelRelayClient(
     }
 
     private fun postFileResponse(baseUrl: String, email: String, pin: String, deviceId: String, body: JSONObject) {
-        runCatching {
-            body.put("deviceId", deviceId)
-            val req = Request.Builder()
-                .url("$baseUrl/api/files?action=respond")
-                .header("Authorization", "Bearer $pin")
-                .header("X-DroidLink-Email", email)
-                .header("X-DroidLink-Device-Id", deviceId)
-                .post(body.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
-                .build()
-            CloudHttpClient.executeWithFallback { httpClient ->
-                httpClient.newCall(req).execute().close()
-            }
-        }
+        postRelayJsonWithRetry("$baseUrl/api/files?action=respond", email, pin, deviceId, body)
     }
 
     private fun postSignal(baseUrl: String, email: String, pin: String, deviceId: String, body: JSONObject) {
-        runCatching {
-            body.put("deviceId", deviceId)
-            val req = Request.Builder()
-                .url("$baseUrl/api/device?action=signal")
-                .header("Authorization", "Bearer $pin")
-                .header("X-DroidLink-Email", email)
-                .header("X-DroidLink-Device-Id", deviceId)
-                .post(body.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
-                .build()
-            CloudHttpClient.executeWithFallback { httpClient ->
-                httpClient.newCall(req).execute().close()
+        postRelayJsonWithRetry("$baseUrl/api/device?action=signal", email, pin, deviceId, body)
+    }
+
+    private fun postRelayJsonWithRetry(
+        url: String,
+        email: String,
+        pin: String,
+        deviceId: String,
+        body: JSONObject
+    ) {
+        body.put("deviceId", deviceId)
+        val rawBody = body.toString()
+        repeat(2) { attempt ->
+            val delivered = runCatching {
+                val req = Request.Builder()
+                    .url(url)
+                    .header("Authorization", "Bearer $pin")
+                    .header("X-DroidLink-Email", email)
+                    .header("X-DroidLink-Device-Id", deviceId)
+                    .post(rawBody.toRequestBody("application/json; charset=utf-8".toMediaType()))
+                    .build()
+                CloudHttpClient.executeWithFallback { httpClient ->
+                    httpClient.newCall(req).execute().use { it.isSuccessful }
+                }
+            }.getOrDefault(false)
+            if (delivered) return
+            if (attempt == 0) {
+                runCatching { Thread.sleep(300L) }
             }
         }
     }
