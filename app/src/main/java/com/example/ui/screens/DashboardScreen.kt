@@ -40,7 +40,7 @@ import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.PhoneInTalk
 import androidx.compose.material.icons.filled.PowerSettingsNew
-import androidx.compose.material.icons.filled.QrCode2
+import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.TouchApp
@@ -991,13 +991,13 @@ fun DashboardScreen(
                                 .testTag("dashboard_scan_qr_button")
                         ) {
                             Icon(
-                                imageVector = Icons.Filled.QrCode2,
-                                contentDescription = strings.connectAccountBtn,
+                                imageVector = Icons.Filled.QrCodeScanner,
+                                contentDescription = strings.scanQrBtn,
                                 modifier = Modifier.size(18.dp)
                             )
                             Spacer(modifier = Modifier.width(6.dp))
                             Text(
-                                text = strings.connectAccountBtn,
+                                text = strings.scanQrBtn,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )

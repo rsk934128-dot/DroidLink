@@ -306,6 +306,20 @@ interface LocalizedText {
     val recNotesEmptyHint: String
     val recNotesSavedBadge: String
     val portalWifiVsCloudHint: String
+    val qrScreenTitle: String
+    val qrPickPhotoBtn: String
+    val qrFlashBtn: String
+    val qrSwitchCameraBtn: String
+    val qrOpenLinkBtn: String
+    val qrScanAgainBtn: String
+    val qrUseAsServerBtn: String
+    val qrSearchWebBtn: String
+    val qrDetectedLinkTitle: String
+    val qrNoBrowserMsg: String
+    val qrNoCodeInPhotoMsg: String
+    val qrCameraReadyHint: String
+    val qrCameraPermissionPrompt: String
+    val qrCameraRetryBtn: String
 }
 
 object AppStrings {
@@ -372,9 +386,9 @@ object AppStrings {
         override val batterySettingsLabel = "ব্যাটারি সেভার বন্ধ করুন"
         override val openWebsiteLabel = "ওয়েবসাইট খুলুন"
         override val hostChecklistTitle = "মোবাইল হোস্ট পারমিশন সেটআপ"
-        override val scanQrTitle = "ওয়েবসাইট QR স্ক্যান করুন"
-        override val scanQrBtn = "QR স্ক্যান করে কানেক্ট"
-        override val scanQrGuide = "ওয়েবসাইটে জিমেইল দিয়ে লগইন করার পর যে QR কোড দেখাবে, সেটি মোবাইল ক্যামেরা দিয়ে স্ক্যান করুন।"
+        override val scanQrTitle = "ক্যামেরা QR কোড স্ক্যানার"
+        override val scanQrBtn = "QR ক্যামেরা স্ক্যান"
+        override val scanQrGuide = "যেকোনো ওয়েবসাইট লিংক বা DroidLink পেয়ারিং QR কোড ক্যামেরার সামনে ধরুন — স্ক্যান হলেই লিংকে প্রবেশ করবে বা কানেক্ট হবে।"
         override val manualPairTitle = "অথবা জিমেইল ও পিন লিখে কানেক্ট করুন"
         override val connectAccountBtn = "অ্যাকাউন্ট কানেক্ট করুন"
         override val pairedAccountLabel = "সংযুক্ত জিমেইল"
@@ -612,6 +626,20 @@ object AppStrings {
         override val recNotesEmptyHint = "এখনও কোনো নোট লেখা হয়নি। মিটিং সারাংশ বা করণীয় লিখে রাখতে পারেন।"
         override val recNotesSavedBadge = "সেভ করা"
         override val portalWifiVsCloudHint = "সতর্কতা: উপরের লোকাল http://... লিংক শুধু একই Wi-Fi বা হটস্পটে কাজ করে। মোবাইল ডাটা বা অন্য নেটওয়ার্ক থেকে দেখতে Vercel ক্লাউড ওয়েবসাইটে একই Gmail + PIN দিয়ে সংযুক্ত হোন।"
+        override val qrScreenTitle = "QR কোড স্ক্যানার ও কানেক্ট"
+        override val qrPickPhotoBtn = "ছবি থেকে QR স্ক্যান"
+        override val qrFlashBtn = "ফ্ল্যাশ"
+        override val qrSwitchCameraBtn = "ক্যামেরা ঘোরান"
+        override val qrOpenLinkBtn = "লিংকে প্রবেশ করুন"
+        override val qrScanAgainBtn = "আবার স্ক্যান করুন"
+        override val qrUseAsServerBtn = "DroidLink সার্ভার করুন"
+        override val qrSearchWebBtn = "ওয়েবে খুঁজুন"
+        override val qrDetectedLinkTitle = "QR কোড পাওয়া গেছে"
+        override val qrNoBrowserMsg = "এই লিংকটি খোলার মতো ব্রাউজার বা অ্যাপ পাওয়া যায়নি"
+        override val qrNoCodeInPhotoMsg = "বাছাই করা ছবিতে কোনো QR কোড পাওয়া যায়নি"
+        override val qrCameraReadyHint = "লাইভ ক্যামেরা চালু — QR কোড ফ্রেমে ধরুন"
+        override val qrCameraPermissionPrompt = "ক্যামেরা দিয়ে QR কোড স্ক্যান করতে অনুমতি দিন, অথবা গ্যালারি ছবি থেকে স্ক্যান করুন"
+        override val qrCameraRetryBtn = "ক্যামেরা আবার চালু"
     }
 
     val english: LocalizedText = object : LocalizedText {
@@ -677,9 +705,9 @@ object AppStrings {
         override val batterySettingsLabel = "Battery Optimization"
         override val openWebsiteLabel = "Open Website"
         override val hostChecklistTitle = "Mobile Host Permissions Setup"
-        override val scanQrTitle = "Scan Website QR Code"
-        override val scanQrBtn = "Scan QR to Connect"
-        override val scanQrGuide = "Sign in on the website with your Gmail & password, then point the camera at the website QR code."
+        override val scanQrTitle = "Live QR Code Scanner"
+        override val scanQrBtn = "QR Camera Scan"
+        override val scanQrGuide = "Point the camera at any website QR code to open the link directly, or scan a DroidLink pairing QR to connect."
         override val manualPairTitle = "Or Connect with Gmail & Pairing PIN"
         override val connectAccountBtn = "Connect Account"
         override val pairedAccountLabel = "Paired Gmail"
@@ -917,6 +945,20 @@ object AppStrings {
         override val recNotesEmptyHint = "No notes added yet. Tap to add a meeting summary or action items."
         override val recNotesSavedBadge = "Saved"
         override val portalWifiVsCloudHint = "Note: The local http://... address above only works on the same Wi-Fi/hotspot. To view over mobile data or another network, open your Vercel Cloud URL paired with the same Gmail + PIN."
+        override val qrScreenTitle = "QR Code Scanner & Connect"
+        override val qrPickPhotoBtn = "Scan Photo"
+        override val qrFlashBtn = "Flash"
+        override val qrSwitchCameraBtn = "Flip Camera"
+        override val qrOpenLinkBtn = "Open Link"
+        override val qrScanAgainBtn = "Scan Again"
+        override val qrUseAsServerBtn = "Set as DroidLink URL"
+        override val qrSearchWebBtn = "Search Web"
+        override val qrDetectedLinkTitle = "QR Code Detected"
+        override val qrNoBrowserMsg = "No browser or app found to open this link"
+        override val qrNoCodeInPhotoMsg = "No QR code found in the selected photo"
+        override val qrCameraReadyHint = "Live camera active — align any QR code inside the frame"
+        override val qrCameraPermissionPrompt = "Allow Camera permission to scan QR codes, or scan a QR image from your gallery"
+        override val qrCameraRetryBtn = "Retry Camera"
     }
 
     fun forLang(useBengali: Boolean): LocalizedText = if (useBengali) bengali else english

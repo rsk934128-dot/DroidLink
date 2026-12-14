@@ -337,4 +337,87 @@ class ExampleRobolectricTest {
         RemoteSessionWatchdog.onExplicitDisconnect(context)
         assertFalse(RemoteSessionWatchdog.hasActiveRemoteMedia())
     }
+
+    @Test
+    fun `qr scan classifier routes pairing codes, any web link, external uris, wifi, and text`() {
+        val pairing = com.example.ui.screens.QrScanClassifier.classify(
+            "droidlink://pair?url=https%3A%2F%2Fdroidlink-sage.vercel.app&email=user%40gmail.com&code=123456"
+        )
+        assertTrue(pairing is com.example.ui.screens.ScannedQrAction.DroidLinkPairing)
+        val p = pairing as com.example.ui.screens.ScannedQrAction.DroidLinkPairing
+        assertEquals("user@gmail.com", p.email)
+        assertEquals("123456", p.code)
+
+        val jsonPairing = com.example.ui.screens.QrScanClassifier.classify(
+            """{"email":"Admin@gmail.com","code":"654321","url":"https://droidlink-sage.vercel.app"}"""
+        )
+        assertTrue(jsonPairing is com.example.ui.screens.ScannedQrAction.DroidLinkPairing)
+
+        val httpsLink = com.example.ui.screens.QrScanClassifier.classify("HTTPS://youtube.com/watch?v=abc")
+        assertTrue(httpsLink is com.example.ui.screens.ScannedQrAction.WebLink)
+        assertEquals(
+            "https://youtube.com/watch?v=abc",
+            (httpsLink as com.example.ui.screens.ScannedQrAction.WebLink).normalizedUrl
+        )
+
+        val wwwLink = com.example.ui.screens.QrScanClassifier.classify("www.google.com/search?q=droidlink")
+        assertTrue(wwwLink is com.example.ui.screens.ScannedQrAction.WebLink)
+        assertEquals(
+            "https://www.google.com/search?q=droidlink",
+            (wwwLink as com.example.ui.screens.ScannedQrAction.WebLink).normalizedUrl
+        )
+
+        val bareDomain = com.example.ui.screens.QrScanClassifier.classify("example.com/promo")
+        assertTrue(bareDomain is com.example.ui.screens.ScannedQrAction.WebLink)
+        assertEquals(
+            "https://example.com/promo",
+            (bareDomain as com.example.ui.screens.ScannedQrAction.WebLink).normalizedUrl
+        )
+
+        val lanLink = com.example.ui.screens.QrScanClassifier.classify("192.168.1.42:8080")
+        assertTrue(lanLink is com.example.ui.screens.ScannedQrAction.WebLink)
+        assertEquals(
+            "http://192.168.1.42:8080",
+            (lanLink as com.example.ui.screens.ScannedQrAction.WebLink).normalizedUrl
+        )
+
+        val telUri = com.example.ui.screens.QrScanClassifier.classify("tel:+8801700000000")
+        assertTrue(telUri is com.example.ui.screens.ScannedQrAction.ExternalUri)
+        assertEquals("TEL", (telUri as com.example.ui.screens.ScannedQrAction.ExternalUri).schemeLabel)
+
+        val wifi = com.example.ui.screens.QrScanClassifier.classify("WIFI:T:WPA;S:OfficeNet;P:pass1234;;")
+        assertTrue(wifi is com.example.ui.screens.ScannedQrAction.WifiNetwork)
+        val w = wifi as com.example.ui.screens.ScannedQrAction.WifiNetwork
+        assertEquals("OfficeNet", w.ssid)
+        assertEquals("pass1234", w.password)
+
+        val plain = com.example.ui.screens.QrScanClassifier.classify("Hello DroidLink QR")
+        assertTrue(plain is com.example.ui.screens.ScannedQrAction.PlainText)
+    }
+
+    @Test
+    fun `qr scanner screen renders camera permission CTA, photo scan button, and manual pairing card`() {
+        val app = ApplicationProvider.getApplicationContext<DroidLinkApp>()
+        runBlocking {
+            app.repository.updateLoggedInAccount("signedin@gmail.com", "Signed In User")
+        }
+
+        val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
+        val mainShadow = Shadows.shadowOf(Looper.getMainLooper())
+        composeTestRule.waitUntil(timeoutMillis = 10_000L) {
+            mainShadow.idle()
+            composeTestRule.onAllNodesWithTag("topbar_qr_scanner_button").fetchSemanticsNodes().isNotEmpty()
+        }
+
+        composeTestRule.onNodeWithTag("topbar_qr_scanner_button").performClick()
+        composeTestRule.waitForIdle()
+        mainShadow.idle()
+
+        composeTestRule.onNodeWithTag("qr_grant_camera_button").performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithTag("qr_pick_photo_button").performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithTag("toggle_qr_camera_button").performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithTag("manual_pair_connect_button").performScrollTo().assertIsDisplayed()
+
+        controller.pause().stop().destroy()
+    }
 }

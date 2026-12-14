@@ -46,6 +46,7 @@ import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.Map
+import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.outlined.AdminPanelSettings
@@ -949,6 +950,20 @@ private fun DroidLinkAuthenticatedShell(
                         )
                     },
                     actions = {
+                        if (currentRoute != Routes.ROUTE_QR_SCANNER) {
+                            FilledTonalIconButton(
+                                onClick = { navController.navigate(Routes.ROUTE_QR_SCANNER) },
+                                modifier = Modifier
+                                    .padding(end = 6.dp)
+                                    .size(48.dp)
+                                    .testTag("topbar_qr_scanner_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.QrCodeScanner,
+                                    contentDescription = strings.scanQrBtn
+                                )
+                            }
+                        }
                         FilledTonalIconButton(
                             onClick = { viewModel.toggleTheme() },
                             modifier = Modifier
@@ -1278,15 +1293,18 @@ private fun DroidLinkAuthenticatedShell(
                             initialPin = settings.pairingPin,
                             initialVercelUrl = settings.vercelRelayUrl,
                             onRequestCameraPermission = {
-                                allRuntimePermissionsLauncher.launch(arrayOf(Manifest.permission.CAMERA))
+                                lastSinglePermission = Manifest.permission.CAMERA
+                                askedPermPrefs.edit().putBoolean("asked_${Manifest.permission.CAMERA}", true).apply()
+                                singlePermissionLauncher.launch(Manifest.permission.CAMERA)
                             },
-                            onQrScanned = { raw ->
-                                if (viewModel.applyScannedQr(raw)) {
+                            onPairDroidLink = { raw ->
+                                val paired = viewModel.applyScannedQr(raw)
+                                if (paired) {
                                     navController.popBackStack()
-                                } else {
-                                    viewModel.showMessage("Unrecognized QR code")
                                 }
+                                paired
                             },
+                            onShowMessage = { msg -> viewModel.showMessage(msg) },
                             onManualPair = { email, pin, vercelUrl ->
                                 viewModel.connectManualPairing(email, pin, vercelUrl)
                                 navController.popBackStack()
