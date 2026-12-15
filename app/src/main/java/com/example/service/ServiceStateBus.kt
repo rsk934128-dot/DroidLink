@@ -103,7 +103,9 @@ data class LiveSessionState(
     val fileManagerFoldersCount: Int = 0,
     val masterVolumePercent: Int = 50,
     val mediaVolumePercent: Int = 50,
-    val notificationVolumePercent: Int = 50
+    val notificationVolumePercent: Int = 50,
+    val networkTransport: String = "Unknown",
+    val networkEpoch: Long = 0L
 )
 
 object ServiceStateBus {
@@ -230,6 +232,20 @@ object ServiceStateBus {
 
     fun setOnlineState(online: Boolean) {
         _state.update { it.copy(isOnline = online) }
+    }
+
+    fun updateNetworkStatus(online: Boolean, transport: String, bumpEpoch: Boolean = false) {
+        _state.update { cur ->
+            val transportChanged = transport.isNotBlank() &&
+                !transport.equals("Unknown", ignoreCase = true) &&
+                cur.networkTransport != transport
+            val shouldBump = bumpEpoch || (transportChanged && cur.networkEpoch > 0L)
+            cur.copy(
+                isOnline = online,
+                networkTransport = transport.ifBlank { cur.networkTransport },
+                networkEpoch = if (shouldBump) cur.networkEpoch + 1L else cur.networkEpoch
+            )
+        }
     }
 
     fun updateWebRtcChannelState(channel: String, connected: Boolean) {

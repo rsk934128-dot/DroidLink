@@ -48,11 +48,18 @@ class RemoteCameraService : Service(), LifecycleOwner {
                 ServiceStateBus.setLastWebEvent("Camera permission missing on phone")
                 return
             }
+            if (WebPortalService.isInlineCameraActive) {
+                WebPortalService.stopInlineCamera(context.applicationContext)
+            }
             if (!fromBridge && Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
                 val eligible = ServiceStateBus.state.value.isAppInForeground ||
                     RemoteControlAccessibilityService.isServiceBound() ||
                     DroidLinkDeviceAdminReceiver.isDeviceOwner(context)
                 if (!eligible) {
+                    if (WebPortalService.hasCameraFgsCapability()) {
+                        WebPortalService.startInlineCamera(context.applicationContext)
+                        return
+                    }
                     ServiceStateBus.updateCameraState(false)
                     RemoteBridgeActivity.onBackgroundBlocked(
                         context = context.applicationContext,
@@ -244,7 +251,7 @@ class RemoteCameraService : Service(), LifecycleOwner {
         future.addListener({
             try {
                 cameraProvider = future.get()
-                bindCamera()
+                bindCamera(allowRetry = true)
             } catch (e: Exception) {
                 ServiceStateBus.setLastWebEvent("Camera unavailable: ${e.localizedMessage ?: e.javaClass.simpleName}")
                 stopCameraAndService()
@@ -252,7 +259,7 @@ class RemoteCameraService : Service(), LifecycleOwner {
         }, ContextCompat.getMainExecutor(this))
     }
 
-    private fun bindCamera() {
+    private fun bindCamera(allowRetry: Boolean = false) {
         val provider = cameraProvider ?: return
         val selector = CameraSelector.Builder()
             .requireLensFacing(lensFacing)
@@ -311,6 +318,15 @@ class RemoteCameraService : Service(), LifecycleOwner {
             )
             ServiceStateBus.setLastWebEvent("Camera streaming active")
         } catch (e: Exception) {
+            if (allowRetry) {
+                runCatching { provider.unbindAll() }
+                android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
+                    if (lifecycleRegistry.currentState.isAtLeast(Lifecycle.State.STARTED)) {
+                        bindCamera(allowRetry = false)
+                    }
+                }, 350L)
+                return
+            }
             ServiceStateBus.updateCameraState(false)
             ServiceStateBus.setLastWebEvent("Camera bind failed: ${e.localizedMessage ?: e.javaClass.simpleName}")
             stopCameraAndService()

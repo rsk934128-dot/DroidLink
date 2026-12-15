@@ -29,17 +29,17 @@ object CloudHttpClient {
 
     private val bootstrapClient: OkHttpClient by lazy {
         OkHttpClient.Builder()
-            .connectTimeout(5, TimeUnit.SECONDS)
-            .readTimeout(5, TimeUnit.SECONDS)
+            .connectTimeout(4, TimeUnit.SECONDS)
+            .readTimeout(4, TimeUnit.SECONDS)
             .retryOnConnectionFailure(true)
             .build()
     }
 
     val primaryClient: OkHttpClient by lazy {
         OkHttpClient.Builder()
-            .connectTimeout(15, TimeUnit.SECONDS)
-            .readTimeout(20, TimeUnit.SECONDS)
-            .writeTimeout(20, TimeUnit.SECONDS)
+            .connectTimeout(10, TimeUnit.SECONDS)
+            .readTimeout(14, TimeUnit.SECONDS)
+            .writeTimeout(16, TimeUnit.SECONDS)
             .retryOnConnectionFailure(true)
             .build()
     }
@@ -47,15 +47,19 @@ object CloudHttpClient {
     val fallbackDohClient: OkHttpClient by lazy {
         OkHttpClient.Builder()
             .dns(ResilientFallbackDns)
-            .connectTimeout(18, TimeUnit.SECONDS)
-            .readTimeout(22, TimeUnit.SECONDS)
-            .writeTimeout(22, TimeUnit.SECONDS)
+            .connectTimeout(12, TimeUnit.SECONDS)
+            .readTimeout(16, TimeUnit.SECONDS)
+            .writeTimeout(18, TimeUnit.SECONDS)
             .retryOnConnectionFailure(true)
             .build()
     }
 
     fun onNetworkChanged() {
         dohCache.clear()
+        runCatching { bootstrapClient.dispatcher.cancelAll() }
+        runCatching { primaryClient.dispatcher.cancelAll() }
+        runCatching { fallbackDohClient.dispatcher.cancelAll() }
+        runCatching { bootstrapClient.connectionPool.evictAll() }
         runCatching { primaryClient.connectionPool.evictAll() }
         runCatching { fallbackDohClient.connectionPool.evictAll() }
     }

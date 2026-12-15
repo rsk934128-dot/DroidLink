@@ -130,6 +130,7 @@ import com.example.ui.screens.DashboardScreen
 import com.example.ui.screens.NetworkMapScreen
 import com.example.ui.screens.PortalScreen
 import com.example.ui.screens.QrScannerScreen
+import com.example.ui.screens.RecordingsScreen
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.WebRtcSignalDialog
 import com.example.ui.screens.WebRtcSignalIndicator
@@ -148,6 +149,7 @@ object Routes {
     const val ROUTE_ADMIN = "admin"
     const val ROUTE_SETTINGS = "settings"
     const val ROUTE_QR_SCANNER = "qr_scanner"
+    const val ROUTE_RECORDINGS = "recordings"
 }
 
 private data class NavDestinationItem(
@@ -1203,7 +1205,8 @@ private fun DroidLinkAuthenticatedShell(
                                 }
                             },
                             fileManagerRefreshNonce = fileManagerRefreshNonce,
-                            onToggleRemoteControl = { viewModel.setRemoteControlEnabled(it) }
+                            onToggleRemoteControl = { viewModel.setRemoteControlEnabled(it) },
+                            onOpenRecordings = { navController.navigate(Routes.ROUTE_RECORDINGS) }
                         )
                     }
 
@@ -1310,6 +1313,28 @@ private fun DroidLinkAuthenticatedShell(
                                 navController.popBackStack()
                             },
                             onClose = { navController.popBackStack() }
+                        )
+                    }
+
+                    composable(Routes.ROUTE_RECORDINGS) {
+                        RecordingsScreen(
+                            strings = strings,
+                            recordings = recordings,
+                            selectedFilter = feedback.selectedFilter,
+                            playingId = feedback.playingRecordingId,
+                            onSelectFilter = { viewModel.setFilter(it) },
+                            onTogglePlay = { viewModel.toggleAudioPlayback(it) },
+                            onUploadNow = { viewModel.uploadRecordingNow(it) },
+                            onSyncAll = { viewModel.syncAllPending() },
+                            onDelete = { viewModel.deleteRecording(it) },
+                            selectedMinDuration = feedback.selectedMinDuration,
+                            onSelectMinDuration = { viewModel.setMinDurationFilter(it) },
+                            searchQuery = feedback.recordingsSearchQuery,
+                            onSearchQueryChange = { viewModel.setRecordingsSearchQuery(it) },
+                            onAddTag = { id, tag -> viewModel.addRecordingTag(id, tag) },
+                            onRemoveTag = { id, tag -> viewModel.removeRecordingTag(id, tag) },
+                            onSaveNotes = { id, notes -> viewModel.updateRecordingNotes(id, notes) },
+                            onBack = { navController.popBackStack() }
                         )
                     }
 

@@ -79,10 +79,9 @@ class InlineCameraController(
         future.addListener({
             try {
                 cameraProvider = future.get()
-                if (bindCamera()) {
-                    active = true
-                } else {
-                    onFailure?.invoke()
+                active = true
+                if (!bindCamera(allowRetry = true, onFailure = onFailure)) {
+                    active = false
                 }
             } catch (e: Exception) {
                 active = false
@@ -101,7 +100,7 @@ class InlineCameraController(
             CameraSelector.LENS_FACING_BACK
         }
         torchEnabled = false
-        bindCamera()
+        bindCamera(allowRetry = true)
         ServiceStateBus.setLastWebEvent("Camera switched")
     }
 
@@ -128,7 +127,7 @@ class InlineCameraController(
         }
     }
 
-    private fun bindCamera(): Boolean {
+    private fun bindCamera(allowRetry: Boolean = false, onFailure: (() -> Unit)? = null): Boolean {
         val provider = cameraProvider ?: return false
         val executor = cameraExecutor ?: Executors.newSingleThreadExecutor().also { cameraExecutor = it }
         val selector = CameraSelector.Builder()
@@ -177,6 +176,7 @@ class InlineCameraController(
         return try {
             provider.unbindAll()
             camera = provider.bindToLifecycle(lifecycleOwner, selector, analysis)
+            active = true
             ServiceStateBus.updateCameraState(
                 streaming = true,
                 lensFacing = lensFacing,
@@ -185,10 +185,20 @@ class InlineCameraController(
             ServiceStateBus.setLastWebEvent("Camera streaming active")
             true
         } catch (e: Exception) {
+            if (allowRetry) {
+                runCatching { provider.unbindAll() }
+                android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
+                    if (active) {
+                        bindCamera(allowRetry = false, onFailure = onFailure)
+                    }
+                }, 350L)
+                return true
+            }
             active = false
             ServiceStateBus.updateCameraState(false)
             ServiceStateBus.setLastWebEvent("Camera bind failed: ${e.localizedMessage ?: e.javaClass.simpleName}")
             stop()
+            onFailure?.invoke()
             false
         }
     }

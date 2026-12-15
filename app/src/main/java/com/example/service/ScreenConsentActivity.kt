@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.media.projection.MediaProjectionManager
 import android.os.Bundle
+import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.result.contract.ActivityResultContracts
 
@@ -41,13 +42,12 @@ class ScreenConsentActivity : ComponentActivity() {
                 val ok = runCatching { a11y.startActivity(intent) }.isSuccess
                 if (ok) return true
             }
-            if (ServiceStateBus.state.value.isAppInForeground || DroidLinkDeviceAdminReceiver.isDeviceOwner(appContext)) {
+            val canDirectBal = ServiceStateBus.state.value.isAppInForeground ||
+                DroidLinkDeviceAdminReceiver.isDeviceOwner(appContext) ||
+                Settings.canDrawOverlays(appContext)
+            if (canDirectBal) {
                 val ok = runCatching { appContext.startActivity(intent) }.isSuccess
                 if (ok) return true
-            } else {
-                // Attempt direct BAL launch in case a recent OS grace window is open
-                val graceOk = runCatching { appContext.startActivity(intent) }.isSuccess
-                if (graceOk) return true
             }
             val notifHidden = NotificationHelper.isNotificationsHidden(appContext)
             val notifGranted = !notifHidden && if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {

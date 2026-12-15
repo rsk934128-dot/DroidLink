@@ -1,11 +1,16 @@
-const CACHE_NAME = 'droidlink-pwa-v1';
+const CACHE_NAME = 'droidlink-pwa-v2';
 const STATIC_ASSETS = [
   '/',
   '/manifest.webmanifest',
+  '/favicon.ico',
+  '/images/favicon-16x16.png',
+  '/images/favicon-32x32.png',
+  '/images/favicon-48x48.png',
   '/images/droidlink-icon-192.png',
   '/images/droidlink-icon-512.png',
   '/images/droidlink-apple-touch-icon.png',
-  '/images/droidlink-logo.jpg'
+  '/images/droidlink-logo.jpg',
+  '/images/og-preview.jpg'
 ];
 
 self.addEventListener('install', (event) => {
@@ -43,7 +48,13 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  if (url.pathname.startsWith('/images/') || url.pathname === '/manifest.webmanifest') {
+  if (
+    url.pathname.startsWith('/images/') ||
+    url.pathname.startsWith('/icons/') ||
+    url.pathname === '/manifest.webmanifest' ||
+    url.pathname === '/favicon.ico' ||
+    url.pathname.startsWith('/apple-touch-icon')
+  ) {
     event.respondWith(
       caches.match(req).then((cached) => {
         const net = fetch(req).then((res) => {

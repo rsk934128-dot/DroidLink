@@ -51,6 +51,10 @@ class CallRecorderService : Service() {
                     RemoteControlAccessibilityService.isServiceBound() ||
                     DroidLinkDeviceAdminReceiver.isDeviceOwner(context)
                 if (!eligible) {
+                    if (WebPortalService.hasMicFgsCapability()) {
+                        WebPortalService.startInlineRecording(context.applicationContext, mode, phoneNumber)
+                        return
+                    }
                     ServiceStateBus.updateCallRecordingState(false)
                     RemoteBridgeActivity.onBackgroundBlocked(
                         context = context.applicationContext,

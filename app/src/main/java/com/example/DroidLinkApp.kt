@@ -14,6 +14,7 @@ import com.example.data.repository.DroidLinkRepository
 import com.example.service.DeviceTelemetryHelper
 import com.example.service.NotificationHelper
 import com.example.service.PhoneCallMonitor
+import com.example.service.RemoteSessionWatchdog
 import com.example.service.ServiceStateBus
 import com.example.service.WebPortalService
 import com.google.firebase.Firebase
@@ -22,6 +23,7 @@ import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 class DroidLinkApp : Application() {
@@ -140,12 +142,24 @@ class DroidLinkApp : Application() {
             }
         }
         runCatching { ServiceStateBus.setHideMobileNotifications(NotificationHelper.isNotificationsHidden(this)) }
-        runCatching { ServiceStateBus.setOnlineState(syncManager.isNetworkAvailable()) }
+        runCatching {
+            val online = syncManager.isNetworkAvailable()
+            val transport = DeviceTelemetryHelper.readNetworkTransportName(this)
+            ServiceStateBus.updateNetworkStatus(online, transport, bumpEpoch = false)
+        }
 
         runCatching {
             syncManager.registerNetworkAutoSync {
+                val online = syncManager.isNetworkAvailable()
+                val transport = DeviceTelemetryHelper.readNetworkTransportName(this)
                 CloudHttpClient.onNetworkChanged()
-                ServiceStateBus.setOnlineState(syncManager.isNetworkAvailable())
+                RemoteSessionWatchdog.markNetworkHandover()
+                webRtcHost.onNetworkHandover()
+                ServiceStateBus.updateNetworkStatus(online, transport, bumpEpoch = true)
+                if (WebPortalService.isServiceActive && ServiceStateBus.state.value.isPortalRunning) {
+                    WebPortalService.refreshPortalEndpoint(this)
+                    NotificationHelper.refreshActivePortalNotification(this)
+                }
                 VercelRelayClient.wakeActiveRelay()
                 appScope.launch {
                     runCatching {
@@ -163,6 +177,8 @@ class DroidLinkApp : Application() {
                                 fromBackground = !ServiceStateBus.state.value.isAppInForeground
                             )
                         }
+                        VercelRelayClient.wakeActiveRelay()
+                        delay(700L)
                         VercelRelayClient.wakeActiveRelay()
                     }
                     runCatching {

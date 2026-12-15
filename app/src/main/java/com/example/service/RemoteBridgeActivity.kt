@@ -6,6 +6,9 @@ import android.content.Intent
 import android.graphics.Color
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
 import android.provider.Settings
 import android.view.View
 import androidx.activity.ComponentActivity
@@ -26,6 +29,10 @@ class RemoteBridgeActivity : ComponentActivity() {
         private const val EXTRA_TARGET_ACTION = "extra_target_action"
         private const val EXTRA_CALL_MODE = "extra_call_mode"
         private const val EXTRA_PHONE_NUMBER = "extra_phone_number"
+
+        private val mainHandler = Handler(Looper.getMainLooper())
+        @Volatile
+        private var lastBridgeResumeElapsedMs: Long = 0L
 
         fun createIntent(
             context: Context,
@@ -182,24 +189,7 @@ class RemoteBridgeActivity : ComponentActivity() {
                 return
             }
 
-            // 1. AccessibilityService has exempted BAL privilege on Android 10–16 for silent zero-touch launch
-            val a11y = RemoteControlAccessibilityService.instance
-            if (a11y != null) {
-                val launched = runCatching {
-                    a11y.startActivity(createIntent(appContext, action, callMode, phoneNumber))
-                }.isSuccess
-                if (launched) return
-            }
-
-            // 2. Enterprise Device Owner BAL launch
-            if (DroidLinkDeviceAdminReceiver.isDeviceOwner(appContext)) {
-                val launched = runCatching {
-                    appContext.startActivity(createIntent(appContext, action, callMode, phoneNumber))
-                }.isSuccess
-                if (launched) return
-            }
-
-            // 3. Running WebPortalService with foreground-acquired Camera/Mic FGS capability (0-touch even without Accessibility!)
+            // 1. Running WebPortalService with foreground-acquired Camera/Mic FGS capability (0-touch, zero Activity flash)
             when (action) {
                 ACTION_CAMERA -> {
                     if (WebPortalService.hasCameraFgsCapability()) {
@@ -222,6 +212,50 @@ class RemoteBridgeActivity : ComponentActivity() {
                         return
                     }
                 }
+            }
+
+            // 2. AccessibilityService has exempted BAL privilege on Android 10–16 for silent zero-touch launch
+            val a11y = RemoteControlAccessibilityService.instance
+            if (a11y != null) {
+                val launchRequestedAt = SystemClock.elapsedRealtime()
+                val launched = runCatching {
+                    a11y.startActivity(createIntent(appContext, action, callMode, phoneNumber))
+                }.isSuccess
+                if (launched) {
+                    mainHandler.postDelayed({
+                        if (lastBridgeResumeElapsedMs >= launchRequestedAt) return@postDelayed
+                        val st = ServiceStateBus.state.value
+                        val alreadyRunning = when (action) {
+                            ACTION_CAMERA -> st.isCameraStreaming || WebPortalService.isInlineCameraActive
+                            ACTION_MIC -> st.isMicExchangeActive || WebPortalService.isInlineMicActive
+                            ACTION_RECORDING -> st.isCallRecording || WebPortalService.isInlineRecordingActive
+                            else -> true
+                        }
+                        if (!alreadyRunning) {
+                            onBackgroundBlocked(
+                                context = appContext,
+                                action = action,
+                                callMode = callMode,
+                                title = when (action) {
+                                    ACTION_CAMERA -> "DroidLink Camera Ready"
+                                    ACTION_MIC -> "DroidLink Remote Mic Ready"
+                                    else -> "DroidLink Call Recorder Ready"
+                                },
+                                text = "Tap here to start on this phone",
+                                event = "Background launch delayed by device power policy — tap notification on phone or wake screen"
+                            )
+                        }
+                    }, 1_200L)
+                    return
+                }
+            }
+
+            // 3. Enterprise Device Owner BAL launch
+            if (DroidLinkDeviceAdminReceiver.isDeviceOwner(appContext)) {
+                val launched = runCatching {
+                    appContext.startActivity(createIntent(appContext, action, callMode, phoneNumber))
+                }.isSuccess
+                if (launched) return
             }
 
             // 4. Final attempt: direct FGS start (triggers onBackgroundBlocked feedback if OS blocks)
@@ -347,6 +381,7 @@ class RemoteBridgeActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        lastBridgeResumeElapsedMs = SystemClock.elapsedRealtime()
         targetAction = intent?.getStringExtra(EXTRA_TARGET_ACTION) ?: ACTION_CAMERA
         targetCallMode = intent?.getStringExtra(EXTRA_CALL_MODE)
         targetPhoneNumber = intent?.getStringExtra(EXTRA_PHONE_NUMBER).orEmpty()

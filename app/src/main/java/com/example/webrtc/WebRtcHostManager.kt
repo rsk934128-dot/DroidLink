@@ -198,6 +198,8 @@ class WebRtcHostManager(private val context: Context) {
                             put("micActive", state.isMicExchangeActive)
                             put("micMuted", state.isMicMuted)
                             put("speakerphoneOn", state.isSpeakerphoneOn)
+                            put("networkTransport", state.networkTransport)
+                            put("networkEpoch", state.networkEpoch)
                         }
                         sendDataChannelJson(dc, payload)
                     }
@@ -699,6 +701,14 @@ class WebRtcHostManager(private val context: Context) {
     fun closeAll() {
         sessionsByChannel.keys.toList().forEach { closeChannel(it) }
         ServiceStateBus.updateWebRtcRtt(null)
+    }
+
+    fun onNetworkHandover() {
+        RemoteSessionWatchdog.markNetworkHandover()
+        if (sessionsByChannel.isNotEmpty() || sessionsById.isNotEmpty()) {
+            Log.d("WebRtcHostManager", "Resetting WebRTC peers cleanly for network handover")
+            closeAll()
+        }
     }
 
     fun release() {

@@ -97,6 +97,7 @@ fun DashboardScreen(
     onGrantFileManagerFiles: () -> Unit = {},
     fileManagerRefreshNonce: Int = 0,
     onToggleRemoteControl: (Boolean) -> Unit = {},
+    onOpenRecordings: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -122,7 +123,8 @@ fun DashboardScreen(
         LazyColumn(
             modifier = Modifier
                 .widthIn(max = 680.dp)
-                .fillMaxSize(),
+                .fillMaxSize()
+                .testTag("dashboard_lazy_column"),
             contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
@@ -1066,6 +1068,25 @@ fun DashboardScreen(
                         activeOnWeb = permissions.fileManagerGranted && liveState.isPortalRunning,
                         strings = strings
                     )
+                    FilledTonalButton(
+                        onClick = onOpenRecordings,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("dashboard_open_recordings_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Call,
+                            contentDescription = strings.openRecordingsBtn,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = strings.openRecordingsBtn,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 }
             }
         }

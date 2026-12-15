@@ -114,6 +114,7 @@ class ScreenMonitorService : Service() {
                 action = ACTION_RESUME
             }
             runCatching { context.startService(intent) }
+                .recoverCatching { ContextCompat.startForegroundService(context, intent) }
         }
 
         fun stop(context: Context) {

@@ -125,6 +125,8 @@ class VercelRelayClient(
                         put("batteryUnrestricted", batteryOpt.batteryUnrestricted)
                         put("powerSaveMode", batteryOpt.powerSaveMode)
                         put("ecoBatteryOptimization", settings.ecoBatteryOptimizationEnabled)
+                        put("networkTransport", state.networkTransport)
+                        put("networkEpoch", state.networkEpoch)
                         put("localIp", state.localIpAddress)
                         put("publicIp", state.publicIp)
                         put("ipCountry", state.publicIpCountry)
@@ -280,6 +282,9 @@ class VercelRelayClient(
                         }
                     }
                 } catch (e: Exception) {
+                    if (RemoteSessionWatchdog.hasActiveRemoteMedia()) {
+                        RemoteSessionWatchdog.markNetworkHandover()
+                    }
                     val err = e.localizedMessage?.take(60) ?: "Network error"
                     ServiceStateBus.updateVercelRelayState(false, baseUrl, "Offline: $err")
                 }

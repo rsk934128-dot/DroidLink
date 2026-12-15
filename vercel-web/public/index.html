@@ -7,11 +7,32 @@
   <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="application-name" content="DroidLink" />
+  <meta name="apple-mobile-web-app-title" content="DroidLink" />
+  <meta name="description" content="DroidLink Cloud WebRTC Console — Remote Screen, Camera, Microphone Exchange, GPS Map & Call Recording" />
+  <meta property="og:type" content="website" />
+  <meta property="og:site_name" content="DroidLink" />
+  <meta property="og:url" content="https://droidlink-sage.vercel.app/" />
   <meta property="og:title" content="DroidLink — Vercel Cloud WebRTC Console" />
   <meta property="og:description" content="Remote Screen, Camera, Microphone Exchange & Call Recording Console" />
-  <meta property="og:image" content="/images/droidlink-hero.jpg" />
+  <meta property="og:image" content="https://droidlink-sage.vercel.app/images/og-preview.jpg" />
+  <meta property="og:image:secure_url" content="https://droidlink-sage.vercel.app/images/og-preview.jpg" />
+  <meta property="og:image:type" content="image/jpeg" />
+  <meta property="og:image:width" content="1200" />
+  <meta property="og:image:height" content="630" />
+  <meta property="og:image:alt" content="DroidLink Cloud WebRTC Remote Console" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="DroidLink — Vercel Cloud WebRTC Console" />
+  <meta name="twitter:description" content="Remote Screen, Camera, Microphone Exchange & Call Recording Console" />
+  <meta name="twitter:image" content="https://droidlink-sage.vercel.app/images/og-preview.jpg" />
+  <link rel="icon" href="/favicon.ico" sizes="any" />
+  <link rel="shortcut icon" href="/favicon.ico" />
+  <link rel="icon" type="image/png" sizes="48x48" href="/icons/favicon-48x48.png" />
+  <link rel="icon" type="image/png" sizes="32x32" href="/icons/favicon-32x32.png" />
+  <link rel="icon" type="image/png" sizes="16x16" href="/icons/favicon-16x16.png" />
   <link rel="icon" type="image/png" sizes="192x192" href="/icons/icon-192.png" />
-  <link rel="apple-touch-icon" sizes="512x512" href="/icons/icon-512.png" />
+  <link rel="icon" type="image/png" sizes="512x512" href="/icons/icon-512.png" />
+  <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
   <link rel="manifest" href="/manifest.webmanifest" />
   <title>DroidLink — Vercel Cloud WebRTC Console</title>
   <script src="https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.min.js" defer></script>
@@ -465,6 +486,61 @@
       justify-content: space-between;
       gap: 8px;
       flex-wrap: wrap;
+    }
+    .rec-rich-toolbar {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+    .rec-rich-btn {
+      background: var(--card);
+      border: 1px solid var(--border);
+      color: var(--text);
+      border-radius: 8px;
+      padding: 5px 10px;
+      font-size: 0.78rem;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .rec-rich-btn:hover { border-color: var(--emerald); color: var(--emerald); transform: none; }
+    .rec-rich-view {
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 10px 12px;
+      font-size: 0.84rem;
+      line-height: 1.5;
+      color: var(--text);
+      word-break: break-word;
+    }
+    .rec-rich-heading { color: var(--emerald); font-weight: 800; font-size: 0.92rem; margin-top: 2px; }
+    .rec-rich-quote {
+      border-left: 3px solid var(--emerald);
+      padding: 4px 10px;
+      background: rgba(0, 229, 163, 0.08);
+      border-radius: 6px;
+      font-style: italic;
+      color: var(--muted);
+    }
+    .rec-rich-check {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      cursor: pointer;
+      padding: 2px 4px;
+      border-radius: 6px;
+    }
+    .rec-rich-check:hover { background: rgba(255, 255, 255, 0.04); }
+    .rec-rich-code {
+      font-family: monospace;
+      background: rgba(14, 165, 233, 0.16);
+      color: #7dd3fc;
+      padding: 1px 5px;
+      border-radius: 5px;
     }
     .rec-geo-panel {
       background: var(--bg-elevated);
@@ -1997,6 +2073,9 @@
 
     let latestCloudIceServers = null;
     let pollStatusInFlight = false;
+    let lastDeviceNetworkEpoch = null;
+    let pollBurstUntil = 0;
+    let pollBurstTimerId = null;
     const rtcPeers = {
       control: { pc: null, dc: null, sessionId: null, connecting: false, offerStartedAt: 0, pingTimer: null, disconnectTimer: null, pendingLocalIce: [], pendingRemoteIce: [] },
       screen: { pc: null, sessionId: null, connecting: false, offerStartedAt: 0, disconnectTimer: null, pendingLocalIce: [], pendingRemoteIce: [] },
@@ -2091,6 +2170,31 @@
       });
     }
 
+    function schedulePollBurst(durationMs = 7000) {
+      pollBurstUntil = Math.max(pollBurstUntil, Date.now() + durationMs);
+      if (pollBurstTimerId) return;
+      pollBurstTimerId = setInterval(() => {
+        if (!sessionVerified || Date.now() > pollBurstUntil) {
+          clearInterval(pollBurstTimerId);
+          pollBurstTimerId = null;
+          return;
+        }
+        pollStatus();
+      }, 650);
+    }
+
+    function handleClientNetworkChange() {
+      if (!sessionVerified) return;
+      ['control', 'screen', 'camera', 'mic'].forEach((ch) => {
+        const st = rtcPeers[ch]?.pc?.connectionState;
+        if (st && st !== 'connected') {
+          closePeer(ch, false);
+        }
+      });
+      pollStatus(false);
+      schedulePollBurst(7000);
+    }
+
     function startSessionTimers() {
       if (!pollStatusTimerId) {
         pollStatusTimerId = setInterval(pollStatus, 2200);
@@ -2109,6 +2213,11 @@
         clearInterval(pollRecordingsTimerId);
         pollRecordingsTimerId = null;
       }
+      if (pollBurstTimerId) {
+        clearInterval(pollBurstTimerId);
+        pollBurstTimerId = null;
+      }
+      pollBurstUntil = 0;
     }
 
     function redirectToLogin({ expired = false, message = '' } = {}) {
@@ -2397,6 +2506,11 @@
       }
       const data = await res.json().catch(() => ({}));
       if (data.message) showToast(data.message);
+      const t = String(cmd?.type || '');
+      if (/^(start_|stop_|webrtc_offer|admin_restart_host|toggle_)/.test(t)) {
+        schedulePollBurst(7000);
+        setTimeout(() => pollStatus(false), 260);
+      }
     }
 
     function inferApprovalAction(ev) {
@@ -2926,18 +3040,18 @@
     function shouldRetryPeer(channel) {
       const entry = rtcPeers[channel];
       if (!entry) return false;
-      if (entry.connecting && Date.now() - (entry.offerStartedAt || 0) < 15000) return false;
+      if (entry.connecting && Date.now() - (entry.offerStartedAt || 0) < 8000) return false;
       if (!entry.pc) return true;
       const st = entry.pc.connectionState;
       if (st === 'failed' || st === 'closed') return true;
-      if (!entry.sessionId && Date.now() - (entry.offerStartedAt || 0) >= 15000) return true;
+      if (!entry.sessionId && Date.now() - (entry.offerStartedAt || 0) >= 8000) return true;
       return false;
     }
 
     async function startWebRtcOffer(channel) {
       const entry = rtcPeers[channel];
       if (!entry || typeof RTCPeerConnection === 'undefined') return;
-      if (entry.connecting && Date.now() - (entry.offerStartedAt || 0) < 15000) return;
+      if (entry.connecting && Date.now() - (entry.offerStartedAt || 0) < 8000) return;
 
       closePeer(channel, channel === 'mic');
       entry.connecting = true;
@@ -3590,6 +3704,13 @@
         const d = data.device;
 
         if (data.online && d) {
+          if (typeof d.networkEpoch === 'number') {
+            if (lastDeviceNetworkEpoch !== null && d.networkEpoch !== lastDeviceNetworkEpoch) {
+              closeAllPeers();
+              schedulePollBurst(7000);
+            }
+            lastDeviceNetworkEpoch = d.networkEpoch;
+          }
           connPill.className = 'pill live';
           connLabel.textContent = 'Host Online';
           pairedBadge.className = 'pill live';
@@ -3720,6 +3841,7 @@
             ['Paired Fleet', `${knownDevices.length} device(s)`],
             ['Device Model', d.deviceModel],
             ['Android OS', d.androidVersion],
+            ['Network Transport', d.networkTransport || 'Unknown'],
             ['Battery', `${d.batteryPercent}% ${d.isCharging ? '(Charging)' : ''}`],
             ['Battery Optimization', d.batteryUnrestricted ? 'UNRESTRICTED (Doze Exempt)' : 'OPTIMIZED (May Sleep)'],
             ['System Power Saver', d.powerSaveMode ? 'ACTIVE' : 'OFF'],
@@ -4438,7 +4560,167 @@
 
     const expandedNoteIds = new Set();
     const editingNoteIds = new Set();
+    const previewNoteIds = new Set();
     const noteDrafts = new Map();
+
+    function appendRichInlineNodes(parent, text) {
+      const tokenRegex = /\*\*([^*]+)\*\*|__([^_]+)__|~~([^~]+)~~|`([^`]+)`|\*([^*\n]+)\*/g;
+      let lastIdx = 0;
+      let match;
+      while ((match = tokenRegex.exec(text)) !== null) {
+        if (match.index > lastIdx) {
+          parent.appendChild(document.createTextNode(text.slice(lastIdx, match.index)));
+        }
+        if (match[1] !== undefined) {
+          const el = document.createElement('strong');
+          el.textContent = match[1];
+          parent.appendChild(el);
+        } else if (match[2] !== undefined) {
+          const el = document.createElement('u');
+          el.textContent = match[2];
+          parent.appendChild(el);
+        } else if (match[3] !== undefined) {
+          const el = document.createElement('s');
+          el.style.color = 'var(--muted)';
+          el.textContent = match[3];
+          parent.appendChild(el);
+        } else if (match[4] !== undefined) {
+          const el = document.createElement('code');
+          el.className = 'rec-rich-code';
+          el.textContent = match[4];
+          parent.appendChild(el);
+        } else if (match[5] !== undefined) {
+          const el = document.createElement('em');
+          el.textContent = match[5];
+          parent.appendChild(el);
+        }
+        lastIdx = tokenRegex.lastIndex;
+      }
+      if (lastIdx < text.length) {
+        parent.appendChild(document.createTextNode(text.slice(lastIdx)));
+      }
+    }
+
+    function toggleNoteChecklistLine(raw, lineIndex) {
+      const lines = String(raw || '').replace(/\r\n/g, '\n').split('\n');
+      if (lineIndex < 0 || lineIndex >= lines.length) return raw;
+      const m = lines[lineIndex].match(/^(\s*)[-*]\s+\[([ xX])\]\s*(.*)$/);
+      if (!m) return raw;
+      const nextMark = m[2].toLowerCase() === 'x' ? '[ ]' : '[x]';
+      lines[lineIndex] = `${m[1]}- ${nextMark} ${m[3]}`;
+      return lines.join('\n');
+    }
+
+    function renderRichNotesDom(rawText, onToggleLine) {
+      const box = document.createElement('div');
+      box.className = 'rec-rich-view';
+      const lines = String(rawText || '').replace(/\r\n/g, '\n').split('\n');
+      lines.forEach((line, idx) => {
+        const trimmed = line.trimStart();
+        if (!trimmed) {
+          const sp = document.createElement('div');
+          sp.style.height = '4px';
+          box.appendChild(sp);
+          return;
+        }
+        let m;
+        if ((m = trimmed.match(/^#{1,3}\s+(.*)$/))) {
+          const h = document.createElement('div');
+          h.className = 'rec-rich-heading';
+          appendRichInlineNodes(h, m[1]);
+          box.appendChild(h);
+        } else if ((m = trimmed.match(/^[-*]\s+\[([ xX])\]\s*(.*)$/))) {
+          const row = document.createElement('label');
+          row.className = 'rec-rich-check';
+          const cb = document.createElement('input');
+          cb.type = 'checkbox';
+          cb.checked = m[1].toLowerCase() === 'x';
+          cb.onchange = () => { if (onToggleLine) onToggleLine(idx); };
+          const span = document.createElement('span');
+          if (cb.checked) {
+            span.style.textDecoration = 'line-through';
+            span.style.color = 'var(--muted)';
+          }
+          appendRichInlineNodes(span, m[2]);
+          row.appendChild(cb);
+          row.appendChild(span);
+          box.appendChild(row);
+        } else if ((m = trimmed.match(/^[-*•]\s+(.*)$/))) {
+          const row = document.createElement('div');
+          row.style.display = 'flex';
+          row.style.gap = '8px';
+          const dot = document.createElement('span');
+          dot.style.color = 'var(--emerald)';
+          dot.style.fontWeight = '700';
+          dot.textContent = '•';
+          const body = document.createElement('span');
+          appendRichInlineNodes(body, m[1]);
+          row.appendChild(dot);
+          row.appendChild(body);
+          box.appendChild(row);
+        } else if ((m = trimmed.match(/^(\d+\.)\s+(.*)$/))) {
+          const row = document.createElement('div');
+          row.style.display = 'flex';
+          row.style.gap = '8px';
+          const num = document.createElement('span');
+          num.style.color = '#7dd3fc';
+          num.style.fontFamily = 'monospace';
+          num.textContent = m[1];
+          const body = document.createElement('span');
+          appendRichInlineNodes(body, m[2]);
+          row.appendChild(num);
+          row.appendChild(body);
+          box.appendChild(row);
+        } else if ((m = trimmed.match(/^>\s?(.*)$/))) {
+          const q = document.createElement('div');
+          q.className = 'rec-rich-quote';
+          appendRichInlineNodes(q, m[1]);
+          box.appendChild(q);
+        } else {
+          const p = document.createElement('div');
+          appendRichInlineNodes(p, line);
+          box.appendChild(p);
+        }
+      });
+      return box;
+    }
+
+    function applyWebNoteFormatting(ta, itemIdStr, kind) {
+      const start = ta.selectionStart || 0;
+      const end = ta.selectionEnd || 0;
+      const val = ta.value;
+      if (kind === 'template') {
+        const tpl = lang === 'bn'
+          ? '## আলোচনার মূল পয়েন্ট\n- \n\n## সিদ্ধান্ত ও সম্মতি\n- \n\n## করণীয় (Action Items)\n- [ ] '
+          : '## Key Conversation Points\n- \n\n## Decisions & Agreements\n- \n\n## Action Items\n- [ ] ';
+        ta.value = val.trim() ? `${val.trimEnd()}\n\n${tpl}` : tpl;
+        noteDrafts.set(itemIdStr, ta.value);
+        ta.focus();
+        return;
+      }
+      const lineKinds = { heading: '## ', bullet: '- ', numbered: '1. ', checklist: '- [ ] ', quote: '> ' };
+      if (lineKinds[kind]) {
+        const prefix = lineKinds[kind];
+        const lineStart = val.lastIndexOf('\n', Math.max(0, start - 1)) + 1;
+        const nextNl = val.indexOf('\n', end);
+        const lineEnd = nextNl === -1 ? val.length : nextNl;
+        const lineText = val.slice(lineStart, lineEnd);
+        const updated = lineText.startsWith(prefix) ? lineText.slice(prefix.length) : prefix + lineText;
+        ta.value = val.slice(0, lineStart) + updated + val.slice(lineEnd);
+        ta.selectionStart = ta.selectionEnd = lineStart + updated.length;
+        noteDrafts.set(itemIdStr, ta.value);
+        ta.focus();
+        return;
+      }
+      const inlineMarkers = { bold: '**', italic: '*', underline: '__', strike: '~~', code: '`' };
+      const m = inlineMarkers[kind] || '**';
+      const selected = val.slice(start, end) || 'text';
+      ta.value = val.slice(0, start) + m + selected + m + val.slice(end);
+      ta.selectionStart = start + m.length;
+      ta.selectionEnd = start + m.length + selected.length;
+      noteDrafts.set(itemIdStr, ta.value);
+      ta.focus();
+    }
 
     async function saveRecordingNotes(recId, rawNotes) {
       const idStr = String(recId);
@@ -4459,6 +4741,7 @@
         String(rec.id) === idStr ? { ...rec, notes: savedNotes } : rec
       );
       editingNoteIds.delete(idStr);
+      previewNoteIds.delete(idStr);
       noteDrafts.delete(idStr);
       if (savedNotes) expandedNoteIds.add(idStr);
       renderRecordings();
@@ -5069,20 +5352,62 @@
           notesBody.className = 'rec-notes-body';
 
           if (isNotesEditing) {
+            const isPreview = previewNoteIds.has(itemIdStr);
+            const currentDraft = noteDrafts.has(itemIdStr) ? noteDrafts.get(itemIdStr) : savedNoteText;
+
+            const toolbar = document.createElement('div');
+            toolbar.className = 'rec-rich-toolbar';
+
             const ta = document.createElement('textarea');
             ta.id = `notesInput_${item.id}`;
             ta.className = 'rec-notes-textarea';
-            ta.rows = 4;
+            ta.rows = 5;
             ta.maxLength = 4000;
             ta.placeholder = lang === 'bn'
               ? 'যেমন: মিটিংয়ের সারাংশ, করণীয় (Action items), গুরুত্বপূর্ণ তারিখ...'
               : 'e.g. Summary of meeting, action items, follow-up dates...';
-            ta.value = noteDrafts.has(itemIdStr) ? noteDrafts.get(itemIdStr) : savedNoteText;
+            ta.value = currentDraft;
 
             const charCount = document.createElement('span');
             charCount.className = 'card-sub';
             charCount.style.fontFamily = 'monospace';
             charCount.textContent = `${ta.value.length} / 4000`;
+
+            const tools = [
+              ['B', 'bold'], ['I', 'italic'], ['U', 'underline'], ['S', 'strike'],
+              ['<>', 'code'], ['H2', 'heading'], ['• List', 'bullet'], ['1.', 'numbered'],
+              ['☑ Task', 'checklist'], ['❝ Quote', 'quote'],
+              [lang === 'bn' ? '✨ টেমপ্লেট' : '✨ Template', 'template']
+            ];
+            tools.forEach(([label, kind]) => {
+              const btn = document.createElement('button');
+              btn.type = 'button';
+              btn.className = 'rec-rich-btn';
+              btn.textContent = label;
+              btn.onclick = () => {
+                if (previewNoteIds.has(itemIdStr)) {
+                  previewNoteIds.delete(itemIdStr);
+                }
+                applyWebNoteFormatting(ta, itemIdStr, kind);
+                charCount.textContent = `${ta.value.length} / 4000`;
+              };
+              toolbar.appendChild(btn);
+            });
+
+            const previewToggleBtn = document.createElement('button');
+            previewToggleBtn.type = 'button';
+            previewToggleBtn.className = 'rec-rich-btn';
+            previewToggleBtn.textContent = isPreview
+              ? (lang === 'bn' ? '✏️ লিখুন' : '✏️ Write')
+              : (lang === 'bn' ? '👁️ প্রিভিউ' : '👁️ Preview');
+            previewToggleBtn.onclick = () => {
+              noteDrafts.set(itemIdStr, ta.value);
+              if (previewNoteIds.has(itemIdStr)) previewNoteIds.delete(itemIdStr);
+              else previewNoteIds.add(itemIdStr);
+              renderRecordings();
+            };
+            toolbar.appendChild(previewToggleBtn);
+            notesBody.appendChild(toolbar);
 
             ta.oninput = () => {
               noteDrafts.set(itemIdStr, ta.value);
@@ -5104,7 +5429,7 @@
             saveBtn.type = 'button';
             saveBtn.className = 'primary';
             saveBtn.textContent = lang === 'bn' ? '💾 নোট সেভ করুন' : '💾 Save Notes';
-            saveBtn.onclick = () => saveRecordingNotes(item.id, ta.value);
+            saveBtn.onclick = () => saveRecordingNotes(item.id, noteDrafts.get(itemIdStr) ?? ta.value);
 
             const cancelBtn = document.createElement('button');
             cancelBtn.type = 'button';
@@ -5112,6 +5437,7 @@
             cancelBtn.textContent = lang === 'bn' ? 'বাতিল' : 'Cancel';
             cancelBtn.onclick = () => {
               editingNoteIds.delete(itemIdStr);
+              previewNoteIds.delete(itemIdStr);
               noteDrafts.delete(itemIdStr);
               renderRecordings();
             };
@@ -5121,14 +5447,22 @@
             footer.appendChild(btnGroup);
             footer.appendChild(charCount);
 
-            notesBody.appendChild(ta);
+            if (isPreview) {
+              notesBody.appendChild(renderRichNotesDom(currentDraft, (lineIdx) => {
+                const updated = toggleNoteChecklistLine(currentDraft, lineIdx);
+                noteDrafts.set(itemIdStr, updated);
+                renderRecordings();
+              }));
+            } else {
+              notesBody.appendChild(ta);
+            }
             notesBody.appendChild(footer);
           } else {
             if (savedNoteText) {
-              const textEl = document.createElement('div');
-              textEl.className = 'rec-notes-text';
-              textEl.textContent = savedNoteText;
-              notesBody.appendChild(textEl);
+              notesBody.appendChild(renderRichNotesDom(savedNoteText, (lineIdx) => {
+                const updated = toggleNoteChecklistLine(savedNoteText, lineIdx);
+                saveRecordingNotes(item.id, updated);
+              }));
             } else {
               const emptyHint = document.createElement('div');
               emptyHint.className = 'card-sub';
@@ -5151,6 +5485,7 @@
               : (lang === 'bn' ? '📝 + নোট লিখুন' : '📝 + Add Note');
             editBtn.onclick = () => {
               noteDrafts.set(itemIdStr, savedNoteText);
+              previewNoteIds.delete(itemIdStr);
               editingNoteIds.add(itemIdStr);
               renderRecordings();
               const inp = document.getElementById(`notesInput_${item.id}`);
@@ -6523,6 +6858,11 @@
       } finally {
         if (btn) btn.disabled = false;
       }
+    }
+
+    window.addEventListener('online', handleClientNetworkChange);
+    if (navigator.connection && typeof navigator.connection.addEventListener === 'function') {
+      navigator.connection.addEventListener('change', handleClientNetworkChange);
     }
 
   </script>

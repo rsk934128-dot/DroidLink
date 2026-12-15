@@ -95,7 +95,7 @@ class RemoteControlAccessibilityService : AccessibilityService() {
                             fromBackground = !ServiceStateBus.state.value.isAppInForeground
                         )
                     }
-                } else if (WebPortalService.isServiceActive && ServiceStateBus.state.value.isPortalRunning) {
+                } else if (WebPortalService.isServiceActive) {
                     runCatching { WebPortalService.refreshPrivilegedCapabilities(applicationContext) }
                 }
                 VercelRelayClient.wakeActiveRelay()

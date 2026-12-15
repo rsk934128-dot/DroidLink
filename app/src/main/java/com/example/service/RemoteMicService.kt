@@ -35,6 +35,10 @@ class RemoteMicService : Service() {
                     RemoteControlAccessibilityService.isServiceBound() ||
                     DroidLinkDeviceAdminReceiver.isDeviceOwner(context)
                 if (!eligible) {
+                    if (WebPortalService.hasMicFgsCapability()) {
+                        WebPortalService.startInlineMic(context.applicationContext)
+                        return
+                    }
                     ServiceStateBus.updateMicExchangeState(active = false)
                     RemoteBridgeActivity.onBackgroundBlocked(
                         context = context.applicationContext,

@@ -26,6 +26,7 @@ object RemoteSessionWatchdog {
     private const val MJPEG_CLOSE_GRACE_MS = 4_500L
     private const val LOCAL_POLL_TIMEOUT_MS = 14_000L
     private const val CLOUD_ACTIVITY_GRACE_MS = 15_000L
+    private const val NETWORK_HANDOVER_GRACE_MS = 25_000L
 
     private val scope = CoroutineScope(
         SupervisorJob() + Dispatchers.IO + CoroutineExceptionHandler { _, err ->
@@ -46,17 +47,30 @@ object RemoteSessionWatchdog {
     private var lastDisconnectAtMs: Long = 0L
 
     @Volatile
+    private var lastNetworkHandoverMs: Long = 0L
+
+    @Volatile
     private var isWebTriggeredRecording: Boolean = false
 
     private val activeCameraMjpegCount = AtomicInteger(0)
     private val activeScreenMjpegCount = AtomicInteger(0)
 
     private val activeWebRtcSessionIds = ConcurrentHashMap<String, String>()
+    private val lastChannelDisconnectAtMs = ConcurrentHashMap<String, Long>()
     private val pendingChannelDisconnectJobs = ConcurrentHashMap<String, Job>()
     private val pendingMjpegDisconnectJobs = ConcurrentHashMap<String, Job>()
 
     @Volatile
     private var localPollWatchdogJob: Job? = null
+
+    fun markNetworkHandover() {
+        lastNetworkHandoverMs = System.currentTimeMillis()
+    }
+
+    fun isWithinHandoverGrace(nowMs: Long = System.currentTimeMillis()): Boolean {
+        val handoverAt = lastNetworkHandoverMs
+        return handoverAt > 0L && (nowMs - handoverAt) <= NETWORK_HANDOVER_GRACE_MS
+    }
 
     fun markWebRecordingStarted() {
         isWebTriggeredRecording = true
@@ -111,9 +125,10 @@ object RemoteSessionWatchdog {
             val rtcHost = (appCtx as? DroidLinkApp)?.webRtcHost
             if (rtcHost?.hasActiveSessionFor(channel) == true) return@launch
 
-            // If user didn't poll status since MJPEG dropped, treat as tab closed
-            val pollStillAlive = (System.currentTimeMillis() - lastLocalWebActivityMs) <= 6_000L &&
-                lastLocalWebActivityMs > closedAt
+            // If user didn't poll status since MJPEG dropped and not in handover grace, treat as tab closed
+            val now = System.currentTimeMillis()
+            val pollStillAlive = ((now - lastLocalWebActivityMs) <= 6_000L && lastLocalWebActivityMs > closedAt) ||
+                isWithinHandoverGrace(now)
             if (!pollStillAlive) {
                 stopChannelMedia(appCtx, channel, "Website stream closed — stopped automatically")
             }
@@ -147,9 +162,15 @@ object RemoteSessionWatchdog {
             // Superseded by a newer WebRTC offer/session
             return
         }
-        if (System.currentTimeMillis() - lastDisconnectAtMs < 1_000L) {
+        val now = System.currentTimeMillis()
+        if (now - lastDisconnectAtMs < 1_000L) {
             return
         }
+        val lastChanDisconnect = lastChannelDisconnectAtMs[channel] ?: 0L
+        if (!permanent && now - lastChanDisconnect < 800L) {
+            return
+        }
+        lastChannelDisconnectAtMs[channel] = now
 
         val appCtx = context.applicationContext
         val existingJob = pendingChannelDisconnectJobs[channel]
@@ -169,11 +190,15 @@ object RemoteSessionWatchdog {
 
             activeWebRtcSessionIds.remove(channel, sessionId)
 
+            val checkNow = System.currentTimeMillis()
+            if (isWithinHandoverGrace(checkNow)) {
+                return@launch
+            }
+            val localPollRecent = localWebSessionActive &&
+                (checkNow - lastLocalWebActivityMs) <= 10_000L
+            val cloudPollRecent = (checkNow - lastCloudActivityMs) <= CLOUD_ACTIVITY_GRACE_MS
+
             if (channel == "control") {
-                val now = System.currentTimeMillis()
-                val localPollRecent = localWebSessionActive &&
-                    (now - lastLocalWebActivityMs) <= 10_000L
-                val cloudPollRecent = (now - lastCloudActivityMs) <= CLOUD_ACTIVITY_GRACE_MS
                 val mjpegRunning = activeCameraMjpegCount.get() > 0 || activeScreenMjpegCount.get() > 0
                 val mediaRtcAlive = rtcHost != null && (
                     rtcHost.hasActiveSessionFor("screen") ||
@@ -189,7 +214,7 @@ object RemoteSessionWatchdog {
                     "screen" -> activeScreenMjpegCount.get() > 0
                     else -> false
                 }
-                if (!hasMjpegFallback) {
+                if (!hasMjpegFallback && !localPollRecent && !cloudPollRecent) {
                     stopChannelMedia(appCtx, channel, "Website closed — ${channelLabel(channel)} stopped automatically")
                 }
             }
@@ -206,6 +231,7 @@ object RemoteSessionWatchdog {
         localPollWatchdogJob?.cancel()
         localPollWatchdogJob = null
         activeWebRtcSessionIds.clear()
+        lastChannelDisconnectAtMs.clear()
         stopAllRemoteMedia(context.applicationContext, reason)
     }
 
@@ -288,7 +314,9 @@ object RemoteSessionWatchdog {
             while (localWebSessionActive) {
                 delay(3_000L)
                 if (!localWebSessionActive) break
-                val idleMs = System.currentTimeMillis() - lastLocalWebActivityMs
+                val now = System.currentTimeMillis()
+                if (isWithinHandoverGrace(now)) continue
+                val idleMs = now - lastLocalWebActivityMs
                 if (idleMs > LOCAL_POLL_TIMEOUT_MS) {
                     val mjpegActive = activeCameraMjpegCount.get() > 0 || activeScreenMjpegCount.get() > 0
                     val rtcHost = (appCtx as? DroidLinkApp)?.webRtcHost

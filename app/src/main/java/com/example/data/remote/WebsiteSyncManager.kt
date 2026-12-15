@@ -217,18 +217,59 @@ class WebsiteSyncManager(
         return syncedCount
     }
 
+    private fun transportKey(cm: ConnectivityManager?, network: Network?): String {
+        if (cm == null || network == null) return "none"
+        val caps = cm.getNetworkCapabilities(network) ?: return "${network}:unknown"
+        val transport = when {
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> "wifi"
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> "cell"
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) -> "eth"
+            else -> "other"
+        }
+        val validated = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+        return "${network}:$transport:$validated"
+    }
+
     fun registerNetworkAutoSync(onNetworkAvailable: () -> Unit): ConnectivityManager.NetworkCallback {
+        val cm = runCatching {
+            context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+        }.getOrNull()
+        val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
+        var lastKey = transportKey(cm, cm?.activeNetwork)
+        var pendingNotify: Runnable? = null
+
+        fun scheduleNotify(nextKey: String, force: Boolean) {
+            mainHandler.post {
+                if (!force && nextKey == lastKey) return@post
+                lastKey = nextKey
+                pendingNotify?.let { mainHandler.removeCallbacks(it) }
+                val task = Runnable { onNetworkAvailable() }
+                pendingNotify = task
+                mainHandler.postDelayed(task, 250L)
+            }
+        }
+
         val callback = object : ConnectivityManager.NetworkCallback() {
             override fun onAvailable(network: Network) {
-                onNetworkAvailable()
+                scheduleNotify(transportKey(cm, network), force = true)
+            }
+
+            override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) {
+                val transport = when {
+                    networkCapabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> "wifi"
+                    networkCapabilities.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> "cell"
+                    networkCapabilities.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) -> "eth"
+                    else -> "other"
+                }
+                val validated = networkCapabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+                scheduleNotify("${network}:$transport:$validated", force = false)
             }
 
             override fun onLost(network: Network) {
-                onNetworkAvailable()
+                scheduleNotify("lost:${network}", force = true)
             }
         }
         runCatching {
-            val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
             cm?.registerDefaultNetworkCallback(callback)
         }
         return callback

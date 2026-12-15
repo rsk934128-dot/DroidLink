@@ -1,4 +1,4 @@
-const CACHE_NAME = 'droidlink-pwa-v1';
+const CACHE_NAME = 'droidlink-pwa-v2';
 const OFFLINE_URL = '/offline.html';
 
 const PRECACHE_ASSETS = [
@@ -6,11 +6,18 @@ const PRECACHE_ASSETS = [
   '/index.html',
   '/offline.html',
   '/manifest.webmanifest',
+  '/favicon.ico',
+  '/apple-touch-icon.png',
+  '/icons/favicon-16x16.png',
+  '/icons/favicon-32x32.png',
+  '/icons/favicon-48x48.png',
+  '/icons/apple-touch-icon.png',
   '/icons/icon-192.png',
   '/icons/icon-512.png',
   '/icons/icon-maskable-512.png',
   '/images/droidlink-logo.jpg',
   '/images/droidlink-hero.jpg',
+  '/images/og-preview.jpg',
   '/images/remote-screen.jpg',
   '/images/remote-camera.jpg',
   '/images/remote-mic.jpg'

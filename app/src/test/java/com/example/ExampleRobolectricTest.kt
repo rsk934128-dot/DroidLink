@@ -4,12 +4,20 @@ import android.content.Context
 import android.content.Intent
 import android.os.Looper
 import androidx.test.core.app.ApplicationProvider
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeUp
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.TextFieldValue
 import com.example.data.remote.CloudHttpClient
 import com.example.service.NotificationHelper
 import com.example.service.RemoteSessionWatchdog
@@ -419,5 +427,315 @@ class ExampleRobolectricTest {
         composeTestRule.onNodeWithTag("manual_pair_connect_button").performScrollTo().assertIsDisplayed()
 
         controller.pause().stop().destroy()
+    }
+
+    @Test
+    fun `rich text notes helper formats selections, parses blocks, and toggles checklists`() {
+        val helper = com.example.ui.screens.RichTextNotesHelper
+        val initial = TextFieldValue("Project deadline", TextRange(0, 7))
+        val bolded = helper.applyFormat(initial, com.example.ui.screens.RichNoteFormat.BOLD)
+        assertEquals("**Project** deadline", bolded.text)
+        val unbolded = helper.applyFormat(bolded, com.example.ui.screens.RichNoteFormat.BOLD)
+        assertEquals("Project deadline", unbolded.text)
+
+        val bulleted = helper.applyFormat(
+            TextFieldValue("Send contract", TextRange(0, 0)),
+            com.example.ui.screens.RichNoteFormat.CHECKLIST
+        )
+        assertEquals("- [ ] Send contract", bulleted.text)
+
+        val sample = """
+            ## Key Points
+            - Discussed **budget** and *timeline*
+            - [ ] Send signed __proposal__
+            - [x] Book follow-up
+            > Confirm by Friday
+        """.trimIndent()
+        val blocks = helper.parseBlocks(sample)
+        assertTrue(blocks[0] is com.example.ui.screens.RichNoteBlock.Heading)
+        assertTrue(blocks[1] is com.example.ui.screens.RichNoteBlock.BulletItem)
+        assertTrue(blocks[2] is com.example.ui.screens.RichNoteBlock.ChecklistItem)
+        assertTrue(blocks[4] is com.example.ui.screens.RichNoteBlock.Quote)
+
+        assertEquals(1 to 2, helper.countChecklistProgress(sample))
+        val toggled = helper.toggleChecklistLine(sample, 2)
+        assertEquals(2 to 2, helper.countChecklistProgress(toggled))
+
+        val preview = helper.stripFormattingForPreview(sample)
+        assertTrue(preview.contains("Key Points"))
+        assertTrue(preview.contains("budget"))
+        assertFalse(preview.contains("**"))
+
+        val annotated = helper.parseInlineAnnotated(
+            "Discussed **budget**, *timeline*, `Q4`",
+            codeBackground = Color.DarkGray,
+            codeForeground = Color.White
+        )
+        assertTrue(annotated.text.contains("budget"))
+        assertTrue(annotated.spanStyles.size >= 3)
+    }
+
+    @Test
+    fun `recordings screen expandable inline rich editor and modal persist summary notes`() {
+        val app = ApplicationProvider.getApplicationContext<DroidLinkApp>()
+        val recId = runBlocking {
+            app.repository.updateLoggedInAccount("signedin@gmail.com", "Signed In User")
+            app.repository.insertRecording(
+                com.example.data.model.CallRecordingEntity(
+                    title = "Client Sync Call",
+                    phoneNumber = "+8801711000000",
+                    filePath = File(app.cacheDir, "dummy_call.m4a").absolutePath,
+                    durationMs = 95_000L,
+                    fileSizeBytes = 64_000L
+                )
+            )
+        }
+
+        val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
+        val mainShadow = Shadows.shadowOf(Looper.getMainLooper())
+        composeTestRule.waitUntil(timeoutMillis = 10_000L) {
+            mainShadow.idle()
+            composeTestRule.onAllNodesWithTag("dashboard_lazy_column").fetchSemanticsNodes().isNotEmpty()
+        }
+
+        composeTestRule.onNodeWithTag("dashboard_lazy_column")
+            .performScrollToNode(hasTestTag("dashboard_open_recordings_button"))
+        composeTestRule.onNodeWithTag("dashboard_open_recordings_button").performScrollTo().performClick()
+        composeTestRule.waitForIdle()
+        mainShadow.idle()
+
+        composeTestRule.waitUntil(timeoutMillis = 10_000L) {
+            mainShadow.idle()
+            composeTestRule.onAllNodesWithTag("recordings_lazy_column").fetchSemanticsNodes().isNotEmpty()
+        }
+        composeTestRule.waitUntil(timeoutMillis = 10_000L) {
+            mainShadow.idle()
+            runCatching {
+                composeTestRule.onNodeWithTag("recordings_lazy_column")
+                    .performScrollToNode(hasTestTag("toggle_notes_recording_$recId"))
+                true
+            }.getOrDefault(false)
+        }
+
+        // 1. Expand inline notes section and verify both inline editor and modal triggers appear
+        composeTestRule.onNodeWithTag("toggle_notes_recording_$recId").performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("recordings_lazy_column")
+            .performTouchInput { swipeUp() }
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("edit_notes_recording_$recId").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("open_notes_modal_$recId").assertIsDisplayed()
+
+        // 2. Open Rich Text Note Modal, insert summary template + bold text, preview, and save
+        composeTestRule.onNodeWithTag("open_notes_modal_$recId").performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("rich_text_notes_modal").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("modal_fmt_template").performClick()
+        composeTestRule.onNodeWithTag("modal_notes_editor_input")
+            .performScrollTo()
+            .performTextReplacement("## Key Summary\n- **Agreed** on Friday launch\n- [ ] Send invoice")
+        composeTestRule.onNodeWithTag("modal_notes_mode_preview").performScrollTo().performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("modal_notes_preview_surface").performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithTag("modal_save_notes_button").performScrollTo().performClick()
+
+        composeTestRule.waitUntil(timeoutMillis = 10_000L) {
+            mainShadow.idle()
+            runBlocking { app.repository.getRecordingById(recId)?.notes?.contains("**Agreed**") == true }
+        }
+        val saved = runBlocking { app.repository.getRecordingById(recId) }
+        assertNotNull(saved)
+        assertTrue(saved!!.notes.contains("- [ ] Send invoice"))
+
+        controller.pause().stop().destroy()
+    }
+
+    @Test
+    fun `wifi and sim network handover updates transport, increments networkEpoch, and resets http pools cleanly`() {
+        val beforeEpoch = ServiceStateBus.state.value.networkEpoch
+        ServiceStateBus.updateNetworkStatus(online = true, transport = "Wi-Fi", bumpEpoch = true)
+        val afterWifi = ServiceStateBus.state.value
+        assertTrue(afterWifi.isOnline)
+        assertEquals("Wi-Fi", afterWifi.networkTransport)
+        assertTrue(afterWifi.networkEpoch > beforeEpoch)
+
+        ServiceStateBus.updateNetworkStatus(online = true, transport = "Cellular", bumpEpoch = true)
+        val afterCell = ServiceStateBus.state.value
+        assertTrue(afterCell.isOnline)
+        assertEquals("Cellular", afterCell.networkTransport)
+        assertEquals(afterWifi.networkEpoch + 1L, afterCell.networkEpoch)
+
+        // Switching transport name later with bumpEpoch=false still increments epoch if epoch > 0
+        ServiceStateBus.updateNetworkStatus(online = true, transport = "Wi-Fi", bumpEpoch = false)
+        assertEquals(afterCell.networkEpoch + 1L, ServiceStateBus.state.value.networkEpoch)
+
+        CloudHttpClient.onNetworkChanged()
+    }
+
+    @Test
+    fun `remote session watchdog preserves camera during network handover grace`() {
+        val app = ApplicationProvider.getApplicationContext<DroidLinkApp>()
+        val shadowApp = Shadows.shadowOf(app)
+        shadowApp.clearStartedServices()
+        try {
+            ServiceStateBus.updateCameraState(streaming = true)
+            RemoteSessionWatchdog.markNetworkHandover()
+            assertTrue(RemoteSessionWatchdog.isWithinHandoverGrace())
+            assertTrue(RemoteSessionWatchdog.hasActiveRemoteMedia())
+
+            RemoteSessionWatchdog.onWebRtcOfferStarted("camera", "sid-handover-1")
+            RemoteSessionWatchdog.onWebRtcChannelDisconnected(
+                context = app,
+                channel = "camera",
+                sessionId = "sid-handover-1",
+                permanent = false
+            )
+            assertTrue(ServiceStateBus.state.value.isCameraStreaming)
+            assertNull(shadowApp.peekNextStartedService())
+
+            RemoteSessionWatchdog.onExplicitDisconnect(app, "Test cleanup")
+            val stopIntent = shadowApp.nextStartedService
+            assertNotNull(stopIntent)
+            assertEquals(com.example.service.RemoteCameraService.ACTION_STOP, stopIntent?.action)
+        } finally {
+            ServiceStateBus.updateCameraState(streaming = false)
+            shadowApp.clearStartedServices()
+        }
+    }
+
+    @Test
+    fun `background screen consent launch reports blocked state instead of silent false positive`() {
+        val app = ApplicationProvider.getApplicationContext<DroidLinkApp>()
+        ServiceStateBus.setAppInForeground(false)
+        ServiceStateBus.updateScreenMonitorState(active = false)
+        ServiceStateBus.setLastWebEvent(null)
+
+        val launched = com.example.service.ScreenConsentActivity.launch(app)
+        assertFalse(launched)
+        val lastEv = ServiceStateBus.state.value.lastWebEvent.orEmpty()
+        assertTrue(lastEv.contains("Screen Share", ignoreCase = true) || lastEv.contains("Accessibility", ignoreCase = true))
+    }
+
+    @Test
+    fun `web consoles contain network handover recovery and transport telemetry hooks`() {
+        val app = ApplicationProvider.getApplicationContext<DroidLinkApp>()
+        val html = app.assets.open("web_console.html").bufferedReader().use { it.readText() }
+        assertTrue(html.contains("networkEpoch"))
+        assertTrue(html.contains("networkTransport"))
+        assertTrue(html.contains("handleLocalNetworkChange"))
+        assertTrue(html.contains("schedulePortalBurst"))
+
+        val vercelHtmlFile = listOf(
+            File("vercel-web/public/index.html"),
+            File("../vercel-web/public/index.html")
+        ).firstOrNull { it.exists() }
+        if (vercelHtmlFile != null) {
+            val cloudHtml = vercelHtmlFile.readText()
+            assertTrue(cloudHtml.contains("networkEpoch"))
+            assertTrue(cloudHtml.contains("networkTransport"))
+            assertTrue(cloudHtml.contains("handleClientNetworkChange"))
+            assertTrue(cloudHtml.contains("schedulePollBurst"))
+        }
+    }
+
+    @Test
+    fun `web link favicons og preview metadata and local portal public icon routes work without auth`() {
+        val app = ApplicationProvider.getApplicationContext<DroidLinkApp>()
+        val localHtml = app.assets.open("web_console.html").bufferedReader().use { it.readText() }
+        assertTrue(localHtml.contains("href=\"/favicon.ico\""))
+        assertTrue(localHtml.contains("rel=\"apple-touch-icon\""))
+        assertTrue(localHtml.contains("property=\"og:image\""))
+        assertTrue(localHtml.contains("name=\"twitter:image\""))
+
+        listOf(
+            "favicon.ico",
+            "images/favicon-16x16.png",
+            "images/favicon-32x32.png",
+            "images/favicon-48x48.png",
+            "images/og-preview.jpg"
+        ).forEach { path ->
+            val bytes = app.assets.open(path).use { it.readBytes() }
+            assertTrue("Expected non-empty asset $path", bytes.isNotEmpty())
+        }
+
+        val vercelRoot = listOf(File("vercel-web/public"), File("../vercel-web/public"))
+            .firstOrNull { it.exists() }
+        if (vercelRoot != null) {
+            val cloudHtml = File(vercelRoot, "index.html").readText()
+            assertTrue(cloudHtml.contains("href=\"/favicon.ico\""))
+            assertTrue(cloudHtml.contains("href=\"/apple-touch-icon.png\""))
+            assertTrue(cloudHtml.contains("content=\"https://droidlink-sage.vercel.app/images/og-preview.jpg\""))
+            assertTrue(cloudHtml.contains("name=\"twitter:card\""))
+
+            val ogPreview = File(vercelRoot, "images/og-preview.jpg")
+            assertTrue(ogPreview.exists())
+            assertTrue("OG preview should stay under 300KB for WhatsApp/Messenger", ogPreview.length() in 1024..300_000)
+            assertTrue(File(vercelRoot, "favicon.ico").length() > 0)
+            assertTrue(File(vercelRoot, "apple-touch-icon.png").length() > 0)
+            assertTrue(File(vercelRoot, "icons/favicon-16x16.png").length() > 0)
+            assertTrue(File(vercelRoot, "icons/favicon-32x32.png").length() > 0)
+            assertTrue(File(vercelRoot, "icons/favicon-48x48.png").length() > 0)
+        }
+
+        val server = com.example.web.LocalWebPortalServer(app, app.repository, app.webRtcHost)
+        val startedUrl = server.start(0)
+        val port = android.net.Uri.parse(startedUrl).port
+        assertTrue("Expected bound ephemeral port, got $startedUrl", port > 0)
+        try {
+            fun request(path: String, method: String = "GET"): Triple<Int, String, ByteArray> {
+                val conn = (java.net.URL("http://127.0.0.1:$port$path").openConnection() as java.net.HttpURLConnection).apply {
+                    requestMethod = method
+                    connectTimeout = 5000
+                    readTimeout = 5000
+                }
+                return try {
+                    val code = conn.responseCode
+                    val ct = conn.contentType.orEmpty()
+                    val body = if (code in 200..299) {
+                        conn.inputStream.use { it.readBytes() }
+                    } else {
+                        conn.errorStream?.use { it.readBytes() } ?: ByteArray(0)
+                    }
+                    Triple(code, ct, body)
+                } finally {
+                    conn.disconnect()
+                }
+            }
+
+            val (icoCode, icoType, icoBytes) = request("/favicon.ico")
+            assertEquals(200, icoCode)
+            assertTrue("Expected image/x-icon, got $icoType", icoType.contains("image/x-icon"))
+            assertTrue(icoBytes.isNotEmpty())
+
+            val (headCode, headType, headBytes) = request("/favicon.ico", method = "HEAD")
+            assertEquals(200, headCode)
+            assertTrue(headType.contains("image/x-icon"))
+            assertEquals(0, headBytes.size)
+
+            val (appleCode, appleType, appleBytes) = request("/apple-touch-icon.png")
+            assertEquals(200, appleCode)
+            assertTrue(appleType.contains("image/png"))
+            assertTrue(appleBytes.isNotEmpty())
+
+            val (icon192Code, icon192Type, icon192Bytes) = request("/icons/icon-192.png")
+            assertEquals(200, icon192Code)
+            assertTrue(icon192Type.contains("image/png"))
+            assertTrue(icon192Bytes.isNotEmpty())
+
+            val (ogCode, ogType, ogBytes) = request("/images/og-preview.jpg")
+            assertEquals(200, ogCode)
+            assertTrue(ogType.contains("image/jpeg"))
+            assertTrue(ogBytes.isNotEmpty())
+
+            val (htmlCode, _, htmlBytes) = request("/")
+            assertEquals(200, htmlCode)
+            val servedHtml = String(htmlBytes, Charsets.UTF_8)
+            assertTrue(
+                "Local portal HTML should rewrite og:image to request host",
+                servedHtml.contains("content=\"http://127.0.0.1:$port/images/og-preview.jpg\"")
+            )
+        } finally {
+            server.stop()
+        }
     }
 }

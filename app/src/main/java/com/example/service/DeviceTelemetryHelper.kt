@@ -18,7 +18,7 @@ import android.telephony.SubscriptionInfo
 import android.telephony.SubscriptionManager
 import android.telephony.TelephonyManager
 import androidx.core.content.ContextCompat
-import okhttp3.OkHttpClient
+import com.example.data.remote.CloudHttpClient
 import okhttp3.Request
 import org.json.JSONArray
 import org.json.JSONObject
@@ -112,11 +112,6 @@ data class BatteryOptimizationSnapshot(
 )
 
 object DeviceTelemetryHelper {
-    private val httpClient = OkHttpClient.Builder()
-        .connectTimeout(8, TimeUnit.SECONDS)
-        .readTimeout(10, TimeUnit.SECONDS)
-        .build()
-
     @Volatile
     private var lastPublicGeoFetchMs: Long = 0L
 
@@ -349,6 +344,22 @@ object DeviceTelemetryHelper {
         return listOf(transport, dataType).filter { it.isNotBlank() }.joinToString(" • ")
     }
 
+    fun readNetworkTransportName(context: Context): String {
+        return runCatching {
+            val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+                ?: return@runCatching "Offline"
+            val active = cm.activeNetwork ?: return@runCatching "Offline"
+            val caps = cm.getNetworkCapabilities(active) ?: return@runCatching "Offline"
+            when {
+                caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> "Wi-Fi"
+                caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> "Cellular"
+                caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) -> "Ethernet"
+                caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) -> "Connected"
+                else -> "Offline"
+            }
+        }.getOrDefault("Unknown")
+    }
+
     @SuppressLint("MissingPermission")
     fun readBestLocation(context: Context): Location? {
         if (!hasLocationPermission(context)) return null
@@ -514,34 +525,36 @@ object DeviceTelemetryHelper {
                 .url(targetUrl)
                 .header("Accept", "application/json")
                 .build()
-            httpClient.newCall(req).execute().use { resp ->
-                val raw = resp.body?.string().orEmpty()
-                val json = JSONObject(raw)
-                val ok = json.optBoolean("success", resp.isSuccessful)
-                if (!ok) {
-                    return@runCatching IpLookupResult(
-                        ip = cleanIp.ifBlank { json.optString("ip", "") },
-                        success = false,
-                        error = json.optString("message", "IP lookup failed")
+            CloudHttpClient.executeWithFallback { client ->
+                client.newCall(req).execute().use { resp ->
+                    val raw = resp.body?.string().orEmpty()
+                    val json = JSONObject(raw)
+                    val ok = json.optBoolean("success", resp.isSuccessful)
+                    if (!ok) {
+                        return@executeWithFallback IpLookupResult(
+                            ip = cleanIp.ifBlank { json.optString("ip", "") },
+                            success = false,
+                            error = json.optString("message", "IP lookup failed")
+                        )
+                    }
+                    val conn = json.optJSONObject("connection")
+                    val tz = json.optJSONObject("timezone")
+                    IpLookupResult(
+                        ip = json.optString("ip", cleanIp),
+                        success = true,
+                        country = json.optString("country", ""),
+                        countryCode = json.optString("country_code", ""),
+                        region = json.optString("region", ""),
+                        city = json.optString("city", ""),
+                        postal = json.optString("postal", ""),
+                        latitude = if (json.has("latitude") && !json.isNull("latitude")) json.optDouble("latitude") else null,
+                        longitude = if (json.has("longitude") && !json.isNull("longitude")) json.optDouble("longitude") else null,
+                        isp = conn?.optString("isp").orEmpty(),
+                        org = conn?.optString("org").orEmpty(),
+                        asn = conn?.optLong("asn")?.takeIf { it > 0 }?.let { "AS$it" }.orEmpty(),
+                        timezone = tz?.optString("id").orEmpty()
                     )
                 }
-                val conn = json.optJSONObject("connection")
-                val tz = json.optJSONObject("timezone")
-                IpLookupResult(
-                    ip = json.optString("ip", cleanIp),
-                    success = true,
-                    country = json.optString("country", ""),
-                    countryCode = json.optString("country_code", ""),
-                    region = json.optString("region", ""),
-                    city = json.optString("city", ""),
-                    postal = json.optString("postal", ""),
-                    latitude = if (json.has("latitude") && !json.isNull("latitude")) json.optDouble("latitude") else null,
-                    longitude = if (json.has("longitude") && !json.isNull("longitude")) json.optDouble("longitude") else null,
-                    isp = conn?.optString("isp").orEmpty(),
-                    org = conn?.optString("org").orEmpty(),
-                    asn = conn?.optLong("asn")?.takeIf { it > 0 }?.let { "AS$it" }.orEmpty(),
-                    timezone = tz?.optString("id").orEmpty()
-                )
             }
         }.getOrElse { err ->
             IpLookupResult(

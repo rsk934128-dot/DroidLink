@@ -320,6 +320,17 @@ interface LocalizedText {
     val qrCameraReadyHint: String
     val qrCameraPermissionPrompt: String
     val qrCameraRetryBtn: String
+    val recNotesModalTitle: String
+    val recNotesOpenModalBtn: String
+    val recNotesPreviewBtn: String
+    val recNotesWriteBtn: String
+    val recNotesTemplateBtn: String
+    val recNotesQuickKeyPoints: String
+    val recNotesQuickDecisions: String
+    val recNotesQuickActionItem: String
+    val recNotesQuickFollowUp: String
+    val recNotesCopyBtn: String
+    val openRecordingsBtn: String
 }
 
 object AppStrings {
@@ -640,6 +651,17 @@ object AppStrings {
         override val qrCameraReadyHint = "লাইভ ক্যামেরা চালু — QR কোড ফ্রেমে ধরুন"
         override val qrCameraPermissionPrompt = "ক্যামেরা দিয়ে QR কোড স্ক্যান করতে অনুমতি দিন, অথবা গ্যালারি ছবি থেকে স্ক্যান করুন"
         override val qrCameraRetryBtn = "ক্যামেরা আবার চালু"
+        override val recNotesModalTitle = "কলের বিস্তারিত নোট ও সারাংশ"
+        override val recNotesOpenModalBtn = "ফুল এডিটর"
+        override val recNotesPreviewBtn = "প্রিভিউ"
+        override val recNotesWriteBtn = "লিখুন"
+        override val recNotesTemplateBtn = "সারাংশ টেমপ্লেট"
+        override val recNotesQuickKeyPoints = "+ মূল পয়েন্ট"
+        override val recNotesQuickDecisions = "+ সিদ্ধান্ত"
+        override val recNotesQuickActionItem = "+ করণীয়"
+        override val recNotesQuickFollowUp = "+ ফলো-আপ"
+        override val recNotesCopyBtn = "কপি"
+        override val openRecordingsBtn = "কল রেকর্ড ও নোট দেখুন"
     }
 
     val english: LocalizedText = object : LocalizedText {
@@ -959,6 +981,17 @@ object AppStrings {
         override val qrCameraReadyHint = "Live camera active — align any QR code inside the frame"
         override val qrCameraPermissionPrompt = "Allow Camera permission to scan QR codes, or scan a QR image from your gallery"
         override val qrCameraRetryBtn = "Retry Camera"
+        override val recNotesModalTitle = "Call Summary & Rich Notes"
+        override val recNotesOpenModalBtn = "Full Editor"
+        override val recNotesPreviewBtn = "Preview"
+        override val recNotesWriteBtn = "Write"
+        override val recNotesTemplateBtn = "Template"
+        override val recNotesQuickKeyPoints = "+ Key Points"
+        override val recNotesQuickDecisions = "+ Decisions"
+        override val recNotesQuickActionItem = "+ Action Item"
+        override val recNotesQuickFollowUp = "+ Follow-Up"
+        override val recNotesCopyBtn = "Copy"
+        override val openRecordingsBtn = "Open Call Recordings & Notes"
     }
 
     fun forLang(useBengali: Boolean): LocalizedText = if (useBengali) bengali else english

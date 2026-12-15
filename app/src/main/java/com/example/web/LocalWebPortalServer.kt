@@ -193,23 +193,53 @@ class LocalWebPortalServer(
                     ByteArray(0)
                 }
 
-                if (method == "GET" && (path == "/" || path == "/index.html")) {
-                    sendResponse(output, 200, "text/html; charset=utf-8", cachedHtml)
+                val isGetOrHead = method == "GET" || method == "HEAD"
+                val headOnly = method == "HEAD"
+
+                if (isGetOrHead && (path == "/" || path == "/index.html")) {
+                    val reqHost = headers["host"]?.trim().orEmpty()
+                    val htmlBytes = if (reqHost.isNotBlank() &&
+                        !reqHost.contains('<') &&
+                        !reqHost.contains('"') &&
+                        !reqHost.contains('\'')
+                    ) {
+                        val origin = "http://$reqHost"
+                        String(cachedHtml, StandardCharsets.UTF_8)
+                            .replace(
+                                "content=\"https://droidlink-sage.vercel.app/\"",
+                                "content=\"$origin/\""
+                            )
+                            .replace(
+                                "content=\"https://droidlink-sage.vercel.app/images/og-preview.jpg\"",
+                                "content=\"$origin/images/og-preview.jpg\""
+                            )
+                            .toByteArray(StandardCharsets.UTF_8)
+                    } else {
+                        cachedHtml
+                    }
+                    sendResponse(
+                        output = output,
+                        code = 200,
+                        contentType = "text/html; charset=utf-8",
+                        bytes = htmlBytes,
+                        headOnly = headOnly
+                    )
                     return
                 }
 
-                if (method == "GET" && (path == "/manifest.webmanifest" || path == "/manifest.json")) {
+                if (isGetOrHead && (path == "/manifest.webmanifest" || path == "/manifest.json")) {
                     sendResponse(
                         output = output,
                         code = 200,
                         contentType = "application/manifest+json; charset=utf-8",
                         bytes = cachedManifest,
-                        extraHeaders = listOf("Cache-Control: public, max-age=3600")
+                        extraHeaders = listOf("Cache-Control: public, max-age=3600"),
+                        headOnly = headOnly
                     )
                     return
                 }
 
-                if (method == "GET" && path == "/sw.js") {
+                if (isGetOrHead && path == "/sw.js") {
                     sendResponse(
                         output = output,
                         code = 200,
@@ -218,14 +248,59 @@ class LocalWebPortalServer(
                         extraHeaders = listOf(
                             "Cache-Control: no-cache",
                             "Service-Worker-Allowed: /"
-                        )
+                        ),
+                        headOnly = headOnly
                     )
                     return
                 }
 
-                if (method == "GET" && path == "/favicon.ico") {
-                    val iconBytes = runCatching {
+                if (isGetOrHead && path == "/favicon.ico") {
+                    val icoBytes = runCatching {
+                        context.assets.open("favicon.ico").use { it.readBytes() }
+                    }.getOrNull()
+                    if (icoBytes != null) {
+                        sendResponse(
+                            output = output,
+                            code = 200,
+                            contentType = "image/x-icon",
+                            bytes = icoBytes,
+                            extraHeaders = listOf("Cache-Control: public, max-age=86400"),
+                            headOnly = headOnly
+                        )
+                        return
+                    }
+                    val pngFallback = runCatching {
                         context.assets.open("images/droidlink-icon-192.png").use { it.readBytes() }
+                    }.getOrNull()
+                    if (pngFallback != null) {
+                        sendResponse(
+                            output = output,
+                            code = 200,
+                            contentType = "image/png",
+                            bytes = pngFallback,
+                            extraHeaders = listOf("Cache-Control: public, max-age=86400"),
+                            headOnly = headOnly
+                        )
+                        return
+                    }
+                }
+
+                if (isGetOrHead && (
+                        path == "/apple-touch-icon.png" ||
+                        path == "/apple-touch-icon-precomposed.png" ||
+                        path == "/favicon-16x16.png" ||
+                        path == "/favicon-32x32.png" ||
+                        path == "/favicon-48x48.png"
+                    )
+                ) {
+                    val assetName = when (path) {
+                        "/favicon-16x16.png" -> "images/favicon-16x16.png"
+                        "/favicon-32x32.png" -> "images/favicon-32x32.png"
+                        "/favicon-48x48.png" -> "images/favicon-48x48.png"
+                        else -> "images/droidlink-apple-touch-icon.png"
+                    }
+                    val iconBytes = runCatching {
+                        context.assets.open(assetName).use { it.readBytes() }
                     }.getOrNull()
                     if (iconBytes != null) {
                         sendResponse(
@@ -233,20 +308,56 @@ class LocalWebPortalServer(
                             code = 200,
                             contentType = "image/png",
                             bytes = iconBytes,
-                            extraHeaders = listOf("Cache-Control: public, max-age=86400")
+                            extraHeaders = listOf("Cache-Control: public, max-age=86400"),
+                            headOnly = headOnly
                         )
                         return
                     }
                 }
 
-                if (method == "GET" && path.startsWith("/images/")) {
+                if (isGetOrHead && path.startsWith("/icons/")) {
+                    val iconName = path.removePrefix("/icons/")
+                    val assetName = when (iconName) {
+                        "favicon-16x16.png" -> "images/favicon-16x16.png"
+                        "favicon-32x32.png" -> "images/favicon-32x32.png"
+                        "favicon-48x48.png" -> "images/favicon-48x48.png"
+                        "apple-touch-icon.png" -> "images/droidlink-apple-touch-icon.png"
+                        "icon-192.png" -> "images/droidlink-icon-192.png"
+                        "icon-512.png", "icon-maskable-512.png" -> "images/droidlink-icon-512.png"
+                        else -> null
+                    }
+                    if (assetName != null) {
+                        val iconBytes = runCatching {
+                            context.assets.open(assetName).use { it.readBytes() }
+                        }.getOrNull()
+                        if (iconBytes != null) {
+                            sendResponse(
+                                output = output,
+                                code = 200,
+                                contentType = "image/png",
+                                bytes = iconBytes,
+                                extraHeaders = listOf("Cache-Control: public, max-age=86400"),
+                                headOnly = headOnly
+                            )
+                            return
+                        }
+                    }
+                    sendJson(output, 404, JSONObject().put("error", "Icon not found"))
+                    return
+                }
+
+                if (isGetOrHead && path.startsWith("/images/")) {
                     val fileName = path.removePrefix("/images/")
                     val allowed = mapOf(
                         "droidlink-logo.jpg" to "image/jpeg",
                         "droidlink-hero.jpg" to "image/jpeg",
+                        "og-preview.jpg" to "image/jpeg",
                         "remote-screen.jpg" to "image/jpeg",
                         "remote-camera.jpg" to "image/jpeg",
                         "remote-mic.jpg" to "image/jpeg",
+                        "favicon-16x16.png" to "image/png",
+                        "favicon-32x32.png" to "image/png",
+                        "favicon-48x48.png" to "image/png",
                         "droidlink-icon-192.png" to "image/png",
                         "droidlink-icon-512.png" to "image/png",
                         "droidlink-apple-touch-icon.png" to "image/png"
@@ -262,7 +373,8 @@ class LocalWebPortalServer(
                                 code = 200,
                                 contentType = mimeType,
                                 bytes = imgBytes,
-                                extraHeaders = listOf("Cache-Control: public, max-age=3600")
+                                extraHeaders = listOf("Cache-Control: public, max-age=86400"),
+                                headOnly = headOnly
                             )
                             return
                         }
@@ -514,6 +626,8 @@ class LocalWebPortalServer(
                             put("enterpriseProvisionCmd", DroidLinkDeviceAdminReceiver.enterpriseProvisionCommand(context))
                             DeviceTelemetryHelper.refreshDeviceTelemetry(context, forcePublicIpLookup = false)
                             val netSt = ServiceStateBus.state.value
+                            put("networkTransport", netSt.networkTransport)
+                            put("networkEpoch", netSt.networkEpoch)
                             put("publicIp", netSt.publicIp)
                             put("ipCountry", netSt.publicIpCountry)
                             put("ipCity", netSt.publicIpCity)
@@ -1968,7 +2082,8 @@ class LocalWebPortalServer(
         code: Int,
         contentType: String,
         bytes: ByteArray,
-        extraHeaders: List<String> = emptyList()
+        extraHeaders: List<String> = emptyList(),
+        headOnly: Boolean = false
     ) {
         val statusText = when (code) {
             200 -> "OK"
@@ -1979,17 +2094,21 @@ class LocalWebPortalServer(
             409 -> "Conflict"
             else -> "Error"
         }
+        val hasCustomCache = extraHeaders.any { it.startsWith("Cache-Control:", ignoreCase = true) }
+        val cacheHeader = if (hasCustomCache) "" else "Cache-Control: no-store\r\n"
         val extra = if (extraHeaders.isEmpty()) "" else extraHeaders.joinToString("\r\n", postfix = "\r\n")
         val header = (
             "HTTP/1.1 $code $statusText\r\n" +
                 "Content-Type: $contentType\r\n" +
                 "Content-Length: ${bytes.size}\r\n" +
-                "Cache-Control: no-store\r\n" +
+                cacheHeader +
                 extra +
                 "Connection: close\r\n\r\n"
             ).toByteArray(StandardCharsets.UTF_8)
         output.write(header)
-        output.write(bytes)
+        if (!headOnly) {
+            output.write(bytes)
+        }
         output.flush()
     }
 

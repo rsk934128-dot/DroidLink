@@ -37,6 +37,7 @@ class WebPortalService : Service(), LifecycleOwner {
         const val ACTION_START = "com.example.action.PORTAL_START"
         const val ACTION_STOP = "com.example.action.PORTAL_STOP"
         const val ACTION_REFRESH_CAPS = "com.example.action.PORTAL_REFRESH_CAPS"
+        const val ACTION_REFRESH_ENDPOINT = "com.example.action.PORTAL_REFRESH_ENDPOINT"
         const val ACTION_INLINE_CAMERA_START = "com.example.action.INLINE_CAMERA_START"
         const val ACTION_INLINE_CAMERA_STOP = "com.example.action.INLINE_CAMERA_STOP"
         const val ACTION_INLINE_CAMERA_SWITCH = "com.example.action.INLINE_CAMERA_SWITCH"
@@ -154,6 +155,14 @@ class WebPortalService : Service(), LifecycleOwner {
             runCatching { context.startService(intent) }
         }
 
+        fun refreshPortalEndpoint(context: Context) {
+            if (!isServiceActive || !ServiceStateBus.state.value.isPortalRunning) return
+            val intent = Intent(context, WebPortalService::class.java).apply {
+                action = ACTION_REFRESH_ENDPOINT
+            }
+            runCatching { context.startService(intent) }
+        }
+
         fun stop(context: Context) {
             val intent = Intent(context, WebPortalService::class.java).apply { action = ACTION_STOP }
             runCatching { context.startService(intent) }
@@ -249,6 +258,8 @@ class WebPortalService : Service(), LifecycleOwner {
     private var inlineCamera: InlineCameraController? = null
     private var inlineMic: InlineMicController? = null
     private var inlineRecorder: InlineCallRecorderController? = null
+    @Volatile
+    private var activePortalPort: Int = 8080
 
     override fun onCreate() {
         super.onCreate()
@@ -302,6 +313,16 @@ class WebPortalService : Service(), LifecycleOwner {
                 return START_NOT_STICKY
             }
             ACTION_INLINE_CAMERA_START -> {
+                if (!isForegroundPromoted) {
+                    val url = ServiceStateBus.state.value.portalUrl
+                        ?: "http://${ServiceStateBus.state.value.localIpAddress}:$activePortalPort"
+                    startForegroundInternal(url)
+                }
+                if (!isInlineCameraActive && ServiceStateBus.state.value.isCameraStreaming) {
+                    runCatching {
+                        startService(Intent(this, RemoteCameraService::class.java).setAction(RemoteCameraService.ACTION_STOP))
+                    }
+                }
                 lifecycleRegistry.currentState = Lifecycle.State.STARTED
                 lifecycleRegistry.currentState = Lifecycle.State.RESUMED
                 isInlineCameraActive = true
@@ -312,6 +333,9 @@ class WebPortalService : Service(), LifecycleOwner {
             ACTION_INLINE_CAMERA_STOP -> {
                 inlineCamera?.stop()
                 isInlineCameraActive = false
+                if (::lifecycleRegistry.isInitialized && lifecycleRegistry.currentState.isAtLeast(Lifecycle.State.STARTED)) {
+                    lifecycleRegistry.currentState = Lifecycle.State.STARTED
+                }
             }
             ACTION_INLINE_CAMERA_SWITCH -> {
                 inlineCamera?.switchLens()
@@ -320,6 +344,11 @@ class WebPortalService : Service(), LifecycleOwner {
                 inlineCamera?.toggleTorch()
             }
             ACTION_INLINE_MIC_START -> {
+                if (!isForegroundPromoted) {
+                    val url = ServiceStateBus.state.value.portalUrl
+                        ?: "http://${ServiceStateBus.state.value.localIpAddress}:$activePortalPort"
+                    startForegroundInternal(url)
+                }
                 isInlineMicActive = true
                 inlineMic?.start {
                     isInlineMicActive = false
@@ -336,6 +365,11 @@ class WebPortalService : Service(), LifecycleOwner {
                 inlineMic?.toggleSpeaker()
             }
             ACTION_INLINE_REC_START -> {
+                if (!isForegroundPromoted) {
+                    val url = ServiceStateBus.state.value.portalUrl
+                        ?: "http://${ServiceStateBus.state.value.localIpAddress}:$activePortalPort"
+                    startForegroundInternal(url)
+                }
                 val modeName = intent.getStringExtra(EXTRA_CALL_MODE) ?: CallMode.ONLINE_VOIP.name
                 val mode = runCatching { CallMode.valueOf(modeName) }.getOrDefault(CallMode.ONLINE_VOIP)
                 val phoneNumber = intent.getStringExtra(EXTRA_PHONE_NUMBER).orEmpty()
@@ -351,10 +385,21 @@ class WebPortalService : Service(), LifecycleOwner {
             }
             ACTION_REFRESH_CAPS -> {
                 val url = ServiceStateBus.state.value.portalUrl
-                    ?: "http://${ServiceStateBus.state.value.localIpAddress}:8080"
+                    ?: "http://${ServiceStateBus.state.value.localIpAddress}:$activePortalPort"
                 startForegroundInternal(url)
                 ServiceStateBus.setAccessibilityEnabled(RemoteControlAccessibilityService.isServiceBound())
                 VercelRelayClient.wakeActiveRelay()
+            }
+            ACTION_REFRESH_ENDPOINT -> {
+                val newIp = DeviceTelemetryHelper.getLocalIpAddress()
+                val existingUrl = ServiceStateBus.state.value.portalUrl
+                val parsedPort = runCatching {
+                    android.net.Uri.parse(existingUrl).port.takeIf { it > 0 }
+                }.getOrNull() ?: activePortalPort
+                activePortalPort = parsedPort
+                val newUrl = "http://$newIp:$parsedPort"
+                ServiceStateBus.updatePortalState(true, newUrl, newIp)
+                NotificationHelper.refreshActivePortalNotification(this)
             }
             ACTION_START, null -> {
                 explicitlyStopped = false
@@ -383,6 +428,7 @@ class WebPortalService : Service(), LifecycleOwner {
                                 loadedSettings.hideMobileNotifications
                             )
                             val port = loadedSettings.portalPort
+                            activePortalPort = port
                             val existingServer = webServer
                             val url = if (existingServer != null) {
                                 ServiceStateBus.state.value.portalUrl
