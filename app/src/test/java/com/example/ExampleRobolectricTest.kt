@@ -813,4 +813,57 @@ class ExampleRobolectricTest {
             assertTrue(cloudSw.contains("Promise.allSettled"))
         }
     }
+
+    @Test
+    fun `web consoles and pwa manifests support installing on both mobile devices and computers`() {
+        val app = ApplicationProvider.getApplicationContext<DroidLinkApp>()
+        val localHtml = app.assets.open("web_console.html").bufferedReader().use { it.readText() }
+        listOf(
+            "id=\"installAppBtn\"",
+            "id=\"sidebarInstallAppBtn\"",
+            "id=\"heroInstallAppBtn\"",
+            "id=\"installGuideModal\"",
+            "id=\"installTabDesktop\"",
+            "id=\"installTabMobile\"",
+            "id=\"modalDirectInstallBtn\"",
+            "function copyInstallAppUrl(",
+            "function triggerDeferredInstallPrompt(",
+            "function triggerInstallWebApp()"
+        ).forEach { token ->
+            assertTrue("Local console missing install token: $token", localHtml.contains(token))
+        }
+
+        val localManifest = JSONObject(app.assets.open("manifest.webmanifest").bufferedReader().use { it.readText() })
+        assertFalse(localManifest.optBoolean("prefer_related_applications", true))
+        assertTrue(localManifest.has("display_override"))
+
+        val vercelRoot = listOf(File("vercel-web/public"), File("../vercel-web/public"))
+            .firstOrNull { it.exists() }
+        if (vercelRoot != null) {
+            val cloudHtml = File(vercelRoot, "index.html").readText()
+            listOf(
+                "id=\"pwaInstallBtn\"",
+                "id=\"sidebarInstallAppBtn\"",
+                "id=\"heroInstallAppBtn\"",
+                "id=\"installGuideModal\"",
+                "id=\"installTabDesktop\"",
+                "id=\"installTabMobile\"",
+                "id=\"modalDirectInstallBtn\"",
+                "function copyInstallAppUrl(",
+                "function triggerDeferredInstallPrompt(",
+                "async function installPwaApp()"
+            ).forEach { token ->
+                assertTrue("Vercel console missing install token: $token", cloudHtml.contains(token))
+            }
+            assertFalse(
+                "Vercel install button should stay visible by default for both desktop and mobile",
+                cloudHtml.contains("id=\"pwaInstallBtn\" style=\"display:none;\"")
+            )
+
+            val cloudManifest = JSONObject(File(vercelRoot, "manifest.webmanifest").readText())
+            assertFalse(cloudManifest.optBoolean("prefer_related_applications", true))
+            assertTrue(cloudManifest.has("display_override"))
+            assertTrue(cloudManifest.getJSONArray("screenshots").length() >= 2)
+        }
+    }
 }

@@ -811,7 +811,7 @@
     </div>
 
     <div class="btn-row">
-      <button class="primary" onclick="installPwaApp()" id="pwaInstallBtn" style="display:none;" data-i18n="btnInstallPwa">📲 অ্যাপ ইনস্টল</button>
+      <button type="button" class="primary" onclick="installPwaApp()" id="pwaInstallBtn" data-i18n="btnInstallPwa">📲 মোবাইল ও পিসিতে ইনস্টল</button>
       <button type="button" onclick="toggleTheme()" id="themeBtn" aria-label="Toggle Light and Dark mode">☀️ লাইট</button>
       <button onclick="toggleLang()" id="langBtn">EN</button>
       <button class="danger" onclick="logout()" id="logoutBtn" style="display:none;" data-i18n="btnLogout">লগআউট</button>
@@ -829,6 +829,9 @@
       <button id="navTabMapBtn" class="nav-btn" onclick="switchTab('map', this)" data-i18n="tabMap">🗺️ IP, সিম ও ম্যাপ</button>
       <button id="navTabAdminBtn" class="nav-btn" onclick="switchTab('admin', this)" data-i18n="tabAdmin">🛡️ এডমিন প্যানেল</button>
       <button id="navTabFilesBtn" class="nav-btn" onclick="switchTab('files', this)" data-i18n="tabFiles">📁 ফাইল ম্যানেজার</button>
+      <div style="margin-top:8px; padding-top:8px; border-top:1px solid var(--border);">
+        <button type="button" id="sidebarInstallAppBtn" class="primary" style="width:100%;" onclick="installPwaApp()" data-i18n="btnInstallAppFull">📲 মোবাইল ও পিসিতে অ্যাপ ইনস্টল</button>
+      </div>
     </aside>
 
     <main>
@@ -895,6 +898,7 @@
             <div class="btn-row">
               <button class="primary" onclick="switchTab('screen', document.querySelectorAll('.nav-btn')[1])" data-i18n="btnQuickScreen">লাইভ স্ক্রিন খুলুন</button>
               <button class="cyan-btn" onclick="switchTab('camera', document.querySelectorAll('.nav-btn')[2])" data-i18n="btnQuickCam">রিমোট ক্যামেরা</button>
+              <button type="button" id="heroInstallAppBtn" class="cyan-btn" onclick="installPwaApp()" data-i18n="btnInstallPwa">📲 মোবাইল ও পিসিতে ইনস্টল</button>
             </div>
           </div>
         </div>
@@ -1751,6 +1755,34 @@
     </div>
   </div>
 
+  <!-- Install on Mobile & Computer Guide Modal -->
+  <div id="installGuideModal" class="auth-overlay" role="dialog" aria-modal="true" aria-labelledby="installGuideTitle" onclick="if (event.target === this) closeInstallGuideModal()">
+    <div class="auth-card" style="max-width:470px; gap:14px;">
+      <div style="display:flex; align-items:center; justify-content:space-between; gap:10px;">
+        <div style="display:flex; align-items:center; gap:10px;">
+          <img src="/icons/icon-192.png" alt="DroidLink App Icon" onerror="this.onerror=null;this.src='/icons/favicon-48x48.png';" style="width:42px; height:42px; border-radius:11px; border:1px solid var(--emerald-border); background:#081224;" />
+          <div>
+            <h2 id="installGuideTitle" style="font-size:1.05rem; font-weight:800; color:var(--emerald);" data-i18n="installModalTitle">📲 মোবাইল ও কম্পিউটারে DroidLink ইনস্টল</h2>
+            <div class="card-sub" data-i18n="installModalSub">নিজস্ব লোগোসহ মোবাইল হোম স্ক্রিন ও কম্পিউটার ডেস্কটপে অ্যাপ হিসেবে যুক্ত করুন</div>
+          </div>
+        </div>
+        <button type="button" onclick="closeInstallGuideModal()" aria-label="Close install guide" style="padding:6px 10px;">✕</button>
+      </div>
+      <div class="auth-tabs">
+        <button type="button" class="auth-tab" id="installTabDesktop" onclick="setInstallGuideTab('desktop')" data-i18n="installTabDesktop">🖥️ কম্পিউটার (PC / Mac)</button>
+        <button type="button" class="auth-tab active" id="installTabMobile" onclick="setInstallGuideTab('mobile')" data-i18n="installTabMobile">📱 মোবাইল (Android / iPhone)</button>
+      </div>
+      <div id="installGuideBody" style="background:var(--card); border:1px solid var(--border); border-radius:12px; padding:12px 14px; font-size:0.86rem; line-height:1.58; color:var(--text); white-space:pre-line;"></div>
+      <div class="btn-row" style="justify-content:space-between; align-items:center; gap:8px;">
+        <button type="button" class="cyan-btn" onclick="copyInstallAppUrl()" data-i18n="installCopyUrl">📋 অ্যাপ লিংক কপি</button>
+        <div style="display:flex; gap:8px; flex-wrap:wrap;">
+          <button type="button" id="modalDirectInstallBtn" class="primary" style="display:none;" onclick="triggerDeferredInstallPrompt()" data-i18n="installNowBtn">⬇️ এখনই ইনস্টল</button>
+          <button type="button" class="primary" onclick="closeInstallGuideModal()" data-i18n="installModalOk">বুঝেছি</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <div id="toast" class="toast"></div>
 
   <script>
@@ -1821,7 +1853,15 @@
         btnCopyOrigin: 'URL কপি',
         btnCheckConn: '↻ সংযোগ দেখুন',
         tabAdmin: '🛡️ এডমিন প্যানেল',
-        btnInstallPwa: '📲 অ্যাপ ইনস্টল',
+        btnInstallPwa: '📲 মোবাইল ও পিসিতে ইনস্টল',
+        btnInstallAppFull: '📲 মোবাইল ও পিসিতে অ্যাপ ইনস্টল',
+        installModalTitle: '📲 মোবাইল ও কম্পিউটারে DroidLink ইনস্টল',
+        installModalSub: 'নিজস্ব লোগোসহ মোবাইল হোম স্ক্রিন ও কম্পিউটার ডেস্কটপে অ্যাপ হিসেবে যুক্ত করুন',
+        installTabDesktop: '🖥️ কম্পিউটার (PC / Mac)',
+        installTabMobile: '📱 মোবাইল (Android / iPhone)',
+        installCopyUrl: '📋 অ্যাপ লিংক কপি',
+        installNowBtn: '⬇️ এখনই ইনস্টল',
+        installModalOk: 'বুঝেছি',
         admTitle: 'ড্রয়েডলিংক এডমিন প্যানেল ও আন-ইনস্টল সুরক্ষা',
         admSub: 'ক্লাউড থেকে Device Admin আন-ইনস্টল গার্ড, রিমোট স্ক্রিন লক ও সেশন কন্ট্রোল',
         admStatAdmin: 'Device Admin সুরক্ষা',
@@ -2018,7 +2058,15 @@
         btnCopyOrigin: 'Copy URL',
         btnCheckConn: '↻ Check Status',
         tabAdmin: '🛡️ Admin Panel',
-        btnInstallPwa: '📲 Install App',
+        btnInstallPwa: '📲 Install (Mobile & PC)',
+        btnInstallAppFull: '📲 Install on Mobile & PC',
+        installModalTitle: '📲 Install DroidLink on Mobile & Computer',
+        installModalSub: 'Add DroidLink with its icon to your phone Home Screen or computer Desktop',
+        installTabDesktop: '🖥️ Computer (PC / Mac)',
+        installTabMobile: '📱 Mobile (Android / iPhone)',
+        installCopyUrl: '📋 Copy App Link',
+        installNowBtn: '⬇️ Install Now',
+        installModalOk: 'Got it',
         admTitle: 'DroidLink Admin Panel & Uninstall Guard',
         admSub: 'Cloud Device Admin uninstall guard, remote lock & session controls',
         admStatAdmin: 'Device Admin Protection',
@@ -2235,6 +2283,7 @@
       updateThemeBtnLabel();
       document.getElementById('authSubmitBtn').textContent = authMode === 'register' ? dict.authBtnRegister : dict.authBtnLogin;
       if (typeof updateWebRtcPill === 'function') updateWebRtcPill();
+      if (typeof renderInstallGuideContent === 'function') renderInstallGuideContent();
     }
     function toggleLang() {
       lang = lang === 'bn' ? 'en' : 'bn';
@@ -5723,8 +5772,132 @@
       }
     }
 
-    // PWA Service Worker & Install Prompt (PWABuilder-ready)
+    // PWA Service Worker & Cross-Platform Install (Mobile & Desktop Computer)
     let deferredInstallPrompt = null;
+    let activeInstallGuideTab = /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent || '') ? 'mobile' : 'desktop';
+
+    function isAppInstalledMode() {
+      try {
+        return window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone === true;
+      } catch (_e) {
+        return false;
+      }
+    }
+
+    function updateInstallButtonsState() {
+      const installed = isAppInstalledMode();
+      ['pwaInstallBtn', 'sidebarInstallAppBtn', 'heroInstallAppBtn'].forEach((id) => {
+        const el = document.getElementById(id);
+        if (el) el.style.display = installed ? 'none' : '';
+      });
+      const modalDirect = document.getElementById('modalDirectInstallBtn');
+      if (modalDirect) {
+        modalDirect.style.display = (!installed && deferredInstallPrompt) ? '' : 'none';
+      }
+    }
+
+    function renderInstallGuideContent() {
+      const body = document.getElementById('installGuideBody');
+      if (!body) return;
+      const ua = navigator.userAgent || '';
+      const isIos = /iPhone|iPad|iPod/i.test(ua);
+      const isMac = /Macintosh|Mac OS X/i.test(ua) && !isIos;
+      const desktopBtn = document.getElementById('installTabDesktop');
+      const mobileBtn = document.getElementById('installTabMobile');
+      if (desktopBtn) desktopBtn.classList.toggle('active', activeInstallGuideTab === 'desktop');
+      if (mobileBtn) mobileBtn.classList.toggle('active', activeInstallGuideTab === 'mobile');
+
+      if (lang === 'bn') {
+        if (activeInstallGuideTab === 'desktop') {
+          body.textContent =
+            (isMac
+              ? '১. macOS Safari ব্যবহার করলে মেনু থেকে File → "Add to Dock..." সিলেক্ট করুন।\n' +
+                '২. Chrome বা Edge ব্যবহার করলে Address Bar-এর ডানদিকে Install (🖥️+) আইকন অথবা ⋮ → Apps / Save and share → "Install DroidLink" ক্লিক করুন।\n' +
+                '৩. ইনস্টল হলে Mac Dock ও Launchpad থেকে সরাসরি আলাদা অ্যাপ হিসেবে চালু করতে পারবেন।'
+              : '১. Windows / Linux কম্পিউটারে Chrome বা Microsoft Edge ব্রাউজারে Address Bar-এর ডানদিকে Install (🖥️+ / ⬇️) আইকনে ক্লিক করুন।\n' +
+                '২. আইকন না দেখলে ডানদিকে ⋮ (বা Edge-এ ⋯) → "Apps" / "Save and share" → "Install DroidLink" চাপুন।\n' +
+                '৩. সরাসরি ডেস্কটপ ও স্টার্ট মেনুতে DroidLink অ্যাপ শর্টকাট ইনস্টল হয়ে যাবে (আলাদা উইন্ডোতে চলবে)।');
+        } else if (isIos) {
+          body.textContent =
+            '১. Safari ব্রাউজারের নিচে Share (⬆️) বাটনে ট্যাপ করুন।\n' +
+            '২. নিচে স্ক্রল করে "Add to Home Screen" সিলেক্ট করে Add চাপুন।\n' +
+            '৩. iPhone/iPad হোম স্ক্রিনে DroidLink লোগোসহ অ্যাপ যুক্ত হয়ে যাবে।';
+        } else {
+          body.textContent =
+            '১. Android ফোনে Chrome বা Edge ব্রাউজারের উপরে ডানে ⋮ মেনুতে ট্যাপ করুন।\n' +
+            '২. "Install app" অথবা "Add to Home screen" সিলেক্ট করে Install চাপুন।\n' +
+            '৩. ফোনের হোম স্ক্রিন ও অ্যাপ ড্রয়ারে নিজস্ব আইকনসহ DroidLink অ্যাপ ইনস্টল হয়ে যাবে।';
+        }
+      } else {
+        if (activeInstallGuideTab === 'desktop') {
+          body.textContent =
+            (isMac
+              ? '1. In Safari on macOS, click File → "Add to Dock..." (or Share → Add to Dock).\n' +
+                '2. In Chrome or Edge, click the Install (🖥️+) icon in the address bar or ⋮ → Save and share → "Install DroidLink".\n' +
+                '3. DroidLink opens in its own standalone desktop window from your Dock.'
+              : '1. On Windows / Linux in Chrome or Microsoft Edge, click the Install (🖥️+ / ⬇️) icon on the right side of the address bar.\n' +
+                '2. Or open the browser menu (⋮ / ⋯) → "Apps" / "Save and share" → "Install DroidLink".\n' +
+                '3. DroidLink installs to your Desktop & Start Menu as a standalone app.');
+        } else if (isIos) {
+          body.textContent =
+            '1. Tap the Share (⬆️) icon at the bottom of Safari.\n' +
+            '2. Tap "Add to Home Screen" and confirm Add.\n' +
+            '3. DroidLink appears on your Home Screen with its app icon.';
+        } else {
+          body.textContent =
+            '1. Tap the top-right ⋮ menu in Chrome or Edge on Android.\n' +
+            '2. Select "Install app" or "Add to Home screen" and tap Install.\n' +
+            '3. DroidLink installs directly onto your Home Screen & App Drawer.';
+        }
+      }
+    }
+
+    function setInstallGuideTab(tab) {
+      activeInstallGuideTab = tab === 'desktop' ? 'desktop' : 'mobile';
+      renderInstallGuideContent();
+    }
+
+    function showInstallGuideModal() {
+      const modal = document.getElementById('installGuideModal');
+      if (!modal) return;
+      activeInstallGuideTab = /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent || '') ? 'mobile' : 'desktop';
+      renderInstallGuideContent();
+      updateInstallButtonsState();
+      modal.classList.add('visible');
+    }
+
+    function closeInstallGuideModal() {
+      const modal = document.getElementById('installGuideModal');
+      if (modal) modal.classList.remove('visible');
+    }
+
+    async function copyInstallAppUrl() {
+      const url = window.location.origin + '/';
+      try {
+        await navigator.clipboard.writeText(url);
+        showToast(lang === 'bn' ? 'অ্যাপ লিংক কপি হয়েছে: ' + url : 'App link copied: ' + url);
+      } catch (_e) {
+        showToast(url);
+      }
+    }
+
+    async function triggerDeferredInstallPrompt() {
+      if (!deferredInstallPrompt) return false;
+      try {
+        deferredInstallPrompt.prompt();
+        const choice = await deferredInstallPrompt.userChoice;
+        deferredInstallPrompt = null;
+        updateInstallButtonsState();
+        if (choice && choice.outcome === 'accepted') {
+          closeInstallGuideModal();
+          showToast(lang === 'bn' ? 'DroidLink অ্যাপ ইনস্টল হচ্ছে...' : 'Installing DroidLink app...');
+        }
+        return true;
+      } catch (_e) {
+        return false;
+      }
+    }
+
     if ('serviceWorker' in navigator) {
       window.addEventListener('load', () => {
         navigator.serviceWorker.register('/sw.js', { scope: '/' }).catch(() => {});
@@ -5733,23 +5906,26 @@
     window.addEventListener('beforeinstallprompt', (e) => {
       e.preventDefault();
       deferredInstallPrompt = e;
-      const btn = document.getElementById('pwaInstallBtn');
-      if (btn) btn.style.display = 'inline-block';
+      updateInstallButtonsState();
     });
     window.addEventListener('appinstalled', () => {
       deferredInstallPrompt = null;
-      const btn = document.getElementById('pwaInstallBtn');
-      if (btn) btn.style.display = 'none';
-      showToast(lang === 'bn' ? 'DroidLink PWA ইনস্টল সম্পন্ন হয়েছে!' : 'DroidLink App installed!');
+      closeInstallGuideModal();
+      updateInstallButtonsState();
+      showToast(lang === 'bn' ? 'DroidLink ইনস্টল সম্পন্ন হয়েছে!' : 'DroidLink App installed!');
     });
     async function installPwaApp() {
-      if (!deferredInstallPrompt) return;
-      deferredInstallPrompt.prompt();
-      await deferredInstallPrompt.userChoice.catch(() => {});
-      deferredInstallPrompt = null;
-      const btn = document.getElementById('pwaInstallBtn');
-      if (btn) btn.style.display = 'none';
+      if (isAppInstalledMode()) {
+        showToast(lang === 'bn' ? 'অ্যাপটি ইতিমধ্যে ইনস্টল করা আছে' : 'App is already installed');
+        return;
+      }
+      if (deferredInstallPrompt) {
+        const prompted = await triggerDeferredInstallPrompt();
+        if (prompted) return;
+      }
+      showInstallGuideModal();
     }
+    updateInstallButtonsState();
 
     // Apply ?tab= from PWA Shortcuts or OAuth callback fallback
     (function applyShortcutTab() {
