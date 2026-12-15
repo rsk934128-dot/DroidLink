@@ -1,7 +1,7 @@
-const CACHE_NAME = 'droidlink-pwa-v2';
+const CACHE_NAME = 'droidlink-pwa-v3';
 const OFFLINE_URL = '/offline.html';
 
-const PRECACHE_ASSETS = [
+const CORE_PRECACHE_ASSETS = [
   '/',
   '/index.html',
   '/offline.html',
@@ -12,33 +12,35 @@ const PRECACHE_ASSETS = [
   '/icons/favicon-32x32.png',
   '/icons/favicon-48x48.png',
   '/icons/apple-touch-icon.png',
-  '/icons/icon-192.png',
-  '/icons/icon-512.png',
-  '/icons/icon-maskable-512.png',
-  '/images/droidlink-logo.jpg',
-  '/images/droidlink-hero.jpg',
-  '/images/og-preview.jpg',
-  '/images/remote-screen.jpg',
-  '/images/remote-camera.jpg',
-  '/images/remote-mic.jpg'
+  '/icons/icon-192.png'
 ];
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
-    caches.open(CACHE_NAME).then((cache) => cache.addAll(PRECACHE_ASSETS))
+    caches.open(CACHE_NAME).then((cache) =>
+      Promise.allSettled(
+        CORE_PRECACHE_ASSETS.map((url) =>
+          fetch(url, { cache: 'reload' })
+            .then((res) => (res && res.ok ? cache.put(url, res) : null))
+            .catch(() => null)
+        )
+      )
+    )
   );
   self.skipWaiting();
 });
 
 self.addEventListener('activate', (event) => {
   event.waitUntil(
-    caches.keys().then((keys) =>
-      Promise.all(
-        keys
-          .filter((key) => key !== CACHE_NAME)
-          .map((key) => caches.delete(key))
+    caches.keys()
+      .then((keys) =>
+        Promise.all(
+          keys
+            .filter((key) => key !== CACHE_NAME)
+            .map((key) => caches.delete(key))
+        )
       )
-    ).then(() => self.clients.claim())
+      .then(() => self.clients.claim())
   );
 });
 
@@ -64,7 +66,9 @@ self.addEventListener('fetch', (event) => {
           const cached = await caches.match(req);
           if (cached) return cached;
           const shell = await caches.match('/index.html');
-          return shell || caches.match(OFFLINE_URL);
+          if (shell) return shell;
+          const offline = await caches.match(OFFLINE_URL);
+          return offline || new Response('Offline', { status: 503, statusText: 'Offline' });
         })
     );
     return;
@@ -72,7 +76,7 @@ self.addEventListener('fetch', (event) => {
 
   event.respondWith(
     caches.match(req).then((cached) => {
-      const fetchPromise = fetch(req)
+      const networkFetch = fetch(req)
         .then((networkRes) => {
           if (networkRes && networkRes.ok) {
             const copy = networkRes.clone();
@@ -80,8 +84,8 @@ self.addEventListener('fetch', (event) => {
           }
           return networkRes;
         })
-        .catch(() => cached);
-      return cached || fetchPromise;
+        .catch(() => cached || Response.error());
+      return cached || networkFetch;
     })
   );
 });

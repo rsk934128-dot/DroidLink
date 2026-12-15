@@ -1,4 +1,4 @@
-const CACHE_NAME = 'droidlink-pwa-v2';
+const CACHE_NAME = 'droidlink-pwa-v3';
 const STATIC_ASSETS = [
   '/',
   '/manifest.webmanifest',
@@ -7,16 +7,22 @@ const STATIC_ASSETS = [
   '/images/favicon-32x32.png',
   '/images/favicon-48x48.png',
   '/images/droidlink-icon-192.png',
-  '/images/droidlink-icon-512.png',
   '/images/droidlink-apple-touch-icon.png',
-  '/images/droidlink-logo.jpg',
   '/images/og-preview.jpg'
 ];
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
     caches.open(CACHE_NAME)
-      .then((cache) => cache.addAll(STATIC_ASSETS).catch(() => {}))
+      .then((cache) =>
+        Promise.allSettled(
+          STATIC_ASSETS.map((url) =>
+            fetch(url, { cache: 'reload' })
+              .then((res) => (res && res.ok ? cache.put(url, res) : null))
+              .catch(() => null)
+          )
+        )
+      )
       .then(() => self.skipWaiting())
   );
 });
@@ -43,7 +49,7 @@ self.addEventListener('fetch', (event) => {
 
   if (req.mode === 'navigate') {
     event.respondWith(
-      fetch(req).catch(() => caches.match('/'))
+      fetch(req).catch(async () => (await caches.match('/')) || Response.error())
     );
     return;
   }
@@ -63,7 +69,7 @@ self.addEventListener('fetch', (event) => {
             caches.open(CACHE_NAME).then((c) => c.put(req, copy)).catch(() => {});
           }
           return res;
-        }).catch(() => cached);
+        }).catch(() => cached || Response.error());
         return cached || net;
       })
     );

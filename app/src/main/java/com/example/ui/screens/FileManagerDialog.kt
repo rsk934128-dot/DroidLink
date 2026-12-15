@@ -1,5 +1,11 @@
 package com.example.ui.screens
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -31,9 +37,11 @@ import androidx.compose.material.icons.filled.UploadFile
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -47,9 +55,11 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
@@ -60,6 +70,10 @@ import com.example.service.StorageFileManager
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 private data class FmRootInfo(
     val treeUri: String,
@@ -83,6 +97,12 @@ private data class FmCrumb(
     val name: String
 )
 
+private data class FmTransferUiState(
+    val active: Boolean = false,
+    val label: String = "",
+    val progress: Float? = null
+)
+
 @Composable
 fun FileManagerDialog(
     useBengali: Boolean,
@@ -93,6 +113,7 @@ fun FileManagerDialog(
     onMessage: (String) -> Unit
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     var localRefresh by remember { mutableIntStateOf(0) }
     var roots by remember { mutableStateOf<List<FmRootInfo>>(emptyList()) }
     var selectedRootUri by remember { mutableStateOf("") }
@@ -102,15 +123,22 @@ fun FileManagerDialog(
     var errorMsg by remember { mutableStateOf<String?>(null) }
     var searchQuery by remember { mutableStateOf("") }
     val breadcrumbs = remember { mutableStateListOf<FmCrumb>() }
+    var transferState by remember { mutableStateOf(FmTransferUiState()) }
 
     var showNewFolderPrompt by remember { mutableStateOf(false) }
     var newFolderName by remember { mutableStateOf("") }
     var pendingDelete by remember { mutableStateOf<FmEntryInfo?>(null) }
 
-    fun loadDirectory(treeUri: String, docId: String, resetStack: Boolean) {
-        runCatching {
-            StorageFileManager.listChildren(context, treeUri, docId)
-        }.onSuccess { obj ->
+    suspend fun loadDirectoryAsync(treeUri: String, docId: String, resetStack: Boolean) {
+        transferState = FmTransferUiState(
+            active = true,
+            label = if (useBengali) "ফোল্ডারের ফাইল লোড হচ্ছে..." else "Loading folder contents...",
+            progress = 0.25f
+        )
+        val result = withContext(Dispatchers.IO) {
+            runCatching { StorageFileManager.listChildren(context, treeUri, docId) }
+        }
+        result.onSuccess { obj ->
             errorMsg = null
             currentDocId = obj.optString("docId", "")
             currentWritable = obj.optBoolean("writable", true)
@@ -142,14 +170,29 @@ fun FileManagerDialog(
                     )
                 )
             }
+            transferState = FmTransferUiState(
+                active = true,
+                label = if (useBengali) "সম্পন্ন (${loaded.size}টি আইটেম)" else "Loaded (${loaded.size} items)",
+                progress = 1f
+            )
+            delay(220)
+            transferState = FmTransferUiState(active = false)
         }.onFailure { err ->
             errorMsg = err.localizedMessage ?: "Unable to read folder"
             entries = emptyList()
+            transferState = FmTransferUiState(active = false)
         }
     }
 
     LaunchedEffect(refreshNonce, localRefresh) {
-        val rootsJson = StorageFileManager.getRootsJson(context)
+        transferState = FmTransferUiState(
+            active = true,
+            label = if (useBengali) "স্টোরেজ ফোল্ডার যাচাই হচ্ছে..." else "Refreshing storage roots...",
+            progress = null
+        )
+        val rootsJson = withContext(Dispatchers.IO) {
+            StorageFileManager.getRootsJson(context)
+        }
         val arr = rootsJson.optJSONArray("roots")
         val parsed = buildList {
             if (arr != null) {
@@ -172,7 +215,7 @@ fun FileManagerDialog(
         if (active != null) {
             val sameRoot = active.treeUri == selectedRootUri && breadcrumbs.isNotEmpty()
             selectedRootUri = active.treeUri
-            loadDirectory(active.treeUri, if (sameRoot) currentDocId else active.docId, !sameRoot)
+            loadDirectoryAsync(active.treeUri, if (sameRoot) currentDocId else active.docId, !sameRoot)
         } else {
             selectedRootUri = ""
             currentDocId = ""
@@ -180,6 +223,7 @@ fun FileManagerDialog(
             entries = emptyList()
             breadcrumbs.clear()
             errorMsg = null
+            transferState = FmTransferUiState(active = false)
         }
     }
 
@@ -244,9 +288,19 @@ fun FileManagerDialog(
                     }
                     IconButton(
                         onClick = { localRefresh++ },
+                        enabled = !transferState.active,
                         modifier = Modifier.testTag("fm_dialog_refresh_btn")
                     ) {
-                        Icon(Icons.Filled.Refresh, contentDescription = "Refresh")
+                        if (transferState.active) {
+                            CircularProgressIndicator(
+                                modifier = Modifier
+                                    .size(20.dp)
+                                    .testTag("fm_transfer_spinner"),
+                                strokeWidth = 2.5.dp
+                            )
+                        } else {
+                            Icon(Icons.Filled.Refresh, contentDescription = "Refresh")
+                        }
                     }
                     IconButton(
                         onClick = onDismiss,
@@ -256,13 +310,93 @@ fun FileManagerDialog(
                     }
                 }
 
+                val animatedProgress by animateFloatAsState(
+                    targetValue = transferState.progress ?: 0f,
+                    animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+                    label = "fm_dialog_progress"
+                )
+                AnimatedVisibility(
+                    visible = transferState.active,
+                    enter = fadeIn(),
+                    exit = fadeOut()
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("fm_transfer_progress_card")
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(18.dp),
+                                    strokeWidth = 2.2.dp,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                                Text(
+                                    text = transferState.label,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                transferState.progress?.let { pct ->
+                                    Text(
+                                        text = "${(pct * 100).toInt().coerceIn(0, 100)}%",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                }
+                            }
+                            if (transferState.progress != null) {
+                                LinearProgressIndicator(
+                                    progress = { animatedProgress.coerceIn(0f, 1f) },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(6.dp)
+                                        .clip(RoundedCornerShape(999.dp))
+                                        .testTag("fm_transfer_progress_bar")
+                                )
+                            } else {
+                                LinearProgressIndicator(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(6.dp)
+                                        .clip(RoundedCornerShape(999.dp))
+                                        .testTag("fm_transfer_progress_bar")
+                                )
+                            }
+                        }
+                    }
+                }
+
                 // Grant folder & select files quick bar
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Button(
-                        onClick = onGrantFolder,
+                        onClick = {
+                            scope.launch {
+                                transferState = FmTransferUiState(
+                                    active = true,
+                                    label = if (useBengali) "ফোল্ডার অনুমোদন খোলা হচ্ছে..." else "Opening folder picker...",
+                                    progress = null
+                                )
+                                onGrantFolder()
+                                delay(900)
+                                transferState = FmTransferUiState(active = false)
+                            }
+                        },
                         modifier = Modifier
                             .weight(1f)
                             .height(48.dp)
@@ -277,7 +411,18 @@ fun FileManagerDialog(
                         )
                     }
                     OutlinedButton(
-                        onClick = onGrantFiles,
+                        onClick = {
+                            scope.launch {
+                                transferState = FmTransferUiState(
+                                    active = true,
+                                    label = if (useBengali) "ফাইল নির্বাচন খোলা হচ্ছে..." else "Opening file picker...",
+                                    progress = null
+                                )
+                                onGrantFiles()
+                                delay(900)
+                                transferState = FmTransferUiState(active = false)
+                            }
+                        },
                         modifier = Modifier
                             .weight(1f)
                             .height(48.dp)
@@ -322,7 +467,9 @@ fun FileManagerDialog(
                             selected = selected,
                             onClick = {
                                 selectedRootUri = root.treeUri
-                                loadDirectory(root.treeUri, root.docId, resetStack = true)
+                                scope.launch {
+                                    loadDirectoryAsync(root.treeUri, root.docId, resetStack = true)
+                                }
                             },
                             label = {
                                 Text(
@@ -366,7 +513,9 @@ fun FileManagerDialog(
                                 onClick = {
                                     breadcrumbs.removeAt(breadcrumbs.lastIndex)
                                     val parent = breadcrumbs.last()
-                                    loadDirectory(selectedRootUri, parent.docId, resetStack = false)
+                                    scope.launch {
+                                        loadDirectoryAsync(selectedRootUri, parent.docId, resetStack = false)
+                                    }
                                 },
                                 modifier = Modifier.testTag("fm_dialog_up_btn")
                             ) {
@@ -478,12 +627,24 @@ fun FileManagerDialog(
                                     .clickable {
                                         if (item.isDir) {
                                             breadcrumbs.add(FmCrumb(item.docId, item.name))
-                                            loadDirectory(selectedRootUri, item.docId, resetStack = false)
+                                            scope.launch {
+                                                loadDirectoryAsync(selectedRootUri, item.docId, resetStack = false)
+                                            }
                                         } else {
-                                            StorageFileManager.openFileOnDevice(context, selectedRootUri, item.docId)
-                                                .onFailure { err ->
+                                            scope.launch {
+                                                transferState = FmTransferUiState(
+                                                    active = true,
+                                                    label = if (useBengali) "ফাইল খোলা হচ্ছে: ${item.name}" else "Opening ${item.name}...",
+                                                    progress = 0.65f
+                                                )
+                                                val res = withContext(Dispatchers.IO) {
+                                                    StorageFileManager.openFileOnDevice(context, selectedRootUri, item.docId)
+                                                }
+                                                res.onFailure { err ->
                                                     onMessage(err.localizedMessage ?: "Cannot open file")
                                                 }
+                                                transferState = FmTransferUiState(active = false)
+                                            }
                                         }
                                     }
                             ) {
@@ -548,14 +709,25 @@ fun FileManagerDialog(
             confirmButton = {
                 Button(
                     onClick = {
-                        runCatching {
-                            StorageFileManager.createFolder(context, selectedRootUri, currentDocId, newFolderName)
-                        }.onSuccess {
-                            showNewFolderPrompt = false
-                            onMessage(it.optString("message", "Folder created"))
-                            loadDirectory(selectedRootUri, currentDocId, resetStack = false)
-                        }.onFailure { err ->
-                            onMessage(err.localizedMessage ?: "Failed to create folder")
+                        scope.launch {
+                            transferState = FmTransferUiState(
+                                active = true,
+                                label = if (useBengali) "ফোল্ডার তৈরি হচ্ছে..." else "Creating folder...",
+                                progress = 0.5f
+                            )
+                            val res = withContext(Dispatchers.IO) {
+                                runCatching {
+                                    StorageFileManager.createFolder(context, selectedRootUri, currentDocId, newFolderName)
+                                }
+                            }
+                            res.onSuccess {
+                                showNewFolderPrompt = false
+                                onMessage(it.optString("message", "Folder created"))
+                                loadDirectoryAsync(selectedRootUri, currentDocId, resetStack = false)
+                            }.onFailure { err ->
+                                transferState = FmTransferUiState(active = false)
+                                onMessage(err.localizedMessage ?: "Failed to create folder")
+                            }
                         }
                     }
                 ) {
@@ -589,15 +761,26 @@ fun FileManagerDialog(
                 Button(
                     colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
                     onClick = {
-                        runCatching {
-                            StorageFileManager.deleteDocument(context, selectedRootUri, target.docId)
-                        }.onSuccess {
-                            pendingDelete = null
-                            onMessage(it.optString("message", "Deleted"))
-                            localRefresh++
-                        }.onFailure { err ->
-                            pendingDelete = null
-                            onMessage(err.localizedMessage ?: "Delete failed")
+                        scope.launch {
+                            transferState = FmTransferUiState(
+                                active = true,
+                                label = if (useBengali) "মুছে ফেলা হচ্ছে: ${target.name}" else "Deleting ${target.name}...",
+                                progress = 0.55f
+                            )
+                            val res = withContext(Dispatchers.IO) {
+                                runCatching {
+                                    StorageFileManager.deleteDocument(context, selectedRootUri, target.docId)
+                                }
+                            }
+                            res.onSuccess {
+                                pendingDelete = null
+                                onMessage(it.optString("message", "Deleted"))
+                                localRefresh++
+                            }.onFailure { err ->
+                                pendingDelete = null
+                                transferState = FmTransferUiState(active = false)
+                                onMessage(err.localizedMessage ?: "Delete failed")
+                            }
                         }
                     }
                 ) {

@@ -738,4 +738,79 @@ class ExampleRobolectricTest {
             server.stop()
         }
     }
+
+    @Test
+    fun `file manager includes animated progress bar and spinner for uploads and downloads`() {
+        val app = ApplicationProvider.getApplicationContext<DroidLinkApp>()
+        val localHtml = app.assets.open("web_console.html").bufferedReader().use { it.readText() }
+        listOf(
+            "id=\"fmTransferBanner\"",
+            "id=\"fmTransferSpinner\"",
+            "id=\"fmTransferBar\"",
+            "id=\"fmUploadBtn\"",
+            "@keyframes fm-spin",
+            "@keyframes fm-shimmer",
+            "@keyframes fm-indeterminate",
+            "function startFmTransfer(",
+            "function updateFmTransfer(",
+            "function finishFmTransfer(",
+            "function uploadJsonWithProgress(",
+            "async function downloadFmFile(",
+            "res.body.getReader"
+        ).forEach { token ->
+            assertTrue("Local console missing File Manager progress token: $token", localHtml.contains(token))
+        }
+
+        val vercelHtmlFile = listOf(
+            File("vercel-web/public/index.html"),
+            File("../vercel-web/public/index.html")
+        ).firstOrNull { it.exists() }
+        if (vercelHtmlFile != null) {
+            val cloudHtml = vercelHtmlFile.readText()
+            listOf(
+                "id=\"fmTransferBanner\"",
+                "id=\"fmTransferSpinner\"",
+                "id=\"fmTransferBar\"",
+                "id=\"fmUploadBtn\"",
+                "@keyframes fm-spin",
+                "@keyframes fm-shimmer",
+                "@keyframes fm-indeterminate",
+                "function startFmTransfer(",
+                "function updateFmTransfer(",
+                "function finishFmTransfer(",
+                "function callFileRpcWithProgress(",
+                "async function downloadFmFile("
+            ).forEach { token ->
+                assertTrue("Vercel console missing File Manager progress token: $token", cloudHtml.contains(token))
+            }
+        }
+    }
+
+    @Test
+    fun `opened websites include instant svg favicon, lightweight brand logo with fallback, and resilient v3 sw`() {
+        val app = ApplicationProvider.getApplicationContext<DroidLinkApp>()
+        val localHtml = app.assets.open("web_console.html").bufferedReader().use { it.readText() }
+        assertTrue(localHtml.contains("rel=\"icon\" type=\"image/svg+xml\" href=\"data:image/svg+xml,"))
+        assertTrue(localHtml.contains("src=\"/images/droidlink-icon-192.png\""))
+        assertTrue(localHtml.contains("onerror=\"this.onerror=null;this.src='data:image/svg+xml,"))
+        assertTrue(localHtml.contains("url(\"data:image/svg+xml,"))
+
+        val localSw = app.assets.open("sw.js").bufferedReader().use { it.readText() }
+        assertTrue(localSw.contains("droidlink-pwa-v3"))
+        assertTrue(localSw.contains("Promise.allSettled"))
+
+        val vercelRoot = listOf(File("vercel-web/public"), File("../vercel-web/public"))
+            .firstOrNull { it.exists() }
+        if (vercelRoot != null) {
+            val cloudHtml = File(vercelRoot, "index.html").readText()
+            assertTrue(cloudHtml.contains("rel=\"icon\" type=\"image/svg+xml\" href=\"data:image/svg+xml,"))
+            assertTrue(cloudHtml.contains("src=\"/icons/icon-192.png\""))
+            assertTrue(cloudHtml.contains("onerror=\"this.onerror=null;this.src='data:image/svg+xml,"))
+            assertTrue(cloudHtml.contains("url(\"data:image/svg+xml,"))
+
+            val cloudSw = File(vercelRoot, "sw.js").readText()
+            assertTrue(cloudSw.contains("droidlink-pwa-v3"))
+            assertTrue(cloudSw.contains("Promise.allSettled"))
+        }
+    }
 }

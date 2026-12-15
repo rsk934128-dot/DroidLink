@@ -24,13 +24,12 @@
   <meta name="twitter:description" content="Remote Screen, Camera, Microphone Exchange & Call Recording Console" />
   <meta name="twitter:image" content="https://droidlink-sage.vercel.app/images/og-preview.jpg" />
   <link rel="manifest" href="/manifest.webmanifest" />
-  <link rel="icon" href="/favicon.ico" sizes="any" />
-  <link rel="shortcut icon" href="/favicon.ico" />
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0%25' stop-color='%2300e5a3'/%3E%3Cstop offset='100%25' stop-color='%2338bdf8'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect x='3' y='3' width='58' height='58' rx='15' fill='%23081224' stroke='%2300e5a3' stroke-width='4'/%3E%3Crect x='20' y='13' width='24' height='38' rx='5' fill='%230f223d' stroke='url(%23g)' stroke-width='3.5'/%3E%3Ccircle cx='32' cy='43' r='2.5' fill='%2300e5a3'/%3E%3Cpath d='M26 27l4 4 9-9' fill='none' stroke='%2300e5a3' stroke-width='3.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E" />
   <link rel="icon" type="image/png" sizes="48x48" href="/images/favicon-48x48.png" />
   <link rel="icon" type="image/png" sizes="32x32" href="/images/favicon-32x32.png" />
   <link rel="icon" type="image/png" sizes="16x16" href="/images/favicon-16x16.png" />
-  <link rel="icon" type="image/png" sizes="192x192" href="/images/droidlink-icon-192.png" />
-  <link rel="icon" type="image/png" sizes="512x512" href="/images/droidlink-icon-512.png" />
+  <link rel="icon" href="/favicon.ico" sizes="any" />
+  <link rel="shortcut icon" href="/favicon.ico" />
   <link rel="apple-touch-icon" sizes="180x180" href="/images/droidlink-apple-touch-icon.png" />
   <title>DroidLink — WebRTC Remote Device Console</title>
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
@@ -131,7 +130,8 @@
       width: 42px; height: 42px; border-radius: 12px;
       border: 1px solid var(--emerald-border);
       box-shadow: 0 0 14px var(--emerald-dim);
-      overflow: hidden; flex-shrink: 0; background: #0b1628;
+      overflow: hidden; flex-shrink: 0;
+      background: #081224 url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0%25' stop-color='%2300e5a3'/%3E%3Cstop offset='100%25' stop-color='%2338bdf8'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect x='3' y='3' width='58' height='58' rx='15' fill='%23081224' stroke='%2300e5a3' stroke-width='4'/%3E%3Crect x='20' y='13' width='24' height='38' rx='5' fill='%230f223d' stroke='url(%23g)' stroke-width='3.5'/%3E%3Ccircle cx='32' cy='43' r='2.5' fill='%2300e5a3'/%3E%3Cpath d='M26 27l4 4 9-9' fill='none' stroke='%2300e5a3' stroke-width='3.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center/cover no-repeat;
     }
     .brand-logo img { width: 100%; height: 100%; object-fit: cover; display: block; }
     .brand-text h1 { font-size: 1.15rem; font-weight: 700; }
@@ -820,6 +820,7 @@
     .hero-emblem-row img {
       width: 54px; height: 54px; border-radius: 14px; object-fit: cover;
       border: 1px solid rgba(0, 229, 163, 0.5); box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+      background: #081224 url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect x='3' y='3' width='58' height='58' rx='15' fill='%23081224' stroke='%2300e5a3' stroke-width='4'/%3E%3Cpath d='M26 27l4 4 9-9' fill='none' stroke='%2300e5a3' stroke-width='4' stroke-linecap='round'/%3E%3C/svg%3E") center/cover no-repeat;
     }
     .program-gallery {
       display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 14px;
@@ -853,6 +854,88 @@
     }
     .auth-hero-logo img {
       width: 42px; height: 42px; border-radius: 11px; object-fit: cover; border: 1px solid rgba(0, 229, 163, 0.55);
+      background: #081224 url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect x='3' y='3' width='58' height='58' rx='15' fill='%23081224' stroke='%2300e5a3' stroke-width='4'/%3E%3Cpath d='M26 27l4 4 9-9' fill='none' stroke='%2300e5a3' stroke-width='4' stroke-linecap='round'/%3E%3C/svg%3E") center/cover no-repeat;
+    }
+    .fm-transfer-card {
+      display: none; flex-direction: column; gap: 10px;
+      background: linear-gradient(135deg, rgba(0, 229, 163, 0.08), rgba(56, 189, 248, 0.08));
+      border: 1px solid var(--emerald-border); border-radius: 14px; padding: 13px 15px;
+      animation: fm-fade-in 0.2s ease-out;
+    }
+    .fm-transfer-card.visible { display: flex; }
+    .fm-transfer-card.is-download {
+      border-color: var(--cyan-border);
+      background: linear-gradient(135deg, rgba(56, 189, 248, 0.10), rgba(0, 229, 163, 0.06));
+    }
+    .fm-transfer-card.is-error {
+      border-color: var(--rose-border);
+      background: linear-gradient(135deg, rgba(251, 113, 133, 0.12), rgba(251, 113, 133, 0.05));
+    }
+    .fm-transfer-head {
+      display: flex; align-items: center; justify-content: space-between; gap: 12px;
+    }
+    .fm-transfer-title-wrap {
+      display: flex; align-items: center; gap: 10px; min-width: 0; flex: 1;
+    }
+    .fm-spinner {
+      width: 22px; height: 22px; border-radius: 50%; flex-shrink: 0;
+      border: 2.5px solid rgba(0, 229, 163, 0.22);
+      border-top-color: var(--emerald); border-right-color: var(--cyan);
+      animation: fm-spin 0.78s linear infinite;
+    }
+    .fm-transfer-card.is-download .fm-spinner {
+      border-color: rgba(56, 189, 248, 0.22);
+      border-top-color: var(--cyan); border-right-color: var(--emerald);
+    }
+    .fm-transfer-card.is-done .fm-spinner {
+      animation: none; border-color: var(--emerald); background: var(--emerald-dim);
+    }
+    .fm-transfer-card.is-error .fm-spinner {
+      animation: none; border-color: var(--rose); background: var(--rose-dim);
+    }
+    .fm-btn-spinner {
+      display: inline-block; width: 14px; height: 14px; border-radius: 50%;
+      border: 2px solid currentColor; border-top-color: transparent;
+      vertical-align: middle; margin-right: 6px;
+      animation: fm-spin 0.72s linear infinite;
+    }
+    .fm-progress-track {
+      position: relative; width: 100%; height: 9px; border-radius: 999px;
+      background: rgba(148, 163, 184, 0.18); overflow: hidden;
+    }
+    .fm-progress-fill {
+      position: relative; height: 100%; width: 0%; border-radius: 999px;
+      background: linear-gradient(90deg, var(--emerald-strong), var(--emerald), var(--cyan));
+      background-size: 200% 100%;
+      transition: width 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+      animation: fm-shimmer 1.35s linear infinite;
+    }
+    .fm-transfer-card.is-download .fm-progress-fill {
+      background: linear-gradient(90deg, #0284c7, var(--cyan), var(--emerald));
+      background-size: 200% 100%;
+    }
+    .fm-transfer-card.is-error .fm-progress-fill {
+      background: var(--rose); animation: none;
+    }
+    .fm-progress-fill.indeterminate {
+      width: 38% !important;
+      animation: fm-indeterminate 1.25s ease-in-out infinite, fm-shimmer 1.35s linear infinite;
+    }
+    .fm-inline-progress {
+      margin-top: 8px; display: flex; flex-direction: column; gap: 5px;
+    }
+    @keyframes fm-spin { to { transform: rotate(360deg); } }
+    @keyframes fm-shimmer {
+      0% { background-position: 200% 0; }
+      100% { background-position: -200% 0; }
+    }
+    @keyframes fm-indeterminate {
+      0% { transform: translateX(-110%); }
+      100% { transform: translateX(280%); }
+    }
+    @keyframes fm-fade-in {
+      from { opacity: 0; transform: translateY(-4px); }
+      to { opacity: 1; transform: translateY(0); }
     }
   </style>
 </head>
@@ -872,7 +955,7 @@
         <span data-i18n="btnProgramsMenu">প্রোগ্রাম</span>
       </button>
       <div class="brand-logo" aria-label="DroidLink Logo">
-        <img src="/images/droidlink-logo.jpg" alt="DroidLink Logo" />
+        <img src="/images/droidlink-icon-192.png" alt="DroidLink Logo" decoding="async" onerror="this.onerror=null;this.src='data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 64 64%27%3E%3Cdefs%3E%3ClinearGradient id=%27g%27 x1=%270%27 y1=%270%27 x2=%271%27 y2=%271%27%3E%3Cstop offset=%270%25%27 stop-color=%27%2300e5a3%27/%3E%3Cstop offset=%27100%25%27 stop-color=%27%2338bdf8%27/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect x=%273%27 y=%273%27 width=%2758%27 height=%2758%27 rx=%2715%27 fill=%27%23081224%27 stroke=%27%2300e5a3%27 stroke-width=%274%27/%3E%3Crect x=%2720%27 y=%2713%27 width=%2724%27 height=%2738%27 rx=%275%27 fill=%27%230f223d%27 stroke=%27url(%23g)%27 stroke-width=%273.5%27/%3E%3Ccircle cx=%2732%27 cy=%2743%27 r=%272.5%27 fill=%27%2300e5a3%27/%3E%3Cpath d=%27M26 27l4 4 9-9%27 fill=%27none%27 stroke=%27%2300e5a3%27 stroke-width=%273.8%27 stroke-linecap=%27round%27 stroke-linejoin=%27round%27/%3E%3C/svg%3E';" />
       </div>
       <div class="brand-text">
         <h1>DroidLink WebRTC Console</h1>
@@ -901,7 +984,7 @@
     <aside id="programSidebar" class="sidebar" aria-label="Programs Navigation">
       <div class="sidebar-mobile-head">
         <div style="display:flex; align-items:center; gap:9px;">
-          <img src="/images/droidlink-logo.jpg" alt="DroidLink" style="width:28px; height:28px; border-radius:8px; object-fit:cover; border:1px solid var(--emerald-border);" />
+          <img src="/images/droidlink-icon-192.png" alt="DroidLink" decoding="async" onerror="this.onerror=null;this.src='data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 64 64%27%3E%3Crect x=%273%27 y=%273%27 width=%2758%27 height=%2758%27 rx=%2715%27 fill=%27%23081224%27 stroke=%27%2300e5a3%27 stroke-width=%274%27/%3E%3Cpath d=%27M26 27l4 4 9-9%27 fill=%27none%27 stroke=%27%2300e5a3%27 stroke-width=%274%27 stroke-linecap=%27round%27/%3E%3C/svg%3E';" style="width:28px; height:28px; border-radius:8px; object-fit:cover; border:1px solid var(--emerald-border);" />
           <strong style="font-size:0.95rem; color:var(--text);" data-i18n="sidebarTitle">প্রোগ্রাম মেনু</strong>
         </div>
         <button type="button" onclick="closeMobileSidebar()" aria-label="Close Programs Sidebar" style="padding:6px 10px; min-height:36px;">✕</button>
@@ -975,7 +1058,7 @@
           <div class="hero-showcase-scrim"></div>
           <div class="hero-showcase-content">
             <div class="hero-emblem-row">
-              <img src="/images/droidlink-logo.jpg" alt="DroidLink Icon" />
+              <img src="/images/droidlink-icon-192.png" alt="DroidLink Icon" decoding="async" onerror="this.onerror=null;this.src='data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 64 64%27%3E%3Crect x=%273%27 y=%273%27 width=%2758%27 height=%2758%27 rx=%2715%27 fill=%27%23081224%27 stroke=%27%2300e5a3%27 stroke-width=%274%27/%3E%3Cpath d=%27M26 27l4 4 9-9%27 fill=%27none%27 stroke=%27%2300e5a3%27 stroke-width=%274%27 stroke-linecap=%27round%27/%3E%3C/svg%3E';" />
               <div>
                 <h2 style="font-size:1.2rem; font-weight:800; color:#fff;">DroidLink WebRTC Console</h2>
                 <p class="card-sub" style="color:#cbd5e1;" data-i18n="heroVisualSub">মোবাইল অ্যাপ পারমিশন রেডি থাকলে এখান থেকেই স্ক্রিন, ক্যামেরা, মাইক ও কল রেকর্ড দেখুন</p>
@@ -1665,7 +1748,23 @@
             <input id="fmNewFolderInput" type="text" maxlength="100" placeholder="নতুন ফোল্ডারের নাম..." style="flex:1; min-width:160px;" />
             <button type="button" class="cyan-btn" onclick="createFmFolder()" data-i18n="fmBtnNewFolder">➕ ফোল্ডার তৈরি</button>
             <input id="fmUploadInput" type="file" style="display:none;" onchange="handleFmUploadSelected(event)" />
-            <button type="button" class="primary" onclick="triggerFmUpload()" data-i18n="fmBtnUpload">⬆️ ফাইল আপলোড</button>
+            <button type="button" id="fmUploadBtn" class="primary" onclick="triggerFmUpload()" data-i18n="fmBtnUpload">⬆️ ফাইল আপলোড</button>
+          </div>
+
+          <div id="fmTransferBanner" class="fm-transfer-card" role="status" aria-live="polite">
+            <div class="fm-transfer-head">
+              <div class="fm-transfer-title-wrap">
+                <span id="fmTransferSpinner" class="fm-spinner" aria-hidden="true"></span>
+                <div style="min-width:0; flex:1;">
+                  <div id="fmTransferTitle" style="font-size:0.9rem; font-weight:700; color:var(--text); white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">Transferring...</div>
+                  <div id="fmTransferSub" style="font-size:0.77rem; color:var(--muted);">0 KB / 0 KB</div>
+                </div>
+              </div>
+              <span id="fmTransferPct" class="pill" style="font-family:monospace; font-weight:700;">0%</span>
+            </div>
+            <div class="fm-progress-track">
+              <div id="fmTransferBar" class="fm-progress-fill"></div>
+            </div>
           </div>
 
           <div id="fmList" class="rec-list"></div>
@@ -1719,7 +1818,7 @@
         <img class="bg" src="/images/droidlink-hero.jpg" alt="DroidLink Host" />
         <div class="scrim"></div>
         <div class="auth-hero-logo">
-          <img src="/images/droidlink-logo.jpg" alt="DroidLink Logo" />
+          <img src="/images/droidlink-icon-192.png" alt="DroidLink Logo" decoding="async" onerror="this.onerror=null;this.src='data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 64 64%27%3E%3Crect x=%273%27 y=%273%27 width=%2758%27 height=%2758%27 rx=%2715%27 fill=%27%23081224%27 stroke=%27%2300e5a3%27 stroke-width=%274%27/%3E%3Cpath d=%27M26 27l4 4 9-9%27 fill=%27none%27 stroke=%27%2300e5a3%27 stroke-width=%274%27 stroke-linecap=%27round%27/%3E%3C/svg%3E';" />
           <div>
             <div style="font-weight:800; font-size:1.05rem; color:#fff;" data-i18n="authHeading">DroidLink ওয়েবসাইট লগইন</div>
             <div style="font-size:0.75rem; color:#cbd5e1;" data-i18n="authSub">জিমেইল ও পাসওয়ার্ড দিয়ে নতুন একাউন্ট করুন অথবা লগইন করুন</div>
@@ -6234,16 +6333,12 @@
           openBtn.onclick = () => openFmFolder(item);
           actions.appendChild(openBtn);
         } else {
-          const dlLink = document.createElement('a');
-          const dlUrl = withToken(`/api/files/download?treeUri=${encodeURIComponent(fmState.treeUri)}&docId=${encodeURIComponent(item.docId)}`);
-          dlLink.href = dlUrl;
-          dlLink.download = item.name || 'download';
           const dlBtn = document.createElement('button');
           dlBtn.type = 'button';
           dlBtn.className = 'cyan-btn';
           dlBtn.textContent = lang === 'bn' ? '⬇️ ডাউনলোড' : '⬇️ Download';
-          dlLink.appendChild(dlBtn);
-          actions.appendChild(dlLink);
+          dlBtn.onclick = () => downloadFmFile(item, dlBtn, card);
+          actions.appendChild(dlBtn);
         }
 
         if (fmState.writable) {
@@ -6260,6 +6355,203 @@
         card.appendChild(head);
         container.appendChild(card);
       });
+    }
+
+    let fmTransferHideTimer = null;
+    let fmActiveCardProgress = null;
+
+    function setFmButtonSpinner(btn, busy, busyText, idleText) {
+      if (!btn) return;
+      btn.disabled = !!busy;
+      btn.textContent = '';
+      if (busy) {
+        const sp = document.createElement('span');
+        sp.className = 'fm-btn-spinner';
+        sp.setAttribute('aria-hidden', 'true');
+        btn.appendChild(sp);
+        btn.appendChild(document.createTextNode(busyText));
+      } else {
+        btn.textContent = idleText;
+      }
+    }
+
+    function startFmTransfer(mode, fileName, totalBytes, cardEl) {
+      if (fmTransferHideTimer) {
+        clearTimeout(fmTransferHideTimer);
+        fmTransferHideTimer = null;
+      }
+      if (fmActiveCardProgress && fmActiveCardProgress.parentNode) {
+        fmActiveCardProgress.remove();
+      }
+      fmActiveCardProgress = null;
+
+      const banner = document.getElementById('fmTransferBanner');
+      const titleEl = document.getElementById('fmTransferTitle');
+      const subEl = document.getElementById('fmTransferSub');
+      const pctEl = document.getElementById('fmTransferPct');
+      const barEl = document.getElementById('fmTransferBar');
+
+      if (banner) {
+        banner.className = `fm-transfer-card visible ${mode === 'download' ? 'is-download' : 'is-upload'}`;
+      }
+      if (titleEl) {
+        const prefix = mode === 'download'
+          ? (lang === 'bn' ? '⬇️ ডাউনলোড হচ্ছে' : '⬇️ Downloading')
+          : (lang === 'bn' ? '⬆️ আপলোড হচ্ছে' : '⬆️ Uploading');
+        titleEl.textContent = `${prefix}: ${fileName}`;
+      }
+      if (subEl) {
+        subEl.textContent = totalBytes > 0
+          ? `0 B / ${formatBytesSize(totalBytes)}`
+          : (lang === 'bn' ? 'শুরু হচ্ছে...' : 'Starting...');
+      }
+      if (pctEl) pctEl.textContent = '0%';
+      if (barEl) {
+        barEl.classList.remove('indeterminate');
+        barEl.style.width = '4%';
+      }
+
+      if (cardEl) {
+        const wrap = document.createElement('div');
+        wrap.className = 'fm-inline-progress';
+        const track = document.createElement('div');
+        track.className = 'fm-progress-track';
+        track.style.height = '6px';
+        const fill = document.createElement('div');
+        fill.className = 'fm-progress-fill';
+        fill.style.width = '4%';
+        track.appendChild(fill);
+        wrap.appendChild(track);
+        cardEl.appendChild(wrap);
+        fmActiveCardProgress = wrap;
+      }
+    }
+
+    function updateFmTransfer(percent, detailText, indeterminate = false) {
+      const pct = Math.max(0, Math.min(100, Math.round(percent)));
+      const subEl = document.getElementById('fmTransferSub');
+      const pctEl = document.getElementById('fmTransferPct');
+      const barEl = document.getElementById('fmTransferBar');
+      if (subEl && detailText) subEl.textContent = detailText;
+      if (pctEl) pctEl.textContent = indeterminate ? '...' : `${pct}%`;
+      if (barEl) {
+        if (indeterminate) {
+          barEl.classList.add('indeterminate');
+        } else {
+          barEl.classList.remove('indeterminate');
+          barEl.style.width = `${Math.max(4, pct)}%`;
+        }
+      }
+      if (fmActiveCardProgress) {
+        const inlineFill = fmActiveCardProgress.querySelector('.fm-progress-fill');
+        if (inlineFill) {
+          if (indeterminate) {
+            inlineFill.classList.add('indeterminate');
+          } else {
+            inlineFill.classList.remove('indeterminate');
+            inlineFill.style.width = `${Math.max(4, pct)}%`;
+          }
+        }
+      }
+    }
+
+    function finishFmTransfer(ok, statusMsg) {
+      const banner = document.getElementById('fmTransferBanner');
+      const subEl = document.getElementById('fmTransferSub');
+      const pctEl = document.getElementById('fmTransferPct');
+      const barEl = document.getElementById('fmTransferBar');
+      if (banner) {
+        banner.classList.remove('is-done', 'is-error');
+        banner.classList.add(ok ? 'is-done' : 'is-error');
+      }
+      if (barEl) {
+        barEl.classList.remove('indeterminate');
+        barEl.style.width = ok ? '100%' : '100%';
+      }
+      if (pctEl) pctEl.textContent = ok ? '100%' : 'ERR';
+      if (subEl && statusMsg) subEl.textContent = statusMsg;
+      if (fmActiveCardProgress) {
+        const inlineFill = fmActiveCardProgress.querySelector('.fm-progress-fill');
+        if (inlineFill) {
+          inlineFill.classList.remove('indeterminate');
+          inlineFill.style.width = '100%';
+        }
+      }
+      fmTransferHideTimer = setTimeout(() => {
+        if (banner) banner.className = 'fm-transfer-card';
+        if (fmActiveCardProgress && fmActiveCardProgress.parentNode) {
+          fmActiveCardProgress.remove();
+        }
+        fmActiveCardProgress = null;
+      }, ok ? 1800 : 2800);
+    }
+
+    async function downloadFmFile(item, btnEl, cardEl) {
+      if (!item || item.isDir) return;
+      const idleLabel = lang === 'bn' ? '⬇️ ডাউনলোড' : '⬇️ Download';
+      const busyLabel = lang === 'bn' ? 'ডাউনলোড...' : 'Downloading...';
+      setFmButtonSpinner(btnEl, true, busyLabel, idleLabel);
+      const totalHint = Number(item.sizeBytes || 0);
+      startFmTransfer('download', item.name || 'file', totalHint, cardEl);
+      try {
+        const url = withToken(`/api/files/download?treeUri=${encodeURIComponent(fmState.treeUri)}&docId=${encodeURIComponent(item.docId)}`);
+        const res = await fetch(url, {
+          method: 'GET',
+          credentials: 'same-origin',
+          headers: authHeaders()
+        });
+        if (res.status === 401) {
+          redirectToLogin({ expired: true });
+          throw new Error('Authentication required');
+        }
+        if (!res.ok) {
+          const errJson = await res.json().catch(() => ({}));
+          throw new Error(errJson.error || `HTTP ${res.status}`);
+        }
+        const headerLen = Number(res.headers.get('content-length') || 0);
+        const total = headerLen > 0 ? headerLen : totalHint;
+        let blob;
+        if (res.body && typeof res.body.getReader === 'function') {
+          const reader = res.body.getReader();
+          const chunks = [];
+          let received = 0;
+          while (true) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            if (value) {
+              chunks.push(value);
+              received += value.byteLength;
+              if (total > 0) {
+                const pct = Math.min(99, (received / total) * 100);
+                updateFmTransfer(pct, `${formatBytesSize(received)} / ${formatBytesSize(total)}`, false);
+              } else {
+                updateFmTransfer(55, `${formatBytesSize(received)}`, true);
+              }
+            }
+          }
+          blob = new Blob(chunks, { type: item.mimeType || 'application/octet-stream' });
+        } else {
+          updateFmTransfer(50, lang === 'bn' ? 'ফাইল সংগ্রহ হচ্ছে...' : 'Receiving file...', true);
+          blob = await res.blob();
+        }
+        const dlObjUrl = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = dlObjUrl;
+        a.download = item.name || 'download.bin';
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(dlObjUrl), 5000);
+        const doneMsg = lang === 'bn' ? `ডাউনলোড সম্পন্ন (${formatBytesSize(blob.size)})` : `Downloaded (${formatBytesSize(blob.size)})`;
+        finishFmTransfer(true, doneMsg);
+        showToast(lang === 'bn' ? `ডাউনলোড সম্পন্ন: ${a.download}` : `Downloaded ${a.download}`);
+      } catch (err) {
+        const msg = err?.message || (lang === 'bn' ? 'ডাউনলোড ব্যর্থ হয়েছে' : 'Download failed');
+        finishFmTransfer(false, msg);
+        showToast(msg);
+      } finally {
+        setFmButtonSpinner(btnEl, false, busyLabel, idleLabel);
+      }
     }
 
     async function createFmFolder() {
@@ -6311,6 +6603,40 @@
       return btoa(binary);
     }
 
+    function uploadJsonWithProgress(url, bodyObj, onProgress) {
+      return new Promise((resolve, reject) => {
+        const xhr = new XMLHttpRequest();
+        xhr.open('POST', url, true);
+        xhr.withCredentials = true;
+        const hdrs = authHeaders();
+        Object.keys(hdrs).forEach((k) => {
+          try { xhr.setRequestHeader(k, hdrs[k]); } catch (_e) {}
+        });
+        xhr.upload.onprogress = (ev) => {
+          if (typeof onProgress === 'function' && ev.lengthComputable && ev.total > 0) {
+            onProgress(ev.loaded, ev.total);
+          }
+        };
+        xhr.onload = () => {
+          let data = {};
+          try { data = JSON.parse(xhr.responseText || '{}'); } catch (_e) {}
+          if (xhr.status === 401) {
+            redirectToLogin({ expired: true });
+            reject(new Error('Authentication required'));
+            return;
+          }
+          if (xhr.status < 200 || xhr.status >= 300 || data.ok === false) {
+            reject(new Error(data.error || `HTTP ${xhr.status}`));
+            return;
+          }
+          resolve(data);
+        };
+        xhr.onerror = () => reject(new Error('Network error during upload'));
+        xhr.onabort = () => reject(new Error('Upload cancelled'));
+        xhr.send(JSON.stringify(bodyObj));
+      });
+    }
+
     async function handleFmUploadSelected(event) {
       const file = event?.target?.files?.[0];
       if (!file) return;
@@ -6318,31 +6644,41 @@
         showToast(lang === 'bn' ? 'সর্বোচ্চ ৪ MB ফাইল আপলোড করা যাবে' : 'Max upload size is 4 MB');
         return;
       }
-      showToast(lang === 'bn' ? `আপলোড হচ্ছে: ${file.name}...` : `Uploading ${file.name}...`);
+      const uploadBtn = document.getElementById('fmUploadBtn');
+      const idleLabel = lang === 'bn' ? '⬆️ ফাইল আপলোড' : '⬆️ Upload File';
+      const busyLabel = lang === 'bn' ? 'আপলোড হচ্ছে...' : 'Uploading...';
+      setFmButtonSpinner(uploadBtn, true, busyLabel, idleLabel);
+      startFmTransfer('upload', file.name, file.size, null);
+      updateFmTransfer(8, lang === 'bn' ? `ফাইল প্রস্তুত হচ্ছে (${formatBytesSize(file.size)})...` : `Preparing (${formatBytesSize(file.size)})...`, false);
       try {
         const buf = await file.arrayBuffer();
         const b64 = arrayBufferToBase64(buf);
-        const res = await fetch('/api/files/upload', {
-          method: 'POST',
-          credentials: 'same-origin',
-          headers: authHeaders(),
-          body: JSON.stringify({
-            treeUri: fmState.treeUri,
-            docId: fmState.docId,
-            name: file.name,
-            mimeType: file.type || 'application/octet-stream',
-            dataBase64: b64
-          })
+        updateFmTransfer(18, `0 B / ${formatBytesSize(file.size)}`, false);
+        const data = await uploadJsonWithProgress('/api/files/upload', {
+          treeUri: fmState.treeUri,
+          docId: fmState.docId,
+          name: file.name,
+          mimeType: file.type || 'application/octet-stream',
+          dataBase64: b64
+        }, (loaded, total) => {
+          const pct = 18 + (loaded / total) * 76;
+          const approxFileBytes = Math.min(file.size, Math.round((loaded / total) * file.size));
+          updateFmTransfer(
+            pct,
+            `${formatBytesSize(approxFileBytes)} / ${formatBytesSize(file.size)}`,
+            false
+          );
         });
-        const data = await res.json().catch(() => ({}));
-        if (!res.ok) {
-          showToast(data.error || 'Upload failed');
-          return;
-        }
+        updateFmTransfer(98, lang === 'bn' ? 'ফোনে সেভ হচ্ছে...' : 'Saving on phone...', false);
+        finishFmTransfer(true, data.message || (lang === 'bn' ? 'আপলোড সম্পন্ন হয়েছে' : `Uploaded ${file.name}`));
         showToast(data.message || `Uploaded ${file.name}`);
         await loadFileDirectory(fmState.treeUri, fmState.docId, false);
-      } catch (_e) {
-        showToast(lang === 'bn' ? 'ফাইল আপলোড ব্যর্থ হয়েছে' : 'Upload failed');
+      } catch (err) {
+        const msg = err?.message || (lang === 'bn' ? 'ফাইল আপলোড ব্যর্থ হয়েছে' : 'Upload failed');
+        finishFmTransfer(false, msg);
+        showToast(msg);
+      } finally {
+        setFmButtonSpinner(uploadBtn, false, busyLabel, idleLabel);
       }
     }
 
