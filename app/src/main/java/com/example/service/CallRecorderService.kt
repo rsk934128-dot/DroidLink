@@ -15,15 +15,19 @@ import com.example.data.model.CallMode
 import com.example.data.model.CallRecordingEntity
 import com.example.data.model.SyncStatus
 import android.util.Log
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -113,6 +117,7 @@ class CallRecorderService : Service() {
     private var recorder: MediaRecorder? = null
     private var timerJob: Job? = null
     private var activeEntityId: Long = -1L
+    private var insertDeferred: CompletableDeferred<Long>? = null
     private var activeFile: File? = null
     private var startTimeMs: Long = 0L
     private var currentMode: CallMode = CallMode.MANUAL_AUDIO
@@ -257,8 +262,8 @@ class CallRecorderService : Service() {
                 setAudioSource(audioSource)
                 setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
                 setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
-                setAudioEncodingBitRate(96_000)
-                setAudioSamplingRate(44_100)
+                setAudioEncodingBitRate(48_000)
+                setAudioSamplingRate(32_000)
                 setOutputFile(file.absolutePath)
                 prepare()
                 start()
@@ -272,8 +277,8 @@ class CallRecorderService : Service() {
                     setAudioSource(MediaRecorder.AudioSource.MIC)
                     setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
                     setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
-                    setAudioEncodingBitRate(96_000)
-                    setAudioSamplingRate(44_100)
+                    setAudioEncodingBitRate(48_000)
+                    setAudioSamplingRate(32_000)
                     setOutputFile(file.absolutePath)
                     prepare()
                     start()
@@ -310,27 +315,34 @@ class CallRecorderService : Service() {
             .filter { it.isNotBlank() }
             .joinToString(", ")
 
+        val deferred = CompletableDeferred<Long>()
+        insertDeferred = deferred
+
         serviceScope.launch {
-            val id = repo.insertRecording(
-                CallRecordingEntity(
-                    title = title,
-                    phoneNumber = phoneNumber,
-                    callMode = mode.name,
-                    filePath = file.absolutePath,
-                    durationMs = 0L,
-                    fileSizeBytes = 0L,
-                    createdAt = timestamp,
-                    syncStatus = SyncStatus.RECORDING.name,
-                    localPhoneNumber = initialSimSummary,
-                    gpsLat = initialLat,
-                    gpsLon = initialLon,
-                    gpsAccuracyMeters = initialBus.gpsAccuracyMeters,
-                    gpsProvider = initialProvider,
-                    locationLabel = initialLocLabel,
-                    capturedAtLocationMs = if (initialLat != null) timestamp else 0L
+            val id = runCatching {
+                repo.insertRecording(
+                    CallRecordingEntity(
+                        title = title,
+                        phoneNumber = phoneNumber,
+                        callMode = mode.name,
+                        filePath = file.absolutePath,
+                        durationMs = 0L,
+                        fileSizeBytes = 0L,
+                        createdAt = timestamp,
+                        syncStatus = SyncStatus.RECORDING.name,
+                        localPhoneNumber = initialSimSummary,
+                        gpsLat = initialLat,
+                        gpsLon = initialLon,
+                        gpsAccuracyMeters = initialBus.gpsAccuracyMeters,
+                        gpsProvider = initialProvider,
+                        locationLabel = initialLocLabel,
+                        capturedAtLocationMs = if (initialLat != null) timestamp else 0L
+                    )
                 )
-            )
+            }.getOrElse { -1L }
             activeEntityId = id
+            deferred.complete(id)
+            if (id <= 0L) return@launch
 
             val snap = DeviceTelemetryHelper.captureCallLocationSnapshot(this@CallRecorderService)
             repo.getRecordingById(id)?.let { current ->
@@ -370,8 +382,10 @@ class CallRecorderService : Service() {
         recorder = null
         val durationMs = (System.currentTimeMillis() - startTimeMs).coerceAtLeast(1000L)
         val file = activeFile
-        val entityId = activeEntityId
+        val deferred = insertDeferred
+        val fallbackId = activeEntityId
         activeEntityId = -1L
+        insertDeferred = null
 
         runCatching {
             rec?.stop()
@@ -390,32 +404,49 @@ class CallRecorderService : Service() {
             return
         }
         serviceScope.launch {
-            if (entityId > 0L) {
-                val existing = repo.getRecordingById(entityId)
-                if (existing != null) {
-                    val snap = DeviceTelemetryHelper.captureCallLocationSnapshot(this@CallRecorderService)
-                    val shouldReplaceCoords = existing.gpsLat == null ||
-                        (snap.gpsLat != null && (existing.gpsProvider == "ip" || snap.gpsProvider != "ip"))
-                    val size = file?.takeIf { it.exists() }?.length() ?: 0L
-                    val updated = existing.copy(
-                        durationMs = durationMs,
-                        fileSizeBytes = size,
-                        syncStatus = SyncStatus.PENDING.name,
-                        localPhoneNumber = existing.localPhoneNumber.ifBlank { snap.localPhoneNumber },
-                        gpsLat = if (shouldReplaceCoords) (snap.gpsLat ?: existing.gpsLat) else existing.gpsLat,
-                        gpsLon = if (shouldReplaceCoords) (snap.gpsLon ?: existing.gpsLon) else existing.gpsLon,
-                        gpsAccuracyMeters = if (shouldReplaceCoords) (snap.gpsAccuracyMeters ?: existing.gpsAccuracyMeters) else existing.gpsAccuracyMeters,
-                        gpsProvider = if (shouldReplaceCoords) snap.gpsProvider.ifBlank { existing.gpsProvider } else existing.gpsProvider,
-                        locationLabel = if (shouldReplaceCoords) snap.locationLabel.ifBlank { existing.locationLabel } else existing.locationLabel.ifBlank { snap.locationLabel },
-                        capturedAtLocationMs = if (shouldReplaceCoords && snap.gpsLat != null) snap.capturedAtMs else existing.capturedAtLocationMs
-                    )
-                    repo.updateRecording(updated)
+            withContext(NonCancellable) {
+                val entityId = if (fallbackId > 0L) {
+                    fallbackId
+                } else {
+                    withTimeoutOrNull(3000L) { deferred?.await() } ?: -1L
+                }
+                if (entityId > 0L) {
+                    val existing = repo.getRecordingById(entityId)
+                    if (existing != null) {
+                        val snap = DeviceTelemetryHelper.captureCallLocationSnapshot(this@CallRecorderService)
+                        val shouldReplaceCoords = existing.gpsLat == null ||
+                            (snap.gpsLat != null && (existing.gpsProvider == "ip" || snap.gpsProvider != "ip"))
+                        val size = file?.takeIf { it.exists() }?.length() ?: 0L
+                        val hasAudio = size > 0L
+                        val online = repo.syncManager.isNetworkAvailable()
+                        val updated = existing.copy(
+                            durationMs = durationMs,
+                            fileSizeBytes = size,
+                            syncStatus = if (hasAudio) SyncStatus.PENDING.name else SyncStatus.FAILED.name,
+                            errorMessage = when {
+                                !hasAudio -> "Audio file missing or empty"
+                                !online -> "Offline — queued for automatic upload"
+                                else -> null
+                            },
+                            localPhoneNumber = existing.localPhoneNumber.ifBlank { snap.localPhoneNumber },
+                            gpsLat = if (shouldReplaceCoords) (snap.gpsLat ?: existing.gpsLat) else existing.gpsLat,
+                            gpsLon = if (shouldReplaceCoords) (snap.gpsLon ?: existing.gpsLon) else existing.gpsLon,
+                            gpsAccuracyMeters = if (shouldReplaceCoords) (snap.gpsAccuracyMeters ?: existing.gpsAccuracyMeters) else existing.gpsAccuracyMeters,
+                            gpsProvider = if (shouldReplaceCoords) snap.gpsProvider.ifBlank { existing.gpsProvider } else existing.gpsProvider,
+                            locationLabel = if (shouldReplaceCoords) snap.locationLabel.ifBlank { existing.locationLabel } else existing.locationLabel.ifBlank { snap.locationLabel },
+                            capturedAtLocationMs = if (shouldReplaceCoords && snap.gpsLat != null) snap.capturedAtMs else existing.capturedAtLocationMs
+                        )
+                        repo.updateRecording(updated)
 
-                    val settings = repo.getSettings()
-                    if (settings.autoUploadAfterCall &&
-                        (settings.websiteUploadUrl.isNotBlank() || settings.vercelRelayUrl.isNotBlank())
-                    ) {
-                        repo.uploadRecordingNow(entityId)
+                        if (hasAudio) {
+                            val settings = repo.getSettings()
+                            if (settings.autoUploadAfterCall &&
+                                (settings.websiteUploadUrl.isNotBlank() || settings.vercelRelayUrl.isNotBlank())
+                            ) {
+                                repo.uploadRecordingNow(entityId)
+                            }
+                            com.example.data.remote.VercelRelayClient.wakeActiveRelay()
+                        }
                     }
                 }
             }

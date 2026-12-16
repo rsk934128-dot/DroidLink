@@ -1,4 +1,4 @@
-const CACHE_NAME = 'droidlink-pwa-v3';
+const CACHE_NAME = 'droidlink-pwa-v4';
 const STATIC_ASSETS = [
   '/',
   '/manifest.webmanifest',
@@ -8,7 +8,8 @@ const STATIC_ASSETS = [
   '/images/favicon-48x48.png',
   '/images/droidlink-icon-192.png',
   '/images/droidlink-apple-touch-icon.png',
-  '/images/og-preview.jpg'
+  '/images/og-preview.jpg',
+  '/vendor/battery-recharts.min.js'
 ];
 
 self.addEventListener('install', (event) => {
@@ -57,6 +58,7 @@ self.addEventListener('fetch', (event) => {
   if (
     url.pathname.startsWith('/images/') ||
     url.pathname.startsWith('/icons/') ||
+    url.pathname.startsWith('/vendor/') ||
     url.pathname === '/manifest.webmanifest' ||
     url.pathname === '/favicon.ico' ||
     url.pathname.startsWith('/apple-touch-icon')

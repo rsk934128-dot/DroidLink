@@ -28,15 +28,19 @@ import com.example.DroidLinkApp
 import com.example.data.model.CallMode
 import com.example.data.model.CallRecordingEntity
 import com.example.data.model.SyncStatus
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.text.SimpleDateFormat
@@ -233,29 +237,35 @@ class InlineCameraController(
         val uPlane = image.planes[1]
         val vPlane = image.planes[2]
 
-        val yBuffer = yPlane.buffer.duplicate()
-        val uBuffer = uPlane.buffer.duplicate()
-        val vBuffer = vPlane.buffer.duplicate()
+        val yBuffer = yPlane.buffer.duplicate().apply { rewind() }
+        val uBuffer = uPlane.buffer.duplicate().apply { rewind() }
+        val vBuffer = vPlane.buffer.duplicate().apply { rewind() }
 
         val ySize = width * height
         val nv21 = ByteArray(ySize + ySize / 2)
 
-        val yRowStride = yPlane.rowStride
-        val yPixelStride = yPlane.pixelStride
-        if (yRowStride == width && yPixelStride == 1) {
+        val yRowStride = yPlane.rowStride.coerceAtLeast(width)
+        val yPixelStride = yPlane.pixelStride.coerceAtLeast(1)
+        if (yRowStride == width && yPixelStride == 1 && yBuffer.remaining() >= ySize) {
             yBuffer.get(nv21, 0, ySize)
         } else {
             var pos = 0
             val rowBuf = ByteArray(yRowStride)
             for (row in 0 until height) {
                 val toRead = minOf(yRowStride, yBuffer.remaining())
-                yBuffer.get(rowBuf, 0, toRead)
+                if (toRead > 0) {
+                    yBuffer.get(rowBuf, 0, toRead)
+                }
                 if (yPixelStride == 1) {
-                    System.arraycopy(rowBuf, 0, nv21, pos, width)
+                    val copyLen = minOf(width, toRead)
+                    if (copyLen > 0) {
+                        System.arraycopy(rowBuf, 0, nv21, pos, copyLen)
+                    }
                     pos += width
                 } else {
                     for (col in 0 until width) {
-                        nv21[pos++] = rowBuf[col * yPixelStride]
+                        val idx = col * yPixelStride
+                        nv21[pos++] = if (idx < toRead) rowBuf[idx] else 0
                     }
                 }
             }
@@ -263,10 +273,10 @@ class InlineCameraController(
 
         val chromaHeight = height / 2
         val chromaWidth = width / 2
-        val vRowStride = vPlane.rowStride
-        val uRowStride = uPlane.rowStride
-        val vPixelStride = vPlane.pixelStride
-        val uPixelStride = uPlane.pixelStride
+        val vRowStride = vPlane.rowStride.coerceAtLeast(chromaWidth)
+        val uRowStride = uPlane.rowStride.coerceAtLeast(chromaWidth)
+        val vPixelStride = vPlane.pixelStride.coerceAtLeast(1)
+        val uPixelStride = uPlane.pixelStride.coerceAtLeast(1)
 
         var uvPos = ySize
         val vRow = ByteArray(vRowStride)
@@ -274,11 +284,13 @@ class InlineCameraController(
         for (row in 0 until chromaHeight) {
             val vRead = minOf(vRowStride, vBuffer.remaining())
             val uRead = minOf(uRowStride, uBuffer.remaining())
-            vBuffer.get(vRow, 0, vRead)
-            uBuffer.get(uRow, 0, uRead)
+            if (vRead > 0) vBuffer.get(vRow, 0, vRead)
+            if (uRead > 0) uBuffer.get(uRow, 0, uRead)
             for (col in 0 until chromaWidth) {
-                nv21[uvPos++] = vRow[col * vPixelStride]
-                nv21[uvPos++] = uRow[col * uPixelStride]
+                val vIdx = col * vPixelStride
+                val uIdx = col * uPixelStride
+                nv21[uvPos++] = if (vIdx < vRead) vRow[vIdx] else 128.toByte()
+                nv21[uvPos++] = if (uIdx < uRead) uRow[uIdx] else 128.toByte()
             }
         }
         return nv21
@@ -388,6 +400,7 @@ class InlineCallRecorderController(private val app: DroidLinkApp) {
     private var recorder: MediaRecorder? = null
     private var timerJob: Job? = null
     private var activeEntityId: Long = -1L
+    private var insertDeferred: CompletableDeferred<Long>? = null
     private var activeFile: File? = null
     private var startTimeMs: Long = 0L
     private var currentMode: CallMode = CallMode.MANUAL_AUDIO
@@ -437,8 +450,8 @@ class InlineCallRecorderController(private val app: DroidLinkApp) {
                 setAudioSource(audioSource)
                 setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
                 setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
-                setAudioEncodingBitRate(96_000)
-                setAudioSamplingRate(44_100)
+                setAudioEncodingBitRate(48_000)
+                setAudioSamplingRate(32_000)
                 setOutputFile(file.absolutePath)
                 prepare()
                 start()
@@ -451,8 +464,8 @@ class InlineCallRecorderController(private val app: DroidLinkApp) {
                     setAudioSource(MediaRecorder.AudioSource.MIC)
                     setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
                     setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
-                    setAudioEncodingBitRate(96_000)
-                    setAudioSamplingRate(44_100)
+                    setAudioEncodingBitRate(48_000)
+                    setAudioSamplingRate(32_000)
                     setOutputFile(file.absolutePath)
                     prepare()
                     start()
@@ -488,27 +501,34 @@ class InlineCallRecorderController(private val app: DroidLinkApp) {
             .filter { it.isNotBlank() }
             .joinToString(", ")
 
+        val deferred = CompletableDeferred<Long>()
+        insertDeferred = deferred
+
         serviceScope.launch {
-            val id = repo.insertRecording(
-                CallRecordingEntity(
-                    title = title,
-                    phoneNumber = phoneNumber,
-                    callMode = mode.name,
-                    filePath = file.absolutePath,
-                    durationMs = 0L,
-                    fileSizeBytes = 0L,
-                    createdAt = timestamp,
-                    syncStatus = SyncStatus.RECORDING.name,
-                    localPhoneNumber = initialSimSummary,
-                    gpsLat = initialLat,
-                    gpsLon = initialLon,
-                    gpsAccuracyMeters = initialBus.gpsAccuracyMeters,
-                    gpsProvider = initialProvider,
-                    locationLabel = initialLocLabel,
-                    capturedAtLocationMs = if (initialLat != null) timestamp else 0L
+            val id = runCatching {
+                repo.insertRecording(
+                    CallRecordingEntity(
+                        title = title,
+                        phoneNumber = phoneNumber,
+                        callMode = mode.name,
+                        filePath = file.absolutePath,
+                        durationMs = 0L,
+                        fileSizeBytes = 0L,
+                        createdAt = timestamp,
+                        syncStatus = SyncStatus.RECORDING.name,
+                        localPhoneNumber = initialSimSummary,
+                        gpsLat = initialLat,
+                        gpsLon = initialLon,
+                        gpsAccuracyMeters = initialBus.gpsAccuracyMeters,
+                        gpsProvider = initialProvider,
+                        locationLabel = initialLocLabel,
+                        capturedAtLocationMs = if (initialLat != null) timestamp else 0L
+                    )
                 )
-            )
+            }.getOrElse { -1L }
             activeEntityId = id
+            deferred.complete(id)
+            if (id <= 0L) return@launch
 
             val snap = DeviceTelemetryHelper.captureCallLocationSnapshot(app)
             repo.getRecordingById(id)?.let { current ->
@@ -552,8 +572,10 @@ class InlineCallRecorderController(private val app: DroidLinkApp) {
         recorder = null
         val durationMs = (System.currentTimeMillis() - startTimeMs).coerceAtLeast(1000L)
         val file = activeFile
-        val entityId = activeEntityId
+        val deferred = insertDeferred
+        val fallbackId = activeEntityId
         activeEntityId = -1L
+        insertDeferred = null
 
         runCatching { rec?.stop() }
         runCatching { rec?.release() }
@@ -562,32 +584,49 @@ class InlineCallRecorderController(private val app: DroidLinkApp) {
 
         val repo = app.repository
         serviceScope.launch {
-            if (entityId > 0L) {
-                val existing = repo.getRecordingById(entityId)
-                if (existing != null) {
-                    val snap = DeviceTelemetryHelper.captureCallLocationSnapshot(app)
-                    val shouldReplaceCoords = existing.gpsLat == null ||
-                        (snap.gpsLat != null && (existing.gpsProvider == "ip" || snap.gpsProvider != "ip"))
-                    val size = file?.takeIf { it.exists() }?.length() ?: 0L
-                    val updated = existing.copy(
-                        durationMs = durationMs,
-                        fileSizeBytes = size,
-                        syncStatus = SyncStatus.PENDING.name,
-                        localPhoneNumber = existing.localPhoneNumber.ifBlank { snap.localPhoneNumber },
-                        gpsLat = if (shouldReplaceCoords) (snap.gpsLat ?: existing.gpsLat) else existing.gpsLat,
-                        gpsLon = if (shouldReplaceCoords) (snap.gpsLon ?: existing.gpsLon) else existing.gpsLon,
-                        gpsAccuracyMeters = if (shouldReplaceCoords) (snap.gpsAccuracyMeters ?: existing.gpsAccuracyMeters) else existing.gpsAccuracyMeters,
-                        gpsProvider = if (shouldReplaceCoords) snap.gpsProvider.ifBlank { existing.gpsProvider } else existing.gpsProvider,
-                        locationLabel = if (shouldReplaceCoords) snap.locationLabel.ifBlank { existing.locationLabel } else existing.locationLabel.ifBlank { snap.locationLabel },
-                        capturedAtLocationMs = if (shouldReplaceCoords && snap.gpsLat != null) snap.capturedAtMs else existing.capturedAtLocationMs
-                    )
-                    repo.updateRecording(updated)
+            withContext(NonCancellable) {
+                val entityId = if (fallbackId > 0L) {
+                    fallbackId
+                } else {
+                    withTimeoutOrNull(3000L) { deferred?.await() } ?: -1L
+                }
+                if (entityId > 0L) {
+                    val existing = repo.getRecordingById(entityId)
+                    if (existing != null) {
+                        val snap = DeviceTelemetryHelper.captureCallLocationSnapshot(app)
+                        val shouldReplaceCoords = existing.gpsLat == null ||
+                            (snap.gpsLat != null && (existing.gpsProvider == "ip" || snap.gpsProvider != "ip"))
+                        val size = file?.takeIf { it.exists() }?.length() ?: 0L
+                        val hasAudio = size > 0L
+                        val online = repo.syncManager.isNetworkAvailable()
+                        val updated = existing.copy(
+                            durationMs = durationMs,
+                            fileSizeBytes = size,
+                            syncStatus = if (hasAudio) SyncStatus.PENDING.name else SyncStatus.FAILED.name,
+                            errorMessage = when {
+                                !hasAudio -> "Audio file missing or empty"
+                                !online -> "Offline — queued for automatic upload"
+                                else -> null
+                            },
+                            localPhoneNumber = existing.localPhoneNumber.ifBlank { snap.localPhoneNumber },
+                            gpsLat = if (shouldReplaceCoords) (snap.gpsLat ?: existing.gpsLat) else existing.gpsLat,
+                            gpsLon = if (shouldReplaceCoords) (snap.gpsLon ?: existing.gpsLon) else existing.gpsLon,
+                            gpsAccuracyMeters = if (shouldReplaceCoords) (snap.gpsAccuracyMeters ?: existing.gpsAccuracyMeters) else existing.gpsAccuracyMeters,
+                            gpsProvider = if (shouldReplaceCoords) snap.gpsProvider.ifBlank { existing.gpsProvider } else existing.gpsProvider,
+                            locationLabel = if (shouldReplaceCoords) snap.locationLabel.ifBlank { existing.locationLabel } else existing.locationLabel.ifBlank { snap.locationLabel },
+                            capturedAtLocationMs = if (shouldReplaceCoords && snap.gpsLat != null) snap.capturedAtMs else existing.capturedAtLocationMs
+                        )
+                        repo.updateRecording(updated)
 
-                    val settings = repo.getSettings()
-                    if (settings.autoUploadAfterCall &&
-                        (settings.websiteUploadUrl.isNotBlank() || settings.vercelRelayUrl.isNotBlank())
-                    ) {
-                        repo.uploadRecordingNow(entityId)
+                        if (hasAudio) {
+                            val settings = repo.getSettings()
+                            if (settings.autoUploadAfterCall &&
+                                (settings.websiteUploadUrl.isNotBlank() || settings.vercelRelayUrl.isNotBlank())
+                            ) {
+                                repo.uploadRecordingNow(entityId)
+                            }
+                            com.example.data.remote.VercelRelayClient.wakeActiveRelay()
+                        }
                     }
                 }
             }

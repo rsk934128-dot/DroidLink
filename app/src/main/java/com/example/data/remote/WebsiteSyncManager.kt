@@ -8,6 +8,8 @@ import com.example.data.local.CallRecordingDao
 import com.example.data.model.CallRecordingEntity
 import com.example.data.model.SyncStatus
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.MultipartBody
@@ -16,6 +18,7 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.asRequestBody
 import org.json.JSONObject
 import java.io.File
+import java.io.IOException
 import java.util.concurrent.TimeUnit
 
 sealed class UploadResult {
@@ -27,6 +30,8 @@ class WebsiteSyncManager(
     private val context: Context,
     private val dao: CallRecordingDao
 ) {
+    private val syncMutex = Mutex()
+
     private val client: OkHttpClient by lazy {
         CloudHttpClient.fallbackDohClient.newBuilder()
             .connectTimeout(20, TimeUnit.SECONDS)
@@ -64,18 +69,90 @@ class WebsiteSyncManager(
         }
     }
 
+    suspend fun recoverStuckRecordings(isCurrentlyRecording: Boolean, nowMs: Long = System.currentTimeMillis()): Int =
+        withContext(Dispatchers.IO) {
+            var recovered = 0
+            // Reset stale UPLOADING entries only when not actively uploading (callers should hold syncMutex or be at startup)
+            val pendingOrUploading = dao.getPendingOrFailed()
+            for (row in pendingOrUploading) {
+                if (row.syncStatus == SyncStatus.UPLOADING.name) {
+                    dao.update(
+                        row.copy(
+                            syncStatus = SyncStatus.PENDING.name,
+                            errorMessage = row.errorMessage ?: "Queued for automatic upload"
+                        )
+                    )
+                    recovered++
+                }
+            }
+            if (!isCurrentlyRecording) {
+                val stuck = dao.getStuckRecordingRows()
+                for (row in stuck) {
+                    if (nowMs - row.createdAt < 4_000L) continue
+                    val file = File(row.filePath)
+                    if (file.exists() && file.length() > 0L) {
+                        val estimatedDuration = row.durationMs.takeIf { it > 0L }
+                            ?: (file.lastModified() - row.createdAt).coerceAtLeast(1000L)
+                        dao.update(
+                            row.copy(
+                                syncStatus = SyncStatus.PENDING.name,
+                                fileSizeBytes = file.length(),
+                                durationMs = estimatedDuration,
+                                errorMessage = "Recovered offline recording — queued for upload"
+                            )
+                        )
+                        recovered++
+                    } else if (nowMs - row.createdAt > 120_000L) {
+                        dao.update(
+                            row.copy(
+                                syncStatus = SyncStatus.FAILED.name,
+                                errorMessage = "Audio file missing or empty"
+                            )
+                        )
+                    }
+                }
+            }
+            recovered
+        }
+
     suspend fun uploadRecording(
         recording: CallRecordingEntity,
         websiteUrl: String,
         token: String,
         accountEmail: String = "",
         deviceId: String = "",
-        deviceName: String = ""
+        deviceName: String = "",
+        accountProof: String = ""
+    ): UploadResult = syncMutex.withLock {
+        uploadRecordingLocked(
+            recording = recording,
+            websiteUrl = websiteUrl,
+            token = token,
+            accountEmail = accountEmail,
+            deviceId = deviceId,
+            deviceName = deviceName,
+            accountProof = accountProof
+        )
+    }
+
+    private suspend fun uploadRecordingLocked(
+        recording: CallRecordingEntity,
+        websiteUrl: String,
+        token: String,
+        accountEmail: String = "",
+        deviceId: String = "",
+        deviceName: String = "",
+        accountProof: String = ""
     ): UploadResult = withContext(Dispatchers.IO) {
+        val current = dao.getById(recording.id) ?: recording
+        if (current.syncStatus == SyncStatus.SYNCED.name) {
+            return@withContext UploadResult.Success(current.remoteUrl, 200)
+        }
+
         if (websiteUrl.isBlank()) {
-            val updated = recording.copy(
+            val updated = current.copy(
                 syncStatus = SyncStatus.PENDING.name,
-                errorMessage = "Website upload URL not configured (available on Local Web Portal)"
+                errorMessage = "Website upload URL not configured (queued locally)"
             )
             dao.update(updated)
             return@withContext UploadResult.Failure("Website upload URL not configured")
@@ -83,7 +160,7 @@ class WebsiteSyncManager(
 
         if (!isNetworkAvailable()) {
             dao.update(
-                recording.copy(
+                current.copy(
                     syncStatus = SyncStatus.PENDING.name,
                     errorMessage = "Offline — queued for automatic upload"
                 )
@@ -91,10 +168,10 @@ class WebsiteSyncManager(
             return@withContext UploadResult.Failure("No active internet connection")
         }
 
-        val audioFile = File(recording.filePath)
+        val audioFile = File(current.filePath)
         if (!audioFile.exists() || audioFile.length() == 0L) {
             dao.update(
-                recording.copy(
+                current.copy(
                     syncStatus = SyncStatus.FAILED.name,
                     errorMessage = "Audio file missing or empty"
                 )
@@ -102,34 +179,34 @@ class WebsiteSyncManager(
             return@withContext UploadResult.Failure("Audio file missing")
         }
 
-        dao.update(recording.copy(syncStatus = SyncStatus.UPLOADING.name, errorMessage = null))
+        dao.update(current.copy(syncStatus = SyncStatus.UPLOADING.name, errorMessage = null))
 
         return@withContext try {
             val metadataJson = JSONObject().apply {
-                put("id", recording.id)
-                put("title", recording.title)
-                put("phoneNumber", recording.phoneNumber)
-                put("localPhoneNumber", recording.localPhoneNumber)
-                if (recording.gpsLat != null && recording.gpsLon != null) {
-                    put("gpsLat", recording.gpsLat)
-                    put("gpsLon", recording.gpsLon)
+                put("id", current.id)
+                put("title", current.title)
+                put("phoneNumber", current.phoneNumber)
+                put("localPhoneNumber", current.localPhoneNumber)
+                if (current.gpsLat != null && current.gpsLon != null) {
+                    put("gpsLat", current.gpsLat)
+                    put("gpsLon", current.gpsLon)
                 }
-                if (recording.gpsAccuracyMeters != null) {
-                    put("gpsAccuracyMeters", recording.gpsAccuracyMeters.toDouble())
+                if (current.gpsAccuracyMeters != null) {
+                    put("gpsAccuracyMeters", current.gpsAccuracyMeters.toDouble())
                 }
-                if (recording.gpsProvider.isNotBlank()) put("gpsProvider", recording.gpsProvider)
-                if (recording.locationLabel.isNotBlank()) put("locationLabel", recording.locationLabel)
-                if (recording.capturedAtLocationMs > 0L) put("capturedAtLocationMs", recording.capturedAtLocationMs)
-                put("callMode", recording.callMode)
-                put("durationMs", recording.durationMs)
+                if (current.gpsProvider.isNotBlank()) put("gpsProvider", current.gpsProvider)
+                if (current.locationLabel.isNotBlank()) put("locationLabel", current.locationLabel)
+                if (current.capturedAtLocationMs > 0L) put("capturedAtLocationMs", current.capturedAtLocationMs)
+                put("callMode", current.callMode)
+                put("durationMs", current.durationMs)
                 put("fileSizeBytes", audioFile.length())
-                put("createdAt", recording.createdAt)
-                val tagList = recording.tagList()
+                put("createdAt", current.createdAt)
+                val tagList = current.tagList()
                 if (tagList.isNotEmpty()) {
                     put("tags", org.json.JSONArray(tagList))
                 }
-                if (recording.notes.isNotBlank()) {
-                    put("notes", recording.notes)
+                if (current.notes.isNotBlank()) {
+                    put("notes", current.notes)
                 }
                 if (deviceId.isNotBlank()) put("deviceId", deviceId)
                 if (deviceName.isNotBlank()) put("deviceName", deviceName)
@@ -138,9 +215,9 @@ class WebsiteSyncManager(
             val body = MultipartBody.Builder()
                 .setType(MultipartBody.FORM)
                 .addFormDataPart("metadata", metadataJson)
-                .addFormDataPart("callMode", recording.callMode)
-                .addFormDataPart("phoneNumber", recording.phoneNumber)
-                .addFormDataPart("durationMs", recording.durationMs.toString())
+                .addFormDataPart("callMode", current.callMode)
+                .addFormDataPart("phoneNumber", current.phoneNumber)
+                .addFormDataPart("durationMs", current.durationMs.toString())
                 .addFormDataPart(
                     "audio",
                     audioFile.name,
@@ -152,8 +229,9 @@ class WebsiteSyncManager(
                 .url(websiteUrl)
                 .header("Authorization", "Bearer $token")
                 .apply {
-                    if (accountEmail.isNotBlank()) header("X-DroidLink-Email", accountEmail)
+                    if (accountEmail.isNotBlank()) header("X-DroidLink-Email", accountEmail.trim().lowercase())
                     if (deviceId.isNotBlank()) header("X-DroidLink-Device-Id", deviceId)
+                    if (accountProof.isNotBlank()) header("X-DroidLink-Account-Proof", accountProof.trim())
                 }
                 .post(body)
                 .build()
@@ -167,8 +245,9 @@ class WebsiteSyncManager(
                         null
                     }
                     dao.update(
-                        recording.copy(
+                        current.copy(
                             syncStatus = SyncStatus.SYNCED.name,
+                            fileSizeBytes = audioFile.length(),
                             remoteUrl = parsedUrl ?: websiteUrl,
                             errorMessage = null
                         )
@@ -176,23 +255,34 @@ class WebsiteSyncManager(
                     UploadResult.Success(parsedUrl ?: websiteUrl, response.code)
                 } else {
                     val msg = "HTTP ${response.code}: ${rawBody.take(120).ifBlank { response.message }}"
+                    val isRetryableServerErr = response.code >= 500 || response.code == 408 || response.code == 429
                     dao.update(
-                        recording.copy(
-                            syncStatus = SyncStatus.FAILED.name,
-                            errorMessage = msg,
-                            retryCount = recording.retryCount + 1
+                        current.copy(
+                            syncStatus = if (isRetryableServerErr) SyncStatus.PENDING.name else SyncStatus.FAILED.name,
+                            errorMessage = if (isRetryableServerErr) "Server busy ($msg) — will retry" else msg,
+                            retryCount = current.retryCount + 1
                         )
                     )
                     UploadResult.Failure(msg)
                 }
             }
-        } catch (e: Exception) {
-            val msg = e.localizedMessage ?: "Network upload failed"
+        } catch (e: IOException) {
+            val msg = e.localizedMessage ?: "Network unavailable"
             dao.update(
-                recording.copy(
+                current.copy(
+                    syncStatus = SyncStatus.PENDING.name,
+                    errorMessage = "Waiting for internet ($msg) — queued for retry",
+                    retryCount = current.retryCount + 1
+                )
+            )
+            UploadResult.Failure(msg)
+        } catch (e: Exception) {
+            val msg = e.localizedMessage ?: "Upload failed"
+            dao.update(
+                current.copy(
                     syncStatus = SyncStatus.FAILED.name,
                     errorMessage = msg,
-                    retryCount = recording.retryCount + 1
+                    retryCount = current.retryCount + 1
                 )
             )
             UploadResult.Failure(msg)
@@ -204,17 +294,35 @@ class WebsiteSyncManager(
         token: String,
         accountEmail: String = "",
         deviceId: String = "",
-        deviceName: String = ""
-    ): Int {
-        if (websiteUrl.isBlank() || !isNetworkAvailable()) return 0
+        deviceName: String = "",
+        accountProof: String = "",
+        isCurrentlyRecording: Boolean = false
+    ): Int = syncMutex.withLock {
+        recoverStuckRecordings(isCurrentlyRecording = isCurrentlyRecording)
+        if (websiteUrl.isBlank() || !isNetworkAvailable()) return@withLock 0
         val pending = dao.getPendingOrFailed()
         var syncedCount = 0
         for (item in pending) {
-            if (uploadRecording(item, websiteUrl, token, accountEmail, deviceId, deviceName) is UploadResult.Success) {
+            if (item.syncStatus == SyncStatus.FAILED.name &&
+                item.errorMessage == "Audio file missing or empty"
+            ) {
+                continue
+            }
+            if (!isNetworkAvailable()) break
+            if (uploadRecordingLocked(
+                    recording = item,
+                    websiteUrl = websiteUrl,
+                    token = token,
+                    accountEmail = accountEmail,
+                    deviceId = deviceId,
+                    deviceName = deviceName,
+                    accountProof = accountProof
+                ) is UploadResult.Success
+            ) {
                 syncedCount++
             }
         }
-        return syncedCount
+        syncedCount
     }
 
     private fun transportKey(cm: ConnectivityManager?, network: Network?): String {

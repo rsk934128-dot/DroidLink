@@ -21,12 +21,12 @@ import java.util.concurrent.atomic.AtomicInteger
 object RemoteSessionWatchdog {
 
     private const val TAG = "RemoteSessionWatchdog"
-    private const val WEBRTC_CLOSE_GRACE_MS = 6_000L
-    private const val WEBRTC_DISCONNECT_GRACE_MS = 9_000L
-    private const val MJPEG_CLOSE_GRACE_MS = 4_500L
-    private const val LOCAL_POLL_TIMEOUT_MS = 14_000L
-    private const val CLOUD_ACTIVITY_GRACE_MS = 15_000L
-    private const val NETWORK_HANDOVER_GRACE_MS = 25_000L
+    private const val WEBRTC_CLOSE_GRACE_MS = 8_000L
+    private const val WEBRTC_DISCONNECT_GRACE_MS = 12_000L
+    private const val MJPEG_CLOSE_GRACE_MS = 5_000L
+    private const val LOCAL_POLL_TIMEOUT_MS = 20_000L
+    private const val CLOUD_ACTIVITY_GRACE_MS = 30_000L
+    private const val NETWORK_HANDOVER_GRACE_MS = 35_000L
 
     private val scope = CoroutineScope(
         SupervisorJob() + Dispatchers.IO + CoroutineExceptionHandler { _, err ->

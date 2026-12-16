@@ -363,29 +363,35 @@ class RemoteCameraService : Service(), LifecycleOwner {
         val uPlane = image.planes[1]
         val vPlane = image.planes[2]
 
-        val yBuffer = yPlane.buffer.duplicate()
-        val uBuffer = uPlane.buffer.duplicate()
-        val vBuffer = vPlane.buffer.duplicate()
+        val yBuffer = yPlane.buffer.duplicate().apply { rewind() }
+        val uBuffer = uPlane.buffer.duplicate().apply { rewind() }
+        val vBuffer = vPlane.buffer.duplicate().apply { rewind() }
 
         val ySize = width * height
         val nv21 = ByteArray(ySize + ySize / 2)
 
-        val yRowStride = yPlane.rowStride
-        val yPixelStride = yPlane.pixelStride
-        if (yRowStride == width && yPixelStride == 1) {
+        val yRowStride = yPlane.rowStride.coerceAtLeast(width)
+        val yPixelStride = yPlane.pixelStride.coerceAtLeast(1)
+        if (yRowStride == width && yPixelStride == 1 && yBuffer.remaining() >= ySize) {
             yBuffer.get(nv21, 0, ySize)
         } else {
             var pos = 0
             val rowBuf = ByteArray(yRowStride)
             for (row in 0 until height) {
                 val toRead = minOf(yRowStride, yBuffer.remaining())
-                yBuffer.get(rowBuf, 0, toRead)
+                if (toRead > 0) {
+                    yBuffer.get(rowBuf, 0, toRead)
+                }
                 if (yPixelStride == 1) {
-                    System.arraycopy(rowBuf, 0, nv21, pos, width)
+                    val copyLen = minOf(width, toRead)
+                    if (copyLen > 0) {
+                        System.arraycopy(rowBuf, 0, nv21, pos, copyLen)
+                    }
                     pos += width
                 } else {
                     for (col in 0 until width) {
-                        nv21[pos++] = rowBuf[col * yPixelStride]
+                        val idx = col * yPixelStride
+                        nv21[pos++] = if (idx < toRead) rowBuf[idx] else 0
                     }
                 }
             }
@@ -393,10 +399,10 @@ class RemoteCameraService : Service(), LifecycleOwner {
 
         val chromaHeight = height / 2
         val chromaWidth = width / 2
-        val vRowStride = vPlane.rowStride
-        val uRowStride = uPlane.rowStride
-        val vPixelStride = vPlane.pixelStride
-        val uPixelStride = uPlane.pixelStride
+        val vRowStride = vPlane.rowStride.coerceAtLeast(chromaWidth)
+        val uRowStride = uPlane.rowStride.coerceAtLeast(chromaWidth)
+        val vPixelStride = vPlane.pixelStride.coerceAtLeast(1)
+        val uPixelStride = uPlane.pixelStride.coerceAtLeast(1)
 
         var uvPos = ySize
         val vRow = ByteArray(vRowStride)
@@ -404,11 +410,13 @@ class RemoteCameraService : Service(), LifecycleOwner {
         for (row in 0 until chromaHeight) {
             val vRead = minOf(vRowStride, vBuffer.remaining())
             val uRead = minOf(uRowStride, uBuffer.remaining())
-            vBuffer.get(vRow, 0, vRead)
-            uBuffer.get(uRow, 0, uRead)
+            if (vRead > 0) vBuffer.get(vRow, 0, vRead)
+            if (uRead > 0) uBuffer.get(uRow, 0, uRead)
             for (col in 0 until chromaWidth) {
-                nv21[uvPos++] = vRow[col * vPixelStride]
-                nv21[uvPos++] = uRow[col * uPixelStride]
+                val vIdx = col * vPixelStride
+                val uIdx = col * uPixelStride
+                nv21[uvPos++] = if (vIdx < vRead) vRow[vIdx] else 128.toByte()
+                nv21[uvPos++] = if (uIdx < uRead) uRow[uIdx] else 128.toByte()
             }
         }
         return nv21

@@ -126,6 +126,15 @@ class DroidLinkApp : Application() {
                 ServiceStateBus.setKeepAlwaysOnCached(s.keepAlwaysOn)
                 ServiceStateBus.setRemoteControlEnabled(s.remoteControlEnabled)
                 NotificationHelper.setNotificationsHiddenSync(this@DroidLinkApp, s.hideMobileNotifications)
+                runCatching { syncManager.recoverStuckRecordings(ServiceStateBus.state.value.isCallRecording) }
+                if (s.autoRecordPhoneCalls &&
+                    androidx.core.content.ContextCompat.checkSelfPermission(
+                        this@DroidLinkApp,
+                        android.Manifest.permission.READ_PHONE_STATE
+                    ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+                ) {
+                    phoneCallMonitor.startMonitoring()
+                }
                 val hasSession = s.loggedInAccountEmail.isNotBlank() ||
                     runCatching { Firebase.auth.currentUser != null }.getOrDefault(false)
                 if (s.keepAlwaysOn &&
@@ -138,6 +147,12 @@ class DroidLinkApp : Application() {
                         context = this@DroidLinkApp,
                         fromBackground = !ServiceStateBus.state.value.isAppInForeground
                     )
+                }
+                if (s.autoUploadAfterCall &&
+                    syncManager.isNetworkAvailable() &&
+                    (s.websiteUploadUrl.isNotBlank() || s.vercelRelayUrl.isNotBlank())
+                ) {
+                    repository.syncAllPending()
                 }
             }
         }
@@ -192,7 +207,10 @@ class DroidLinkApp : Application() {
                         if (settings.autoUploadAfterCall &&
                             (settings.websiteUploadUrl.isNotBlank() || settings.vercelRelayUrl.isNotBlank())
                         ) {
-                            repository.syncAllPending()
+                            val count = repository.syncAllPending()
+                            if (count > 0) {
+                                VercelRelayClient.wakeActiveRelay()
+                            }
                         }
                     }
                 }

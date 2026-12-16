@@ -1,6 +1,4 @@
-const { getJson, setJson, pushQueue, requireUser, readJsonBody } = require('../_lib/store');
-
-const ONLINE_WINDOW_MS = 35000;
+const { ONLINE_WINDOW_MS, getJson, setJson, pushQueue, requireUser, readJsonBody } = require('../_lib/store');
 
 function cleanDeviceId(raw) {
   return String(raw || '').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 48);

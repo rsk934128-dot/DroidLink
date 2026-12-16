@@ -3,6 +3,7 @@ const {
   getJson,
   setJson,
   deleteJson,
+  rehydrateUserFromProof,
   requireUser,
   readJsonBody,
   readRawBody,
@@ -133,7 +134,9 @@ module.exports = async function handler(req, res) {
     if (!session) {
       return res.status(401).json({ error: 'Authentication required' });
     }
-    const list = (await getJson(`recs:${session.email}`)) || [];
+    const list = ((await getJson(`recs:${session.email}`)) || [])
+      .slice()
+      .sort((a, b) => Number(b.createdAt || 0) - Number(a.createdAt || 0));
     return res.status(200).json(list);
   }
 
@@ -151,7 +154,13 @@ module.exports = async function handler(req, res) {
       return res.status(401).json({ error: 'Missing X-DroidLink-Email or Pairing PIN token' });
     }
 
-    const user = await getJson(`user:${email}`);
+    let user = await getJson(`user:${email}`);
+    if (!user) {
+      const accountProof = String(req.headers['x-droidlink-account-proof'] || '').trim();
+      if (accountProof) {
+        user = await rehydrateUserFromProof(accountProof, email);
+      }
+    }
     if (user && user.pairCode !== token) {
       return res.status(401).json({ error: 'Invalid Pairing PIN' });
     }
@@ -159,7 +168,14 @@ module.exports = async function handler(req, res) {
       return res.status(401).json({ error: 'Account not registered on Vercel' });
     }
 
-    const raw = await readRawBody(req, 4 * 1024 * 1024);
+    let raw;
+    try {
+      raw = await readRawBody(req, Math.floor(4.3 * 1024 * 1024));
+    } catch (_err) {
+      return res.status(413).json({
+        error: 'Recording file exceeds upload body limit (~4.3 MB).'
+      });
+    }
     const ct = req.headers['content-type'] || '';
     let meta = {};
     let audioBuf = null;
@@ -171,7 +187,12 @@ module.exports = async function handler(req, res) {
       } catch {}
       audioBuf = parsed.file?.data || null;
     } else {
-      const json = JSON.parse(raw.toString('utf8') || '{}');
+      let json = {};
+      try {
+        json = JSON.parse(raw.toString('utf8') || '{}');
+      } catch {
+        return res.status(400).json({ error: 'Invalid JSON payload' });
+      }
       meta = json;
       if (json.audioBase64) audioBuf = Buffer.from(json.audioBase64, 'base64');
     }
@@ -199,6 +220,7 @@ module.exports = async function handler(req, res) {
       createdAt: Number(meta.createdAt || Date.now()),
       deviceId: String(meta.deviceId || req.headers['x-droidlink-device-id'] || ''),
       deviceName: String(meta.deviceName || 'Android Device'),
+      syncedAt: Date.now(),
       syncStatus: 'SYNCED'
     };
 
@@ -223,7 +245,9 @@ module.exports = async function handler(req, res) {
     entry.notes = typeof meta.notes === 'string'
       ? normalizeNotes(meta.notes)
       : normalizeNotes(prevEntry?.notes || '');
-    const updated = [entry, ...existing.filter((x) => String(x.id) !== recId)].slice(0, 40);
+    const updated = [entry, ...existing.filter((x) => String(x.id) !== recId)]
+      .sort((a, b) => Number(b.createdAt || 0) - Number(a.createdAt || 0))
+      .slice(0, 100);
     await setJson(`recs:${email}`, updated, 60 * 60 * 24 * 7);
 
     const proto = req.headers['x-forwarded-proto'] || 'https';

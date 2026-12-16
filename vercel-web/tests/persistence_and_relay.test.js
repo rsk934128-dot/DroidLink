@@ -1,0 +1,528 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+
+function createMockRes() {
+  const headers = {};
+  return {
+    statusCode: 200,
+    body: null,
+    headers,
+    setHeader(name, val) {
+      headers[name.toLowerCase()] = val;
+    },
+    getHeader(name) {
+      return headers[name.toLowerCase()];
+    },
+    status(code) {
+      this.statusCode = code;
+      return this;
+    },
+    json(obj) {
+      this.body = obj;
+      return this;
+    },
+    send(payload) {
+      this.body = payload;
+      return this;
+    }
+  };
+}
+
+function setupTempEnv() {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'droidlink-test-'));
+  const storeFile = path.join(dir, 'store.json');
+  process.env.DROIDLINK_STORE_FILE = storeFile;
+  process.env.SESSION_SECRET = '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef';
+  delete process.env.KV_REST_API_URL;
+  delete process.env.KV_REST_API_TOKEN;
+  delete process.env.TURN_URLS;
+  delete process.env.TURN_USERNAME;
+  delete process.env.TURN_CREDENTIAL;
+  if (globalThis.__droidlinkMem) globalThis.__droidlinkMem.clear();
+  if (globalThis.__droidlinkDiskState) {
+    globalThis.__droidlinkDiskState.filePath = '';
+    globalThis.__droidlinkDiskState.mtimeMs = -1;
+  }
+  return { dir, storeFile };
+}
+
+test('auth register saves to disk store and accountProof rehydrates after cold wipe', async () => {
+  const { dir, storeFile } = setupTempEnv();
+  try {
+    const authHandler = require('../api/_routes/auth');
+
+    const regRes = createMockRes();
+    await authHandler(
+      {
+        method: 'POST',
+        query: { action: 'register' },
+        headers: { 'x-forwarded-proto': 'https', host: 'example.vercel.app' },
+        body: {
+          email: 'UserTest@Gmail.com',
+          password: 'SecretPass123',
+          name: 'Test User'
+        }
+      },
+      regRes
+    );
+
+    assert.equal(regRes.statusCode, 200);
+    assert.equal(regRes.body.email, 'usertest@gmail.com');
+    assert.ok(regRes.body.token);
+    assert.ok(regRes.body.accountProof);
+    assert.equal(regRes.body.storageMode, 'file-cache');
+    assert.equal(fs.existsSync(storeFile), true);
+
+    const setCookies = [].concat(regRes.getHeader('set-cookie') || []);
+    const acctCookie = setCookies.find((c) => c.startsWith('droidlink_acct='));
+    assert.ok(acctCookie, 'should issue HttpOnly droidlink_acct cookie');
+
+    // Clear in-memory map: disk store should keep account intact on restart
+    globalThis.__droidlinkMem.clear();
+    globalThis.__droidlinkDiskState.mtimeMs = -1;
+
+    const diskLoginRes = createMockRes();
+    await authHandler(
+      {
+        method: 'POST',
+        query: { action: 'login' },
+        headers: { host: 'example.vercel.app' },
+        body: {
+          email: 'usertest@gmail.com',
+          password: 'SecretPass123'
+        }
+      },
+      diskLoginRes
+    );
+    assert.equal(diskLoginRes.statusCode, 200);
+    assert.equal(diskLoginRes.body.pairCode, regRes.body.pairCode);
+
+    // Simulate brand-new cold container (both memory and /tmp deleted) with accountProof cookie
+    globalThis.__droidlinkMem.clear();
+    fs.unlinkSync(storeFile);
+    globalThis.__droidlinkDiskState.mtimeMs = -1;
+
+    const wrongPassRes = createMockRes();
+    await authHandler(
+      {
+        method: 'POST',
+        query: { action: 'login' },
+        headers: { cookie: acctCookie.split(';')[0], host: 'example.vercel.app' },
+        body: {
+          email: 'usertest@gmail.com',
+          password: 'WrongPassword!'
+        }
+      },
+      wrongPassRes
+    );
+    assert.equal(wrongPassRes.statusCode, 401);
+    assert.equal(wrongPassRes.body.errorCode, 'WRONG_PASSWORD');
+
+    const proofLoginRes = createMockRes();
+    await authHandler(
+      {
+        method: 'POST',
+        query: { action: 'login' },
+        headers: { cookie: acctCookie.split(';')[0], host: 'example.vercel.app' },
+        body: {
+          email: 'usertest@gmail.com',
+          password: 'SecretPass123'
+        }
+      },
+      proofLoginRes
+    );
+    assert.equal(proofLoginRes.statusCode, 200);
+    assert.equal(proofLoginRes.body.pairCode, regRes.body.pairCode);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('device heartbeat restores account from accountProof, tolerates 90s inactivity, and relays camframe + TURN ICE', async () => {
+  const { dir, storeFile } = setupTempEnv();
+  try {
+    process.env.TURN_URLS = 'turn:turn.example.com:3478?transport=udp,turn:turn.example.com:3478?transport=tcp';
+    process.env.TURN_USERNAME = 'turnuser';
+    process.env.TURN_CREDENTIAL = 'turncred';
+
+    const authHandler = require('../api/_routes/auth');
+    const deviceHandler = require('../api/_routes/device');
+    const store = require('../api/_lib/store');
+
+    const regRes = createMockRes();
+    await authHandler(
+      {
+        method: 'POST',
+        query: { action: 'register' },
+        headers: { host: 'example.vercel.app' },
+        body: {
+          email: 'deviceowner@gmail.com',
+          password: 'DevicePass123',
+          pairCode: '654321'
+        }
+      },
+      regRes
+    );
+    assert.equal(regRes.statusCode, 200);
+    const { token, accountProof } = regRes.body;
+
+    // Wipe disk + memory to simulate cold container receiving phone heartbeat
+    globalThis.__droidlinkMem.clear();
+    fs.unlinkSync(storeFile);
+    globalThis.__droidlinkDiskState.mtimeMs = -1;
+
+    const hbRes = createMockRes();
+    await deviceHandler(
+      {
+        method: 'POST',
+        query: { action: 'heartbeat' },
+        headers: {
+          authorization: 'Bearer 654321',
+          'x-droidlink-email': 'deviceowner@gmail.com',
+          'x-droidlink-device-id': 'pixel_test_1',
+          'x-droidlink-account-proof': accountProof
+        },
+        body: {
+          deviceName: 'Pixel Test',
+          cameraStreaming: true,
+          networkTransport: 'Cellular 4G/5G'
+        }
+      },
+      hbRes
+    );
+    assert.equal(hbRes.statusCode, 200);
+    assert.ok(Array.isArray(hbRes.body.iceServers));
+    assert.equal(hbRes.body.iceServers[0].username, 'turnuser');
+
+    // Account should now be restored in store so website login works
+    const restoredUser = await store.getJson('user:deviceowner@gmail.com');
+    assert.ok(restoredUser);
+    assert.equal(restoredUser.pairCode, '654321');
+
+    // Simulate 90s of inactivity -> device must still remain ONLINE under 120s window
+    const statusObj = await store.getJson('status:deviceowner@gmail.com:pixel_test_1');
+    statusObj.updatedAt = Date.now() - 90000;
+    await store.setJson('status:deviceowner@gmail.com:pixel_test_1', statusObj, 600);
+    const devicesList = await store.getJson('devices:deviceowner@gmail.com');
+    devicesList[0].updatedAt = statusObj.updatedAt;
+    await store.setJson('devices:deviceowner@gmail.com', devicesList, 600);
+
+    const statusRes = createMockRes();
+    await deviceHandler(
+      {
+        method: 'GET',
+        query: { action: 'status', deviceId: 'pixel_test_1' },
+        headers: { authorization: `Bearer ${token}` }
+      },
+      statusRes
+    );
+    assert.equal(statusRes.statusCode, 200);
+    assert.equal(statusRes.body.online, true);
+    assert.equal(statusRes.body.onlineWindowMs, 120000);
+
+    // Camera live frame relay round-trip
+    const framePostRes = createMockRes();
+    await deviceHandler(
+      {
+        method: 'POST',
+        query: { action: 'camframe' },
+        headers: {
+          authorization: 'Bearer 654321',
+          'x-droidlink-email': 'deviceowner@gmail.com',
+          'x-droidlink-device-id': 'pixel_test_1'
+        },
+        body: {
+          lens: 'BACK',
+          ts: Date.now(),
+          frameBase64: '/9j/4AAQSkZJRgABAQAAAQABAAD/'
+        }
+      },
+      framePostRes
+    );
+    assert.equal(framePostRes.statusCode, 200);
+
+    const frameGetRes = createMockRes();
+    await deviceHandler(
+      {
+        method: 'GET',
+        query: { action: 'camframe', deviceId: 'pixel_test_1' },
+        headers: { authorization: `Bearer ${token}` }
+      },
+      frameGetRes
+    );
+    assert.equal(frameGetRes.statusCode, 200);
+    assert.equal(frameGetRes.body.available, true);
+    assert.equal(frameGetRes.body.lens, 'BACK');
+    assert.equal(frameGetRes.body.frameBase64, '/9j/4AAQSkZJRgABAQAAAQABAAD/');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('device heartbeat records 24h batteryHistory, prunes stale entries, and returns sorted samples in status', async () => {
+  const { dir } = setupTempEnv();
+  try {
+    const authHandler = require('../api/_routes/auth');
+    const deviceHandler = require('../api/_routes/device');
+
+    const regRes = createMockRes();
+    await authHandler(
+      {
+        method: 'POST',
+        query: { action: 'register' },
+        headers: { host: 'example.vercel.app' },
+        body: {
+          email: 'battery@gmail.com',
+          password: 'BatteryPass123',
+          pairCode: '112233'
+        }
+      },
+      regRes
+    );
+    assert.equal(regRes.statusCode, 200);
+    const { token } = regRes.body;
+
+    const now = Date.now();
+    const stale25h = now - 25 * 60 * 60 * 1000;
+    const within2h = now - 2 * 60 * 60 * 1000;
+    const within1h = now - 1 * 60 * 60 * 1000;
+
+    const hb1 = createMockRes();
+    await deviceHandler(
+      {
+        method: 'POST',
+        query: { action: 'heartbeat' },
+        headers: {
+          authorization: 'Bearer 112233',
+          'x-droidlink-email': 'battery@gmail.com',
+          'x-droidlink-device-id': 'bat_phone_1'
+        },
+        body: {
+          deviceName: 'Battery Test Phone',
+          batteryPercent: 72,
+          isCharging: false,
+          batteryHistory: [
+            { ts: stale25h, pct: 99, charging: false },
+            { ts: within2h, pct: 84, charging: false },
+            { ts: within1h, pct: 78, charging: false }
+          ]
+        }
+      },
+      hb1
+    );
+    assert.equal(hb1.statusCode, 200);
+
+    const hb2 = createMockRes();
+    await deviceHandler(
+      {
+        method: 'POST',
+        query: { action: 'heartbeat' },
+        headers: {
+          authorization: 'Bearer 112233',
+          'x-droidlink-email': 'battery@gmail.com',
+          'x-droidlink-device-id': 'bat_phone_1'
+        },
+        body: {
+          deviceName: 'Battery Test Phone',
+          batteryPercent: 73,
+          isCharging: true
+        }
+      },
+      hb2
+    );
+    assert.equal(hb2.statusCode, 200);
+
+    const statusRes = createMockRes();
+    await deviceHandler(
+      {
+        method: 'GET',
+        query: { action: 'status', deviceId: 'bat_phone_1' },
+        headers: { authorization: `Bearer ${token}` }
+      },
+      statusRes
+    );
+    assert.equal(statusRes.statusCode, 200);
+    assert.ok(Array.isArray(statusRes.body.batteryHistory));
+    assert.equal(statusRes.body.batteryHistory.length, 4);
+    assert.equal(statusRes.body.batteryHistory[0].pct, 84);
+    assert.equal(statusRes.body.batteryHistory[1].pct, 78);
+    assert.equal(statusRes.body.batteryHistory[2].pct, 72);
+    assert.equal(statusRes.body.batteryHistory[2].charging, false);
+    assert.equal(statusRes.body.batteryHistory[3].pct, 73);
+    assert.equal(statusRes.body.batteryHistory[3].charging, true);
+    assert.deepEqual(statusRes.body.device.batteryHistory, statusRes.body.batteryHistory);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('delayed offline recording upload rehydrates user via accountProof, sorts by createdAt desc, and device status surfaces pending queue', async () => {
+  const { dir, storeFile } = setupTempEnv();
+  const { EventEmitter } = require('node:events');
+  try {
+    const authHandler = require('../api/_routes/auth');
+    const deviceHandler = require('../api/_routes/device');
+    const recordingsHandler = require('../api/_routes/recordings');
+    const { setJson } = require('../api/_lib/store');
+
+    const regRes = createMockRes();
+    await authHandler(
+      {
+        method: 'POST',
+        query: { action: 'register' },
+        headers: { 'x-forwarded-proto': 'https', host: 'example.vercel.app' },
+        body: {
+          email: 'OfflineCaller@Gmail.com',
+          password: 'Password999!',
+          name: 'Offline Caller'
+        }
+      },
+      regRes
+    );
+    assert.equal(regRes.statusCode, 200);
+    const { token, pairCode, accountProof } = regRes.body;
+
+    // 1. Report pending offline recording queue in phone heartbeat
+    const hbRes = createMockRes();
+    await deviceHandler(
+      {
+        method: 'POST',
+        query: { action: 'heartbeat' },
+        headers: {
+          'x-droidlink-email': 'offlinecaller@gmail.com',
+          authorization: `Bearer ${pairCode}`,
+          'x-droidlink-device-id': 'phone-offline-1'
+        },
+        body: {
+          deviceId: 'phone-offline-1',
+          deviceName: 'Pixel Offline',
+          batteryPercent: 68,
+          callRecording: false,
+          autoRecordPhoneCalls: true,
+          autoUploadAfterCall: true,
+          pendingRecordingsCount: 2,
+          pendingRecordings: [
+            {
+              id: 101,
+              title: 'GSM_Offline_Call_1',
+              phoneNumber: '+8801711000001',
+              callMode: 'OFFLINE_GSM',
+              durationMs: 42000,
+              fileSizeBytes: 256000,
+              createdAt: 1760000100000,
+              syncStatus: 'PENDING',
+              errorMessage: 'Offline — queued for automatic upload'
+            },
+            {
+              id: 102,
+              title: 'GSM_Offline_Call_2',
+              phoneNumber: '+8801711000002',
+              callMode: 'OFFLINE_GSM',
+              durationMs: 18000,
+              fileSizeBytes: 112000,
+              createdAt: 1760000500000,
+              syncStatus: 'PENDING',
+              errorMessage: 'Offline — queued for automatic upload'
+            }
+          ]
+        }
+      },
+      hbRes
+    );
+    assert.equal(hbRes.statusCode, 200);
+
+    const statusRes = createMockRes();
+    await deviceHandler(
+      {
+        method: 'GET',
+        query: { action: 'status', deviceId: 'phone-offline-1' },
+        headers: { authorization: `Bearer ${token}` }
+      },
+      statusRes
+    );
+    assert.equal(statusRes.statusCode, 200);
+    assert.equal(statusRes.body.device.autoRecordPhoneCalls, true);
+    assert.equal(statusRes.body.device.pendingRecordingsCount, 2);
+    assert.equal(statusRes.body.device.pendingRecordings.length, 2);
+
+    // 2. Simulate cold container restart (clear in-memory cache + store file) BEFORE delayed offline upload arrives
+    fs.writeFileSync(storeFile, '{}');
+    if (globalThis.__droidlinkMem) globalThis.__droidlinkMem.clear();
+    if (globalThis.__droidlinkDiskState) globalThis.__droidlinkDiskState.mtimeMs = -1;
+
+    // Seed drive state unused; helper builds JSON request stream for POST /api/recordings
+    function makeJsonReq(payload, createdHeaderProof = accountProof) {
+      const req = new EventEmitter();
+      req.method = 'POST';
+      req.query = {};
+      req.headers = {
+        'content-type': 'application/json',
+        'x-droidlink-email': 'offlinecaller@gmail.com',
+        authorization: `Bearer ${pairCode}`,
+        'x-droidlink-account-proof': createdHeaderProof,
+        'x-droidlink-device-id': 'phone-offline-1',
+        'x-forwarded-proto': 'https',
+        host: 'example.vercel.app'
+      };
+      process.nextTick(() => {
+        req.emit('data', Buffer.from(JSON.stringify(payload), 'utf8'));
+        req.emit('end');
+      });
+      return req;
+    }
+
+    // Upload the OLDER call first, then upload an intermediate call, verifying newer-first sort even out of order!
+    const upNewerRes = createMockRes();
+    await recordingsHandler(
+      makeJsonReq({
+        id: '102',
+        title: 'GSM_Offline_Call_2',
+        phoneNumber: '+8801711000002',
+        callMode: 'OFFLINE_GSM',
+        durationMs: 18000,
+        createdAt: 1760000500000,
+        audioBase64: Buffer.from('FAKE_M4A_NEW').toString('base64')
+      }),
+      upNewerRes
+    );
+    assert.equal(upNewerRes.statusCode, 200);
+    assert.equal(upNewerRes.body.ok, true);
+
+    const upOlderRes = createMockRes();
+    await recordingsHandler(
+      makeJsonReq({
+        id: '101',
+        title: 'GSM_Offline_Call_1',
+        phoneNumber: '+8801711000001',
+        callMode: 'OFFLINE_GSM',
+        durationMs: 42000,
+        createdAt: 1760000100000,
+        audioBase64: Buffer.from('FAKE_M4A_OLD').toString('base64')
+      }),
+      upOlderRes
+    );
+    assert.equal(upOlderRes.statusCode, 200);
+    assert.equal(upOlderRes.body.ok, true);
+
+    // Verify recordings GET list is sorted descending by createdAt (102 before 101)
+    const listRes = createMockRes();
+    await recordingsHandler(
+      {
+        method: 'GET',
+        query: {},
+        headers: { authorization: `Bearer ${token}` }
+      },
+      listRes
+    );
+    assert.equal(listRes.statusCode, 200);
+    assert.equal(listRes.body.length, 2);
+    assert.equal(listRes.body[0].id, '102');
+    assert.equal(listRes.body[1].id, '101');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+

@@ -34,6 +34,7 @@
   <title>DroidLink — WebRTC Remote Device Console</title>
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" defer></script>
+  <script src="/vendor/battery-recharts.min.js" defer></script>
   <style>
     :root {
       --bg: #070b14;
@@ -149,6 +150,26 @@
     }
     .pill.cyan {
       background: var(--cyan-dim); border-color: var(--cyan-border); color: var(--cyan);
+    }
+    @keyframes batteryChargingPulse {
+      0%, 100% {
+        box-shadow: 0 0 0 0 rgba(0, 229, 163, 0.48);
+        transform: scale(1);
+      }
+      50% {
+        box-shadow: 0 0 0 7px rgba(0, 229, 163, 0);
+        transform: scale(1.03);
+      }
+    }
+    .pill.charging {
+      background: var(--emerald-dim); border-color: var(--emerald-border); color: var(--emerald);
+      animation: batteryChargingPulse 1.7s ease-in-out infinite;
+    }
+    .pill.offline.charging {
+      background: var(--rose-dim); border-color: var(--rose-border); color: var(--danger-ink);
+    }
+    @media (prefers-reduced-motion: reduce) {
+      .pill.charging { animation: none; }
     }
     .pill.sig-excellent {
       background: var(--emerald-dim); border-color: var(--emerald-border); color: var(--emerald);
@@ -339,19 +360,32 @@
       color: var(--emerald-ink); border: none;
     }
 
+    .sidebar-group-label {
+      font-size: 0.7rem;
+      font-weight: 800;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--muted);
+      padding: 6px 10px 2px;
+      margin-top: 4px;
+    }
     .sidebar {
       background: var(--bg-elevated); border: 1px solid var(--border);
       border-radius: var(--radius); padding: 12px;
-      display: flex; flex-direction: column; gap: 8px; height: fit-content;
+      display: flex; flex-direction: column; gap: 6px; height: fit-content;
       box-shadow: var(--shadow-card);
     }
     .nav-btn {
-      width: 100%; text-align: left; padding: 12px 14px; border-radius: 12px;
+      width: 100%; text-align: left; padding: 11px 13px; border-radius: 12px;
       background: transparent; border: 1px solid transparent; color: var(--muted);
-      font-size: 0.92rem; white-space: nowrap;
+      font-size: 0.9rem; white-space: nowrap;
+      display: flex; align-items: center; gap: 8px;
+    }
+    .nav-btn:hover {
+      background: var(--surface); color: var(--text); border-color: var(--border);
     }
     .nav-btn.active {
-      background: var(--emerald-dim); border-color: var(--emerald-border); color: var(--emerald);
+      background: var(--emerald-dim); border-color: var(--emerald-border); color: var(--emerald); font-weight: 700;
     }
 
     .tab-pane { display: none; flex-direction: column; gap: 18px; }
@@ -520,6 +554,23 @@
     .rec-head {
       display: flex; justify-content: space-between; align-items: center;
       gap: 8px; flex-wrap: wrap;
+    }
+    .rec-queue-banner {
+      background: var(--bg-elevated); border: 1px solid var(--border); border-radius: 14px;
+      padding: 12px 14px; display: none; flex-direction: column; gap: 10px;
+    }
+    .rec-queue-banner.is-active {
+      border-color: rgba(245, 158, 11, 0.55);
+      background: rgba(245, 158, 11, 0.08);
+    }
+    .rec-queue-list { display: flex; flex-direction: column; gap: 6px; }
+    .rec-queue-item {
+      display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap;
+      padding: 8px 10px; border-radius: 10px; background: var(--card); border: 1px solid var(--border);
+      font-size: 0.82rem;
+    }
+    .pill.warn {
+      background: rgba(245, 158, 11, 0.16); border-color: rgba(245, 158, 11, 0.45); color: var(--warn-ink, #fbbf24);
     }
     .search-wrap {
       position: relative; display: flex; align-items: center;
@@ -768,6 +819,29 @@
     }
     .diag-label { font-size: 0.78rem; color: var(--muted); }
     .diag-val { font-size: 0.96rem; font-weight: 700; font-family: monospace; word-break: break-all; }
+    .bat-stats-grid {
+      display: grid; grid-template-columns: repeat(auto-fit, minmax(132px, 1fr)); gap: 10px;
+    }
+    .bat-stat-box {
+      background: var(--card); border: 1px solid var(--border); border-radius: 12px;
+      padding: 10px 12px; display: flex; flex-direction: column; gap: 4px;
+    }
+    .bat-stat-lbl { font-size: 0.74rem; color: var(--muted); font-weight: 600; }
+    .bat-stat-val { font-size: 0.98rem; font-weight: 800; font-family: monospace; }
+    .bat-chart-shell {
+      width: 100%; min-width: 0; height: 265px;
+      background: var(--card); border: 1px solid var(--border); border-radius: 14px;
+      padding: 12px 10px 6px 2px; position: relative;
+    }
+    .bat-empty-state {
+      width: 100%; height: 100%; display: flex; flex-direction: column;
+      align-items: center; justify-content: center; gap: 8px;
+      padding: 18px; text-align: center; color: var(--muted); font-size: 0.85rem;
+    }
+    .bat-empty-badge {
+      padding: 4px 10px; border-radius: 999px; font-weight: 700; font-size: 0.76rem;
+      background: var(--emerald-dim); border: 1px solid var(--emerald-border); color: var(--emerald);
+    }
 
     .auth-overlay {
       position: fixed; inset: 0; z-index: 50;
@@ -989,17 +1063,20 @@
         </div>
         <button type="button" onclick="closeMobileSidebar()" aria-label="Close Programs Sidebar" style="padding:6px 10px; min-height:36px;">✕</button>
       </div>
-      <button class="nav-btn active" onclick="switchTab('pair', this)" data-i18n="tabPair">QR কানেক্ট ও অ্যাকাউন্ট</button>
-      <button class="nav-btn" onclick="switchTab('screen', this)" data-i18n="tabScreen">WebRTC স্ক্রিন ও কন্ট্রোল</button>
-      <button class="nav-btn" onclick="switchTab('camera', this)" data-i18n="tabCamera">WebRTC রিমোট ক্যামেরা</button>
-      <button class="nav-btn" onclick="switchTab('mic', this)" data-i18n="tabMic">মাইক্রোফোন এক্সচেঞ্জ</button>
-      <button class="nav-btn" onclick="switchTab('recordings', this)" data-i18n="tabRec">কল রেকর্ডিং</button>
-      <button id="navTabDeviceBtn" class="nav-btn" onclick="switchTab('device', this)" data-i18n="tabDevice">ডিভাইস স্ট্যাটাস</button>
+      <div class="sidebar-group-label" data-i18n="grpConnect">কানেকশন ও ডিভাইস</div>
+      <button class="nav-btn active" onclick="switchTab('pair', this)" data-i18n="tabPair">🔗 QR কানেক্ট ও অ্যাকাউন্ট</button>
+      <button id="navTabDeviceBtn" class="nav-btn" onclick="switchTab('device', this)" data-i18n="tabDevice">📱 ডিভাইস স্ট্যাটাস</button>
+      <div class="sidebar-group-label" data-i18n="grpMedia">লাইভ মিডিয়া ও কন্ট্রোল</div>
+      <button class="nav-btn" onclick="switchTab('screen', this)" data-i18n="tabScreen">🖥️ WebRTC স্ক্রিন ও কন্ট্রোল</button>
+      <button class="nav-btn" onclick="switchTab('camera', this)" data-i18n="tabCamera">📷 WebRTC রিমোট ক্যামেরা</button>
+      <button class="nav-btn" onclick="switchTab('mic', this)" data-i18n="tabMic">🎙️ মাইক্রোফোন এক্সচেঞ্জ</button>
+      <button class="nav-btn" onclick="switchTab('recordings', this)" data-i18n="tabRec">🎧 কল রেকর্ডিং</button>
+      <div class="sidebar-group-label" data-i18n="grpTools">ম্যাপ, নিরাপত্তা ও ফাইল</div>
       <button id="navTabMapBtn" class="nav-btn" onclick="switchTab('map', this)" data-i18n="tabMap">🗺️ IP, সিম ও ম্যাপ</button>
       <button id="navTabAdminBtn" class="nav-btn" onclick="switchTab('admin', this)" data-i18n="tabAdmin">🛡️ এডমিন প্যানেল</button>
       <button id="navTabFilesBtn" class="nav-btn" onclick="switchTab('files', this)" data-i18n="tabFiles">📁 ফাইল ম্যানেজার</button>
       <div style="margin-top:8px; padding-top:8px; border-top:1px solid var(--border);">
-        <button type="button" id="sidebarInstallAppBtn" class="primary" style="width:100%;" onclick="closeMobileSidebar(); triggerInstallWebApp()" data-i18n="btnInstallAppFull">📲 হোম স্ক্রিনে অ্যাপ ইন্সটল</button>
+        <button type="button" id="sidebarInstallAppBtn" class="primary" style="width:100%;" onclick="closeMobileSidebar(); triggerInstallWebApp()" data-i18n="btnInstallAppFull">📲 মোবাইল ও পিসিতে অ্যাপ ইন্সটল</button>
       </div>
     </aside>
 
@@ -1065,29 +1142,29 @@
               </div>
             </div>
             <div class="btn-row">
-              <button class="primary" onclick="switchTab('screen', document.querySelectorAll('.nav-btn')[1])" data-i18n="btnQuickScreen">লাইভ স্ক্রিন খুলুন</button>
-              <button class="cyan-btn" onclick="switchTab('camera', document.querySelectorAll('.nav-btn')[2])" data-i18n="btnQuickCam">রিমোট ক্যামেরা</button>
+              <button class="primary" onclick="switchTab('screen')" data-i18n="btnQuickScreen">লাইভ স্ক্রিন খুলুন</button>
+              <button class="cyan-btn" onclick="switchTab('camera')" data-i18n="btnQuickCam">রিমোট ক্যামেরা</button>
               <button type="button" id="heroInstallAppBtn" class="cyan-btn" onclick="triggerInstallWebApp()" data-i18n="btnInstallApp">📲 অ্যাপ ইন্সটল</button>
             </div>
           </div>
         </div>
 
         <div class="program-gallery">
-          <button class="program-tile" onclick="switchTab('screen', document.querySelectorAll('.nav-btn')[1])">
+          <button class="program-tile" onclick="switchTab('screen')">
             <img src="/images/remote-screen.jpg" alt="Remote Screen Control" />
             <div class="program-tile-body">
               <strong data-i18n="tileScreenTitle">রিমোট স্ক্রিন ও টাচ</strong>
               <span data-i18n="tileScreenDesc">মোবাইলের পুরো স্ক্রিন লাইভ দেখুন ও ক্লিক করুন</span>
             </div>
           </button>
-          <button class="program-tile" onclick="switchTab('camera', document.querySelectorAll('.nav-btn')[2])">
+          <button class="program-tile" onclick="switchTab('camera')">
             <img src="/images/remote-camera.jpg" alt="Remote Camera Studio" />
             <div class="program-tile-body">
               <strong data-i18n="tileCamTitle">রিমোট ক্যামেরা স্টুডিও</strong>
               <span data-i18n="tileCamDesc">সামনে/পেছনে ক্যামেরা, লাইভ ভিডিও ও ফ্ল্যাশ</span>
             </div>
           </button>
-          <button class="program-tile" onclick="switchTab('mic', document.querySelectorAll('.nav-btn')[3])">
+          <button class="program-tile" onclick="switchTab('mic')">
             <img src="/images/remote-mic.jpg" alt="Microphone Exchange" />
             <div class="program-tile-body">
               <strong data-i18n="tileMicTitle">মাইক্রোফোন ও কল রেকর্ড</strong>
@@ -1286,6 +1363,13 @@
               <div class="card-sub" data-i18n="recSub">কথা বলা শেষ হলে ওয়েবসাইটে সিঙ্ক হয় • এখান থেকেই শুনুন বা ডাউনলোড করুন</div>
             </div>
             <div class="btn-row">
+              <label class="switch-pill" for="recAutoRecordChk">
+                <span class="switch-control">
+                  <input id="recAutoRecordChk" type="checkbox" onchange="toggleAutoRecordFromWeb(this.checked)" />
+                  <span class="switch-slider"></span>
+                </span>
+                <span data-i18n="recAutoRecordLbl">অটো কল রেকর্ড (অফলাইনেও)</span>
+              </label>
               <button class="primary" onclick="postApi('/api/recording/start', {mode:'ONLINE_VOIP'})" data-i18n="btnStartRec">রেকর্ডিং শুরু</button>
               <button class="danger" onclick="postApi('/api/recording/stop')" data-i18n="btnStopRec">বন্ধ ও সিঙ্ক</button>
               <button class="cyan-btn" onclick="postApi('/api/recordings/sync')" data-i18n="btnSyncWeb">এক্সটার্নাল সাইটে সিঙ্ক</button>
@@ -1341,6 +1425,18 @@
             </div>
           </div>
 
+          <div id="recOfflineQueueBanner" class="rec-queue-banner">
+            <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;">
+              <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+                <span id="recLiveCallPill" class="pill warn" style="display:none;" data-i18n="recLiveCallBadge">🔴 কল রেকর্ড চলছে</span>
+                <strong id="recQueueTitle" style="font-size:0.9rem;"></strong>
+              </div>
+              <button type="button" class="cyan-btn" onclick="syncQueuedRecordingsNow()" data-i18n="recBtnSyncNow">☁️ এখনই সিঙ্ক</button>
+            </div>
+            <div id="recQueueSub" class="card-sub"></div>
+            <div id="recOfflineQueueList" class="rec-queue-list"></div>
+          </div>
+
           <div id="recList" class="rec-list"></div>
         </div>
       </section>
@@ -1383,6 +1479,42 @@
               <button type="button" class="tag-filter-chip" data-bat-preset="30" onclick="setBatteryThreshold(30)">30%</button>
               <button type="button" class="tag-filter-chip" data-bat-preset="50" onclick="setBatteryThreshold(50)">50%</button>
             </div>
+          </div>
+        </div>
+
+        <div class="card" id="batteryHistoryCard">
+          <div class="card-head">
+            <div>
+              <div class="card-title" data-i18n="batChartTitle">📈 ২৪-ঘণ্টা ব্যাটারি ব্যবহারের ইতিহাস</div>
+              <div class="card-sub" data-i18n="batChartSub">গত ২৪ ঘণ্টায় ফোনের ব্যাটারি শতাংশ ও চার্জিং ট্রেন্ড (রিয়েল-টাইম Recharts)</div>
+            </div>
+            <div class="btn-row">
+              <span id="batChartWindowPill" class="pill">--</span>
+              <span id="batChartNowPill" class="pill">--%</span>
+            </div>
+          </div>
+
+          <div class="bat-stats-grid">
+            <div class="bat-stat-box">
+              <span class="bat-stat-lbl" data-i18n="batStatHigh">২৪ঘণ্টা সর্বোচ্চ</span>
+              <span class="bat-stat-val" id="batStatHighVal">--</span>
+            </div>
+            <div class="bat-stat-box">
+              <span class="bat-stat-lbl" data-i18n="batStatLow">২৪ঘণ্টা সর্বনিম্ন</span>
+              <span class="bat-stat-val" id="batStatLowVal">--</span>
+            </div>
+            <div class="bat-stat-box">
+              <span class="bat-stat-lbl" data-i18n="batStatRate">গড় পরিবর্তন হার</span>
+              <span class="bat-stat-val" id="batStatRateVal">--</span>
+            </div>
+            <div class="bat-stat-box">
+              <span class="bat-stat-lbl" data-i18n="batStatSamples">সংরক্ষিত স্যাম্পল</span>
+              <span class="bat-stat-val" id="batStatSamplesVal">0</span>
+            </div>
+          </div>
+
+          <div class="bat-chart-shell">
+            <div id="batteryHistoryChartMount" style="width:100%; height:100%; min-width:0;"></div>
           </div>
         </div>
 
@@ -1873,12 +2005,15 @@
   <script>
     const i18n = {
       bn: {
-        tabPair: 'QR কানেক্ট ও অ্যাকাউন্ট',
-        tabScreen: 'WebRTC স্ক্রিন ও কন্ট্রোল',
-        tabCamera: 'WebRTC রিমোট ক্যামেরা',
-        tabMic: 'মাইক্রোফোন এক্সচেঞ্জ',
-        tabRec: 'কল রেকর্ডিং',
-        tabDevice: 'ডিভাইস স্ট্যাটাস',
+        grpConnect: 'কানেকশন ও ডিভাইস',
+        grpMedia: 'লাইভ মিডিয়া ও কন্ট্রোল',
+        grpTools: 'ম্যাপ, নিরাপত্তা ও ফাইল',
+        tabPair: '🔗 QR কানেক্ট ও অ্যাকাউন্ট',
+        tabScreen: '🖥️ WebRTC স্ক্রিন ও কন্ট্রোল',
+        tabCamera: '📷 WebRTC রিমোট ক্যামেরা',
+        tabMic: '🎙️ মাইক্রোফোন এক্সচেঞ্জ',
+        tabRec: '🎧 কল রেকর্ডিং',
+        tabDevice: '📱 ডিভাইস স্ট্যাটাস',
         btnLogout: 'লগআউট',
         micTitle: 'WebRTC রিমোট মাইক্রোফোন এক্সচেঞ্জ',
         micSub: 'মোবাইলের মাইক্রোফোন লাইভ শুনুন এবং ওয়েবসাইট থেকে কথা বলে মোবাইলের স্পিকারে পাঠান (Two-Way)',
@@ -2057,15 +2192,27 @@
         installTabMobile: '📱 মোবাইল (Android / iPhone)',
         installCopyUrl: '📋 অ্যাপ লিংক কপি',
         installNowBtn: '⬇️ এখনই ইন্সটল',
-        installModalOk: 'বুঝেছি'
+        installModalOk: 'বুঝেছি',
+        batChartTitle: '📈 ২৪-ঘণ্টা ব্যাটারি ব্যবহারের ইতিহাস',
+        batChartSub: 'গত ২৪ ঘণ্টায় ফোনের ব্যাটারি শতাংশ ও চার্জিং ট্রেন্ড (রিয়েল-টাইম Recharts)',
+        batStatHigh: '২৪ঘণ্টা সর্বোচ্চ',
+        batStatLow: '২৪ঘণ্টা সর্বনিম্ন',
+        batStatRate: 'গড় পরিবর্তন হার',
+        batStatSamples: 'সংরক্ষিত স্যাম্পল',
+        recAutoRecordLbl: 'অটো কল রেকর্ড (অফলাইনেও)',
+        recLiveCallBadge: '🔴 কল রেকর্ড চলছে',
+        recBtnSyncNow: '☁️ এখনই সিঙ্ক'
       },
       en: {
-        tabPair: 'QR Connect & Account',
-        tabScreen: 'WebRTC Screen & Control',
-        tabCamera: 'WebRTC Remote Camera',
-        tabMic: 'Microphone Exchange',
-        tabRec: 'Call Recordings',
-        tabDevice: 'Device Status',
+        grpConnect: 'Connection & Device',
+        grpMedia: 'Live Media & Control',
+        grpTools: 'Map, Security & Files',
+        tabPair: '🔗 QR Connect & Account',
+        tabScreen: '🖥️ WebRTC Screen & Control',
+        tabCamera: '📷 WebRTC Remote Camera',
+        tabMic: '🎙️ Microphone Exchange',
+        tabRec: '🎧 Call Recordings',
+        tabDevice: '📱 Device Status',
         btnLogout: 'Logout',
         micTitle: 'WebRTC Remote Microphone Exchange',
         micSub: 'Listen to phone mic live and talk from browser to phone speakerphone (Two-Way Intercom)',
@@ -2244,7 +2391,16 @@
         installTabMobile: '📱 Mobile (Android / iPhone)',
         installCopyUrl: '📋 Copy App Link',
         installNowBtn: '⬇️ Install Now',
-        installModalOk: 'Got it'
+        installModalOk: 'Got it',
+        batChartTitle: '📈 24-Hour Battery Consumption History',
+        batChartSub: 'Real-time 24-hour battery percentage & charging trend powered by Recharts',
+        batStatHigh: '24h High',
+        batStatLow: '24h Low',
+        batStatRate: 'Net Rate',
+        batStatSamples: 'Recorded Samples',
+        recAutoRecordLbl: 'Auto-Record Calls (Works Offline)',
+        recLiveCallBadge: '🔴 Recording Call Live',
+        recBtnSyncNow: '☁️ Sync Now'
       }
     };
 
@@ -2307,6 +2463,7 @@
       if (meta) meta.setAttribute('content', currentTheme === 'light' ? '#f4f7fb' : '#070b14');
       try { localStorage.setItem('droidlink_theme', currentTheme); } catch (_e) {}
       updateThemeBtnLabel();
+      if (typeof renderBatteryHistoryChart === 'function') renderBatteryHistoryChart(true);
     }
 
     function toggleTheme() {
@@ -2331,6 +2488,7 @@
       if (typeof syncMobileSidebarActiveLabel === 'function') syncMobileSidebarActiveLabel();
       if (typeof updateWebRtcPill === 'function') updateWebRtcPill();
       if (typeof renderInstallGuideContent === 'function') renderInstallGuideContent();
+      if (typeof renderBatteryHistoryChart === 'function') renderBatteryHistoryChart(true);
     }
     function toggleLang() {
       lang = lang === 'bn' ? 'en' : 'bn';
@@ -2697,6 +2855,11 @@
       }
       if (name === 'files') {
         loadFileRoots(false);
+      }
+      if (name === 'device') {
+        setTimeout(() => {
+          if (typeof renderBatteryHistoryChart === 'function') renderBatteryHistoryChart(true);
+        }, 60);
       }
     }
 
@@ -3420,13 +3583,18 @@
             remoteStream.addTrack(event.track);
             videoEl.srcObject = remoteStream;
           }
-          videoEl.onloadeddata = () => {
+          const revealIfFrameDecoded = () => {
+            if (entry.pc !== pc) return;
+            if ((videoEl.videoWidth || 0) <= 0) return;
             if (entry.fallbackTimer) { clearTimeout(entry.fallbackTimer); entry.fallbackTimer = null; }
             entry.mjpegFallback = false;
             fallbackImg.style.display = 'none';
             fallbackImg.removeAttribute('src');
             videoEl.style.display = 'block';
           };
+          videoEl.onloadeddata = revealIfFrameDecoded;
+          videoEl.onplaying = revealIfFrameDecoded;
+          videoEl.onresize = revealIfFrameDecoded;
           videoEl.play().catch(() => {});
           updateWebRtcPill();
         };
@@ -3835,6 +4003,8 @@
 
     let lastAccessibilityReady = false;
     let lastRemoteControlEnabled = true;
+    let lastPendingRecCount = -1;
+    let lastCallRecordingActive = false;
 
     async function toggleRemoteControlFromWeb(enabled) {
       const next = Boolean(enabled);
@@ -3844,6 +4014,109 @@
         lastRemoteControlEnabled = data.remoteControlEnabled;
       }
       setTimeout(refreshStatus, 250);
+    }
+
+    async function toggleAutoRecordFromWeb(enabled) {
+      const next = Boolean(enabled);
+      await postApi('/api/recording/auto-toggle', { enabled: next });
+      setTimeout(refreshStatus, 250);
+    }
+
+    async function syncQueuedRecordingsNow() {
+      await postApi('/api/recordings/sync');
+      setTimeout(loadRecordings, 900);
+    }
+
+    function formatRecTimestamp(tsMs) {
+      const n = Number(tsMs || 0);
+      if (!n || !Number.isFinite(n)) return '';
+      try {
+        return new Date(n).toLocaleString(lang === 'bn' ? 'bn-BD' : 'en-US', {
+          month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit'
+        });
+      } catch (_e) {
+        return new Date(n).toLocaleString();
+      }
+    }
+
+    function renderOfflineRecordingQueue(statusObj) {
+      const banner = document.getElementById('recOfflineQueueBanner');
+      const livePill = document.getElementById('recLiveCallPill');
+      const titleEl = document.getElementById('recQueueTitle');
+      const subEl = document.getElementById('recQueueSub');
+      const listEl = document.getElementById('recOfflineQueueList');
+      const autoChk = document.getElementById('recAutoRecordChk');
+      if (autoChk && statusObj && typeof statusObj.autoRecordPhoneCalls === 'boolean' && document.activeElement !== autoChk) {
+        autoChk.checked = statusObj.autoRecordPhoneCalls;
+      }
+      if (!banner || !listEl || !titleEl || !subEl) return;
+
+      const isRecording = Boolean(statusObj?.callRecording);
+      const pendingList = Array.isArray(statusObj?.pendingRecordings) ? statusObj.pendingRecordings : [];
+      const pendingCount = Math.max(Number(statusObj?.pendingRecordingsCount || 0), pendingList.length);
+
+      if (!isRecording && pendingCount <= 0) {
+        banner.style.display = 'none';
+        banner.classList.remove('is-active');
+        listEl.textContent = '';
+        return;
+      }
+
+      banner.style.display = 'flex';
+      banner.classList.toggle('is-active', isRecording || pendingCount > 0);
+      if (livePill) livePill.style.display = isRecording ? 'inline-flex' : 'none';
+
+      if (pendingCount > 0) {
+        titleEl.textContent = lang === 'bn'
+          ? `অপেক্ষমাণ অফলাইন কল রেকর্ডিং (${pendingCount}টি)`
+          : `Queued Offline Call Recordings (${pendingCount})`;
+        subEl.textContent = lang === 'bn'
+          ? 'মোবাইলে সংরক্ষিত আছে — ইন্টারনেট বা সংযোগ স্থির হলেই অটো ওয়েবসাইটে আপলোড হবে।'
+          : 'Saved safely on phone — uploads automatically to your website as soon as connectivity stabilizes.';
+      } else {
+        titleEl.textContent = lang === 'bn'
+          ? 'চলমান কল রেকর্ড হচ্ছে'
+          : 'Call Recording in Progress';
+        subEl.textContent = lang === 'bn'
+          ? 'কল শেষ হওয়ার সাথে সাথেই এটি কিউ ও সিঙ্ক তালিকায় যুক্ত হবে।'
+          : 'Will queue and sync automatically once the call ends.';
+      }
+
+      listEl.textContent = '';
+      pendingList.forEach((item) => {
+        const row = document.createElement('div');
+        row.className = 'rec-queue-item';
+        const left = document.createElement('div');
+        const strong = document.createElement('strong');
+        strong.textContent = (item.title || 'Call Recording') + (item.phoneNumber ? ` (${item.phoneNumber})` : '');
+        const meta = document.createElement('div');
+        meta.className = 'card-sub';
+        const secs = Math.round(Number(item.durationMs || 0) / 1000);
+        const kb = (Number(item.fileSizeBytes || 0) / 1024).toFixed(1);
+        const tsText = formatRecTimestamp(item.createdAt);
+        meta.textContent = [
+          item.callMode || 'OFFLINE_GSM',
+          formatRecDuration(secs),
+          `${kb} KB`,
+          tsText,
+          item.errorMessage || ''
+        ].filter(Boolean).join(' • ');
+        left.appendChild(strong);
+        left.appendChild(meta);
+
+        const st = document.createElement('span');
+        const rawStatus = String(item.syncStatus || 'PENDING').toUpperCase();
+        st.className = rawStatus === 'UPLOADING' ? 'pill cyan' : (rawStatus === 'FAILED' ? 'pill warn' : 'pill');
+        st.textContent = rawStatus === 'UPLOADING'
+          ? (lang === 'bn' ? '⬆️ আপলোড হচ্ছে' : 'UPLOADING')
+          : rawStatus === 'FAILED'
+            ? (lang === 'bn' ? '↻ রিট্রাই' : 'RETRY')
+            : (lang === 'bn' ? '⏳ কিউড (অফলাইন)' : 'QUEUED');
+
+        row.appendChild(left);
+        row.appendChild(st);
+        listEl.appendChild(row);
+      });
     }
 
     function sendControlCommand(payload, httpEndpoint) {
@@ -4182,6 +4455,16 @@
         renderAdminPanel(s);
         updateMapDeviceTelemetry(s);
         syncBatteryOptimizationUi(s);
+        renderOfflineRecordingQueue(s);
+        const nextPendingRec = Number(s.pendingRecordingsCount || 0);
+        const nextRecActive = Boolean(s.callRecording);
+        if ((lastPendingRecCount > 0 && nextPendingRec < lastPendingRecCount) ||
+            (lastCallRecordingActive && !nextRecActive)) {
+          setTimeout(loadRecordings, 450);
+        }
+        lastPendingRecCount = nextPendingRec;
+        lastCallRecordingActive = nextRecActive;
+        updateBatteryHistoryFromStatus(s.deviceId || 'local', s.batteryHistory, s);
         const cloudBtn = document.getElementById('openCloudDriveBtn');
         if (cloudBtn) {
           const rawUrl = String(s.vercelUrl || '').trim();
@@ -4907,7 +5190,8 @@
         const subEl = document.createElement('div');
         subEl.className = 'card-sub';
         const phonePart = item.phoneNumber ? `📞 ${item.phoneNumber} • ` : '';
-        subEl.textContent = `${phonePart}${item.callMode} • ${formatRecDuration(secs)} • ${(item.fileSizeBytes / 1024).toFixed(1)} KB`;
+        const tsPart = item.createdAt ? ` • ${formatRecTimestamp(item.createdAt)}` : '';
+        subEl.textContent = `${phonePart}${item.callMode} • ${formatRecDuration(secs)} • ${(item.fileSizeBytes / 1024).toFixed(1)} KB${tsPart}`;
         info.appendChild(titleEl);
         info.appendChild(subEl);
 
@@ -5436,6 +5720,7 @@
       lastBatAlertTriggered = false;
       syncBatteryThresholdUi();
       evaluateLowBatteryAlert(lastBatteryStatusSnapshot);
+      renderBatteryHistoryChart(true);
     }
 
     function setBatteryThreshold(val) {
@@ -5449,6 +5734,7 @@
       lastBatAlertTriggered = false;
       syncBatteryThresholdUi();
       evaluateLowBatteryAlert(lastBatteryStatusSnapshot);
+      renderBatteryHistoryChart(true);
     }
 
     function dismissLowBatteryBanner() {
@@ -5476,10 +5762,10 @@
           batPill.className = 'pill';
           batPill.textContent = '--%';
         } else if (triggered) {
-          batPill.className = 'pill offline';
+          batPill.className = isCharging ? 'pill offline charging' : 'pill offline';
           batPill.textContent = `⚠️ ${isCharging ? '⚡' : '🔋'} ${pct}%`;
         } else {
-          batPill.className = 'pill';
+          batPill.className = isCharging ? 'pill charging' : 'pill';
           batPill.textContent = `${isCharging ? '⚡' : '🔋'} ${pct}%`;
         }
       }
@@ -5604,6 +5890,368 @@
         showToast('Could not reach device');
       }
     }
+
+    const BAT_HIST_WINDOW_MS = 24 * 60 * 60 * 1000;
+    const BAT_HIST_STEADY_MS = 5 * 60 * 1000;
+    let batteryChartReactRoot = null;
+    let activeBatteryChartDeviceId = 'local';
+    let activeBatteryHistoryPoints = [];
+    let lastBatteryChartRenderSig = '';
+    let batteryRechartsRetryTimer = null;
+
+    function batteryHistoryStorageKey(devId) {
+      return 'droidlink_bat_hist_v1_' + String(devId || 'local').replace(/[^a-zA-Z0-9_-]/g, '_');
+    }
+
+    function normalizeClientBatteryHistory(rawList, nowMs = Date.now()) {
+      if (!Array.isArray(rawList) || !rawList.length) return [];
+      const cutoff = nowMs - BAT_HIST_WINDOW_MS;
+      const maxFuture = nowMs + 60000;
+      const valid = [];
+      for (const item of rawList) {
+        if (!item || typeof item !== 'object') continue;
+        const ts = Number(item.ts);
+        const pct = Number(item.pct);
+        if (!Number.isFinite(ts) || ts < cutoff || ts > maxFuture) continue;
+        if (!Number.isFinite(pct) || pct < 0 || pct > 100) continue;
+        valid.push({ ts: Math.round(ts), pct: Math.round(pct), charging: Boolean(item.charging) });
+      }
+      valid.sort((a, b) => a.ts - b.ts);
+      const out = [];
+      for (const pt of valid) {
+        const prev = out[out.length - 1];
+        if (!prev) {
+          out.push(pt);
+          continue;
+        }
+        if (pt.ts === prev.ts) {
+          out[out.length - 1] = pt;
+          continue;
+        }
+        if (pt.pct !== prev.pct || pt.charging !== prev.charging || pt.ts - prev.ts >= BAT_HIST_STEADY_MS) {
+          out.push(pt);
+        }
+      }
+      return out.length > 360 ? out.slice(-360) : out;
+    }
+
+    function loadLocalBatteryHistory(devId, nowMs = Date.now()) {
+      try {
+        const raw = localStorage.getItem(batteryHistoryStorageKey(devId));
+        if (!raw) return [];
+        return normalizeClientBatteryHistory(JSON.parse(raw), nowMs);
+      } catch (_e) {
+        return [];
+      }
+    }
+
+    function saveLocalBatteryHistory(devId, points) {
+      try {
+        localStorage.setItem(batteryHistoryStorageKey(devId), JSON.stringify(points));
+      } catch (_e) {}
+    }
+
+    function updateBatteryHistoryFromStatus(devId, serverHistory, deviceSnapshot) {
+      const cleanId = String(devId || 'local');
+      const nowMs = Date.now();
+      const localPts = loadLocalBatteryHistory(cleanId, nowMs);
+      const combined = [
+        ...localPts,
+        ...(Array.isArray(serverHistory) ? serverHistory : [])
+      ];
+      let normalized = normalizeClientBatteryHistory(combined, nowMs);
+
+      if (deviceSnapshot && typeof deviceSnapshot.batteryPercent === 'number') {
+        const pct = Math.max(0, Math.min(100, Math.round(deviceSnapshot.batteryPercent)));
+        const chg = Boolean(deviceSnapshot.isCharging);
+        const last = normalized[normalized.length - 1];
+        if (!last || last.charging !== chg) {
+          normalized = normalizeClientBatteryHistory([...normalized, { ts: nowMs, pct, charging: chg }], nowMs);
+        } else if (last.pct !== pct) {
+          if (nowMs - last.ts < 5000) {
+            normalized[normalized.length - 1] = { ts: nowMs, pct, charging: chg };
+          } else {
+            normalized = normalizeClientBatteryHistory([...normalized, { ts: nowMs, pct, charging: chg }], nowMs);
+          }
+        } else if (nowMs - last.ts >= BAT_HIST_STEADY_MS) {
+          normalized = normalizeClientBatteryHistory([...normalized, { ts: nowMs, pct, charging: chg }], nowMs);
+        }
+      }
+
+      activeBatteryChartDeviceId = cleanId;
+      activeBatteryHistoryPoints = normalized;
+      saveLocalBatteryHistory(cleanId, normalized);
+      renderBatteryHistoryChart(false);
+    }
+
+    function formatBatTimeShort(ts) {
+      try {
+        return new Date(Number(ts)).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+      } catch (_e) {
+        return '';
+      }
+    }
+
+    function formatBatDateTimeFull(ts) {
+      try {
+        return new Date(Number(ts)).toLocaleString([], {
+          month: 'short',
+          day: 'numeric',
+          hour: '2-digit',
+          minute: '2-digit'
+        });
+      } catch (_e) {
+        return '';
+      }
+    }
+
+    function formatBatSpanLabel(spanMs) {
+      if (!Number.isFinite(spanMs) || spanMs < 60000) {
+        return lang === 'bn' ? 'সংগ্রহ হচ্ছে' : 'Collecting';
+      }
+      const totalMin = Math.round(spanMs / 60000);
+      const hrs = Math.floor(totalMin / 60);
+      const mins = totalMin % 60;
+      if (hrs >= 23) return '24h';
+      if (hrs > 0) return mins > 0 ? `${hrs}h ${mins}m` : `${hrs}h`;
+      return `${totalMin}m`;
+    }
+
+    function BatteryChartTooltip(props) {
+      const React = window.React;
+      if (!React || !props || !props.active || !props.payload || !props.payload.length) return null;
+      const point = props.payload[0]?.payload;
+      if (!point) return null;
+      const isLight = currentTheme === 'light';
+      const chgTxt = point.charging
+        ? (lang === 'bn' ? '⚡ চার্জ হচ্ছে' : '⚡ Charging')
+        : (lang === 'bn' ? '🔋 ব্যাটারি ব্যবহার' : '🔋 Discharging');
+      const accent = point.charging
+        ? (isLight ? '#0284c7' : '#38bdf8')
+        : (point.pct < batAlertThreshold ? (isLight ? '#e11d48' : '#fb7185') : (isLight ? '#008f66' : '#00e5a3'));
+      return React.createElement(
+        'div',
+        {
+          style: {
+            background: isLight ? '#ffffff' : '#0f1626',
+            border: `1px solid ${isLight ? '#cbd5e1' : '#253554'}`,
+            borderRadius: '10px',
+            padding: '8px 11px',
+            boxShadow: isLight ? '0 6px 18px rgba(15,23,42,0.12)' : '0 8px 22px rgba(0,0,0,0.45)',
+            color: isLight ? '#0f172a' : '#f1f5f9',
+            fontSize: '12px',
+            lineHeight: '1.45'
+          }
+        },
+        React.createElement('div', { style: { color: isLight ? '#475569' : '#94a3b8', fontSize: '11px', marginBottom: '2px' } }, formatBatDateTimeFull(point.ts)),
+        React.createElement('div', { style: { fontWeight: 800, fontSize: '15px', fontFamily: 'monospace', color: accent } }, `${point.pct}%`),
+        React.createElement('div', { style: { fontWeight: 600, fontSize: '11px', marginTop: '2px' } }, chgTxt)
+      );
+    }
+
+    function BatteryHistoryRechartsView(props) {
+      const React = window.React;
+      const Recharts = window.Recharts;
+      const { points, isLight, language, threshold, thresholdEnabled } = props;
+      if (!points || points.length < 2) {
+        const hasOne = points && points.length === 1;
+        const badgeText = hasOne
+          ? (language === 'bn' ? `প্রথম রিডিং: ${points[0].pct}%` : `1st Reading: ${points[0].pct}%`)
+          : (language === 'bn' ? 'লাইভ টেলিমেট্রি অপেক্ষমাণ' : 'Waiting for Telemetry');
+        const descText = hasOne
+          ? (language === 'bn'
+              ? 'পরবর্তী ব্যাটারি পরিবর্তন বা ৫ মিনিট পর পর ২৪-ঘণ্টার গ্রাফ অঙ্কিত হবে।'
+              : 'Chart draws automatically on the next battery level change or 5-minute interval.')
+          : (language === 'bn'
+              ? 'ফোন সংযুক্ত হলে রিয়েল-টাইম ব্যাটারি স্যাম্পল স্বয়ংক্রিয়ভাবে এখানে সংরক্ষিত হবে।'
+              : 'Real battery readings are recorded automatically once the phone host reports status.');
+        return React.createElement(
+          'div',
+          { className: 'bat-empty-state' },
+          React.createElement('span', { className: 'bat-empty-badge' }, badgeText),
+          React.createElement('div', null, descText)
+        );
+      }
+
+      const strokeColor = isLight ? '#008f66' : '#00e5a3';
+      const gridColor = isLight ? '#cbd5e1' : '#253554';
+      const tickColor = isLight ? '#475569' : '#94a3b8';
+      const warnColor = isLight ? '#d97706' : '#f59e0b';
+      const chargeColor = isLight ? '#0284c7' : '#38bdf8';
+
+      const { ResponsiveContainer, AreaChart, Area, XAxis, YAxis, CartesianGrid, Tooltip, ReferenceLine } = Recharts;
+      const showSparseDots = points.length <= 36;
+
+      return React.createElement(
+        ResponsiveContainer,
+        { width: '100%', height: '100%' },
+        React.createElement(
+          AreaChart,
+          { data: points, margin: { top: 14, right: 16, left: -12, bottom: 4 } },
+          React.createElement(
+            'defs',
+            null,
+            React.createElement(
+              'linearGradient',
+              { id: 'dlBatteryAreaGrad', x1: '0', y1: '0', x2: '0', y2: '1' },
+              React.createElement('stop', { offset: '5%', stopColor: strokeColor, stopOpacity: 0.42 }),
+              React.createElement('stop', { offset: '95%', stopColor: strokeColor, stopOpacity: 0.02 })
+            )
+          ),
+          React.createElement(CartesianGrid, { strokeDasharray: '3 3', stroke: gridColor, vertical: false }),
+          React.createElement(XAxis, {
+            dataKey: 'ts',
+            type: 'number',
+            scale: 'time',
+            domain: ['dataMin', 'dataMax'],
+            minTickGap: 36,
+            tick: { fill: tickColor, fontSize: 11 },
+            axisLine: { stroke: gridColor },
+            tickLine: false,
+            tickFormatter: formatBatTimeShort
+          }),
+          React.createElement(YAxis, {
+            domain: [0, 100],
+            ticks: [0, 25, 50, 75, 100],
+            tick: { fill: tickColor, fontSize: 11 },
+            axisLine: false,
+            tickLine: false,
+            tickFormatter: (v) => `${v}%`
+          }),
+          React.createElement(Tooltip, { content: React.createElement(BatteryChartTooltip) }),
+          thresholdEnabled
+            ? React.createElement(ReferenceLine, {
+                y: threshold,
+                stroke: warnColor,
+                strokeDasharray: '5 4',
+                strokeWidth: 1.5,
+                label: {
+                  value: `${threshold}%`,
+                  position: 'insideTopRight',
+                  fill: warnColor,
+                  fontSize: 11,
+                  fontWeight: 700
+                }
+              })
+            : null,
+          React.createElement(Area, {
+            type: 'monotone',
+            dataKey: 'pct',
+            stroke: strokeColor,
+            strokeWidth: 2.5,
+            fill: 'url(#dlBatteryAreaGrad)',
+            fillOpacity: 1,
+            isAnimationActive: false,
+            dot: showSparseDots
+              ? (dotProps) => {
+                  const isChg = Boolean(dotProps?.payload?.charging);
+                  return React.createElement('circle', {
+                    key: `dot-${dotProps.index}`,
+                    cx: dotProps.cx,
+                    cy: dotProps.cy,
+                    r: 3,
+                    fill: isChg ? chargeColor : strokeColor,
+                    stroke: isLight ? '#ffffff' : '#070b14',
+                    strokeWidth: 1.2
+                  });
+                }
+              : false,
+            activeDot: { r: 5, stroke: strokeColor, strokeWidth: 2, fill: isLight ? '#ffffff' : '#070b14' }
+          })
+        )
+      );
+    }
+
+    function renderBatteryHistoryChart(force = false) {
+      const points = activeBatteryHistoryPoints || [];
+      const highEl = document.getElementById('batStatHighVal');
+      const lowEl = document.getElementById('batStatLowVal');
+      const rateEl = document.getElementById('batStatRateVal');
+      const samplesEl = document.getElementById('batStatSamplesVal');
+      const winPill = document.getElementById('batChartWindowPill');
+      const nowPill = document.getElementById('batChartNowPill');
+
+      if (points.length) {
+        let high = 0;
+        let low = 100;
+        for (const p of points) {
+          if (p.pct > high) high = p.pct;
+          if (p.pct < low) low = p.pct;
+        }
+        const first = points[0];
+        const last = points[points.length - 1];
+        const spanMs = last.ts - first.ts;
+        if (highEl) highEl.textContent = `${high}%`;
+        if (lowEl) lowEl.textContent = `${low}%`;
+        if (rateEl) {
+          if (points.length >= 2 && spanMs >= 60000) {
+            const perHr = (last.pct - first.pct) / (spanMs / 3600000);
+            rateEl.textContent = `${perHr >= 0 ? '+' : ''}${perHr.toFixed(1)}%/hr`;
+          } else {
+            rateEl.textContent = '--';
+          }
+        }
+        if (samplesEl) samplesEl.textContent = String(points.length);
+        if (winPill) {
+          winPill.className = points.length >= 2 ? 'pill live' : 'pill';
+          winPill.textContent = formatBatSpanLabel(spanMs);
+        }
+        if (nowPill) {
+          const lowNow = Boolean(batAlertEnabled && last.pct < batAlertThreshold);
+          const activelyCharging = Boolean(lastBatteryStatusSnapshot && lastBatteryStatusSnapshot.isCharging && last.charging);
+          nowPill.className = ['pill', lowNow ? 'offline' : '', activelyCharging ? 'charging' : '']
+            .filter(Boolean)
+            .join(' ');
+          nowPill.textContent = `${last.charging ? '⚡' : '🔋'} ${last.pct}%`;
+        }
+      } else {
+        if (highEl) highEl.textContent = '--';
+        if (lowEl) lowEl.textContent = '--';
+        if (rateEl) rateEl.textContent = '--';
+        if (samplesEl) samplesEl.textContent = '0';
+        if (winPill) {
+          winPill.className = 'pill';
+          winPill.textContent = '--';
+        }
+        if (nowPill) {
+          nowPill.className = 'pill';
+          nowPill.textContent = '--%';
+        }
+      }
+
+      const mountEl = document.getElementById('batteryHistoryChartMount');
+      if (!mountEl) return;
+
+      if (!window.React || !window.ReactDOMClient || !window.Recharts) {
+        if (!batteryRechartsRetryTimer) {
+          batteryRechartsRetryTimer = setTimeout(() => {
+            batteryRechartsRetryTimer = null;
+            renderBatteryHistoryChart(true);
+          }, 250);
+        }
+        return;
+      }
+
+      const lastPt = points[points.length - 1];
+      const sig = `${activeBatteryChartDeviceId}|${points.length}|${lastPt ? lastPt.ts + ':' + lastPt.pct + ':' + lastPt.charging : 'empty'}|${currentTheme}|${lang}|${batAlertEnabled}|${batAlertThreshold}`;
+      if (!force && sig === lastBatteryChartRenderSig) return;
+      lastBatteryChartRenderSig = sig;
+
+      if (!batteryChartReactRoot) {
+        batteryChartReactRoot = window.ReactDOMClient.createRoot(mountEl);
+      }
+      batteryChartReactRoot.render(
+        window.React.createElement(BatteryHistoryRechartsView, {
+          points,
+          isLight: currentTheme === 'light',
+          language: lang,
+          threshold: batAlertThreshold,
+          thresholdEnabled: batAlertEnabled
+        })
+      );
+    }
+
+    renderBatteryHistoryChart(true);
 
     function playGeofenceAlertBeep() {
       try {
@@ -6937,16 +7585,20 @@
 
     // Verify current browser session token (HttpOnly cookie / in-memory Bearer) on app load and tab return
     verifySessionTokenOnLoad({ quietIfMissing: true });
+    function resumePortalConnectionOnActive() {
+      if (!sessionVerified) return;
+      startPortalTimers();
+      refreshStatus();
+      if (Date.now() - lastSessionCheckAt > 30000) {
+        verifySessionTokenOnLoad({ quietIfMissing: true });
+      }
+    }
     document.addEventListener('visibilitychange', () => {
-      if (document.visibilityState === 'visible' && sessionVerified && Date.now() - lastSessionCheckAt > 60000) {
-        verifySessionTokenOnLoad({ quietIfMissing: true });
+      if (document.visibilityState === 'visible') {
+        resumePortalConnectionOnActive();
       }
     });
-    window.addEventListener('focus', () => {
-      if (sessionVerified && Date.now() - lastSessionCheckAt > 60000) {
-        verifySessionTokenOnLoad({ quietIfMissing: true });
-      }
-    });
+    window.addEventListener('focus', resumePortalConnectionOnActive);
     window.addEventListener('online', handleLocalNetworkChange);
     if (navigator.connection && typeof navigator.connection.addEventListener === 'function') {
       navigator.connection.addEventListener('change', handleLocalNetworkChange);

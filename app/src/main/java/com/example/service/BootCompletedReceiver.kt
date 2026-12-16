@@ -47,6 +47,17 @@ class BootCompletedReceiver : BroadcastReceiver() {
                 }
                 if (settings.keepAlwaysOn) {
                     WebPortalService.start(appCtx, fromBackground = true)
+                    com.example.data.remote.VercelRelayClient.wakeActiveRelay()
+                }
+                if (settings.autoUploadAfterCall &&
+                    (settings.websiteUploadUrl.isNotBlank() || settings.vercelRelayUrl.isNotBlank())
+                ) {
+                    runCatching {
+                        val synced = app.repository.syncAllPending()
+                        if (synced > 0) {
+                            com.example.data.remote.VercelRelayClient.wakeActiveRelay()
+                        }
+                    }
                 }
             } catch (t: Throwable) {
                 Log.w("BootCompletedReceiver", "Boot/restart task warning", t)

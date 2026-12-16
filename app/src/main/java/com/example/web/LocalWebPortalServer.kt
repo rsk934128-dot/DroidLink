@@ -18,6 +18,7 @@ import com.example.data.auth.AuthSession
 import com.example.data.model.CallMode
 import com.example.data.repository.DroidLinkRepository
 import com.example.service.AntiTheftSirenManager
+import com.example.service.BatteryHistoryTracker
 import com.example.service.CallRecorderService
 import com.example.service.DeviceTelemetryHelper
 import com.example.service.DroidLinkDeviceAdminReceiver
@@ -383,6 +384,25 @@ class LocalWebPortalServer(
                     return
                 }
 
+                if (isGetOrHead && path == "/vendor/battery-recharts.min.js") {
+                    val vendorBytes = runCatching {
+                        context.assets.open("vendor/battery-recharts.min.js").use { it.readBytes() }
+                    }.getOrNull()
+                    if (vendorBytes != null) {
+                        sendResponse(
+                            output = output,
+                            code = 200,
+                            contentType = "application/javascript; charset=utf-8",
+                            bytes = vendorBytes,
+                            extraHeaders = listOf("Cache-Control: public, max-age=86400"),
+                            headOnly = headOnly
+                        )
+                        return
+                    }
+                    sendJson(output, 404, JSONObject().put("error", "Vendor asset not found"))
+                    return
+                }
+
                 val settings = runBlocking { repository.getSettings() }
 
                 // Public Auth Endpoints
@@ -579,6 +599,7 @@ class LocalWebPortalServer(
                             val batteryOpt = DeviceTelemetryHelper.readBatteryOptimizationSnapshot(context)
                             put("batteryPercent", batteryPct)
                             put("isCharging", charging)
+                            put("batteryHistory", BatteryHistoryTracker.toJsonArray(context))
                             put("batteryUnrestricted", batteryOpt.batteryUnrestricted)
                             put("powerSaveMode", batteryOpt.powerSaveMode)
                             put("ecoBatteryOptimization", settings.ecoBatteryOptimizationEnabled)
@@ -701,6 +722,26 @@ class LocalWebPortalServer(
                             put("mediaVolumePercent", volSnap.mediaPercent)
                             put("notificationVolumePercent", volSnap.notificationPercent)
                             put("vercelUrl", settings.vercelRelayUrl)
+                            put("autoRecordPhoneCalls", settings.autoRecordPhoneCalls)
+                            put("autoUploadAfterCall", settings.autoUploadAfterCall)
+                            val pendingRows = runBlocking { repository.getUnsyncedRecordingsForStatus() }
+                            put("pendingRecordingsCount", pendingRows.size)
+                            val pendingArr = JSONArray()
+                            pendingRows.take(10).forEach { rec ->
+                                pendingArr.put(
+                                    JSONObject()
+                                        .put("id", rec.id)
+                                        .put("title", rec.title)
+                                        .put("phoneNumber", rec.phoneNumber)
+                                        .put("callMode", rec.callMode)
+                                        .put("durationMs", rec.durationMs)
+                                        .put("fileSizeBytes", rec.fileSizeBytes)
+                                        .put("createdAt", rec.createdAt)
+                                        .put("syncStatus", rec.syncStatus)
+                                        .put("errorMessage", rec.errorMessage ?: "")
+                                )
+                            }
+                            put("pendingRecordings", pendingArr)
                         }
                         sendJson(output, 200, json)
                     }
@@ -1059,6 +1100,36 @@ class LocalWebPortalServer(
                         CallRecorderService.stop(context)
                         ServiceStateBus.setLastWebEvent("Call recording stopped & queued from Web")
                         sendJson(output, 200, JSONObject().put("message", "Recording stopped & synced"))
+                    }
+
+                    method == "POST" && path == "/api/recording/auto-toggle" -> {
+                        val json = runCatching {
+                            JSONObject(String(bodyBytes, StandardCharsets.UTF_8))
+                        }.getOrNull() ?: JSONObject()
+                        val enabled = json.optBoolean("enabled", true)
+                        runBlocking {
+                            repository.updateAutoRecordPhoneCalls(enabled)
+                        }
+                        val app = context.applicationContext as? com.example.DroidLinkApp
+                        if (enabled && hasPerm(Manifest.permission.READ_PHONE_STATE)) {
+                            app?.phoneCallMonitor?.startMonitoring()
+                        } else if (!enabled) {
+                            app?.phoneCallMonitor?.stopMonitoring()
+                        }
+                        ServiceStateBus.setLastWebEvent(
+                            if (enabled) "Auto Phone Call Recording turned ON" else "Auto Phone Call Recording turned OFF"
+                        )
+                        com.example.data.remote.VercelRelayClient.wakeActiveRelay()
+                        sendJson(
+                            output,
+                            200,
+                            JSONObject()
+                                .put("autoRecordPhoneCalls", enabled)
+                                .put(
+                                    "message",
+                                    if (enabled) "Auto Phone Call Recording turned ON" else "Auto Phone Call Recording turned OFF"
+                                )
+                        )
                     }
 
                     method == "POST" && path == "/api/mic/start" -> {
@@ -2013,14 +2084,7 @@ class LocalWebPortalServer(
     }
 
     private fun readBatteryInfo(): Pair<Int, Boolean> {
-        val statusIntent = context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
-        val level = statusIntent?.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) ?: -1
-        val scale = statusIntent?.getIntExtra(BatteryManager.EXTRA_SCALE, 100) ?: 100
-        val status = statusIntent?.getIntExtra(BatteryManager.EXTRA_STATUS, -1) ?: -1
-        val pct = if (level >= 0 && scale > 0) (level * 100) / scale else 0
-        val charging = status == BatteryManager.BATTERY_STATUS_CHARGING ||
-            status == BatteryManager.BATTERY_STATUS_FULL
-        return pct to charging
+        return BatteryHistoryTracker.readAndRecordCurrentBattery(context)
     }
 
     private fun readFreeStorageMb(): Long {

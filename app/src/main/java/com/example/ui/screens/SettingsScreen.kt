@@ -83,6 +83,7 @@ fun SettingsScreen(
     onToggleTheme: () -> Unit = {},
     onToggleLanguage: () -> Unit,
     onUpdateLowBatteryAlert: (Boolean, Int) -> Unit = { _, _ -> },
+    onToggleMuteAudioAlerts: (Boolean) -> Unit = {},
     onToggleEcoBatteryOpt: (Boolean) -> Unit = {},
     onRequestPermissions: () -> Unit,
     modifier: Modifier = Modifier
@@ -573,6 +574,23 @@ fun SettingsScreen(
                                 onUpdateLowBatteryAlert(enabled, displayedPct)
                             },
                             modifier = Modifier.testTag("settings_low_battery_switch")
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = strings.lowBatAlertsMutedLbl,
+                            style = MaterialTheme.typography.bodyLarge,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Switch(
+                            checked = settings.audioAlertsMuted,
+                            onCheckedChange = onToggleMuteAudioAlerts,
+                            modifier = Modifier.testTag("settings_low_battery_mute_switch")
                         )
                     }
 

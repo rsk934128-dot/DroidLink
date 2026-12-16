@@ -47,7 +47,7 @@ class DroidLinkRepository(
         dao.deleteById(recording.id)
     }
 
-    private fun resolveRecordingUploadUrl(settings: AppSettings): String {
+    fun resolveRecordingUploadUrl(settings: AppSettings): String {
         val direct = settings.websiteUploadUrl.trim()
         if (direct.isNotBlank()) return direct
         val vercel = settings.vercelRelayUrl.trim().trimEnd('/')
@@ -56,6 +56,13 @@ class DroidLinkRepository(
         } else {
             ""
         }
+    }
+
+    private fun resolveAccountEmail(settings: AppSettings): String {
+        return settings.pairedAccountEmail
+            .ifBlank { settings.loggedInAccountEmail }
+            .trim()
+            .lowercase()
     }
 
     suspend fun uploadRecordingNow(recordingId: Long): UploadResult {
@@ -67,9 +74,10 @@ class DroidLinkRepository(
             recording = entity,
             websiteUrl = resolveRecordingUploadUrl(settings),
             token = settings.pairingPin,
-            accountEmail = settings.pairedAccountEmail,
+            accountEmail = resolveAccountEmail(settings),
             deviceId = settings.deviceId,
-            deviceName = settings.deviceName
+            deviceName = settings.deviceName,
+            accountProof = settings.cloudAccountProof.trim()
         )
     }
 
@@ -79,10 +87,23 @@ class DroidLinkRepository(
         return syncManager.syncPendingQueue(
             websiteUrl = resolveRecordingUploadUrl(settings),
             token = settings.pairingPin,
-            accountEmail = settings.pairedAccountEmail,
+            accountEmail = resolveAccountEmail(settings),
             deviceId = settings.deviceId,
-            deviceName = settings.deviceName
+            deviceName = settings.deviceName,
+            accountProof = settings.cloudAccountProof.trim(),
+            isCurrentlyRecording = com.example.service.ServiceStateBus.state.value.isCallRecording
         )
+    }
+
+    suspend fun getUnsyncedRecordingsForStatus(): List<CallRecordingEntity> {
+        val isRecording = com.example.service.ServiceStateBus.state.value.isCallRecording
+        if (!isRecording) {
+            runCatching { syncManager.recoverStuckRecordings(isCurrentlyRecording = false) }
+        }
+        return dao.getUnsyncedQueueSnapshot().filterNot {
+            it.syncStatus == com.example.data.model.SyncStatus.FAILED.name &&
+                it.errorMessage == "Audio file missing or empty"
+        }
     }
 
     suspend fun testWebsiteConnection(url: String, token: String): Result<String> {
@@ -104,6 +125,7 @@ class DroidLinkRepository(
     suspend fun updatePairedAccountEmail(email: String) = prefs.setPairedAccountEmail(email)
     suspend fun updateVercelRelayUrl(url: String) = prefs.setVercelRelayUrl(url)
     suspend fun updateLoggedInAccount(email: String, displayName: String) = prefs.setLoggedInAccount(email, displayName)
+    suspend fun updateCloudAccountProof(proof: String) = prefs.setCloudAccountProof(proof)
     suspend fun clearLoggedInAccount() = prefs.clearLoggedInAccount()
     suspend fun updateAdminLockPin(pin: String) = prefs.setAdminLockPin(pin)
 
@@ -154,6 +176,9 @@ class DroidLinkRepository(
 
     suspend fun setLowBatteryAlertConfig(enabled: Boolean, thresholdPercent: Int) =
         prefs.setLowBatteryAlertConfig(enabled, thresholdPercent)
+
+    suspend fun setAudioAlertsMuted(muted: Boolean) =
+        prefs.setAudioAlertsMuted(muted)
 
     suspend fun setEcoBatteryOptimizationEnabled(enabled: Boolean) =
         prefs.setEcoBatteryOptimizationEnabled(enabled)

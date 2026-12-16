@@ -67,8 +67,10 @@ data class AppSettings(
     val permissionsGrantedOnce: Boolean = false,
     val lowBatteryAlertEnabled: Boolean = true,
     val lowBatteryThresholdPercent: Int = 20,
+    val audioAlertsMuted: Boolean = false,
     val ecoBatteryOptimizationEnabled: Boolean = false,
-    val remoteControlEnabled: Boolean = true
+    val remoteControlEnabled: Boolean = true,
+    val cloudAccountProof: String = ""
 )
 
 class SettingsPreferences(private val context: Context) {
@@ -112,8 +114,10 @@ class SettingsPreferences(private val context: Context) {
         val PERMISSIONS_GRANTED_ONCE = booleanPreferencesKey("permissions_granted_once")
         val LOW_BATTERY_ALERT_ENABLED = booleanPreferencesKey("low_battery_alert_enabled")
         val LOW_BATTERY_THRESHOLD_PERCENT = intPreferencesKey("low_battery_threshold_percent")
+        val AUDIO_ALERTS_MUTED = booleanPreferencesKey("audio_alerts_muted")
         val ECO_BATTERY_OPTIMIZATION_ENABLED = booleanPreferencesKey("eco_battery_optimization_enabled")
         val REMOTE_CONTROL_ENABLED = booleanPreferencesKey("remote_control_enabled")
+        val CLOUD_ACCOUNT_PROOF = stringPreferencesKey("cloud_account_proof")
     }
 
     private fun defaultDeviceName(): String =
@@ -180,8 +184,10 @@ class SettingsPreferences(private val context: Context) {
             permissionsGrantedOnce = prefs[Keys.PERMISSIONS_GRANTED_ONCE] ?: false,
             lowBatteryAlertEnabled = prefs[Keys.LOW_BATTERY_ALERT_ENABLED] ?: true,
             lowBatteryThresholdPercent = (prefs[Keys.LOW_BATTERY_THRESHOLD_PERCENT] ?: 20).coerceIn(5, 95),
+            audioAlertsMuted = prefs[Keys.AUDIO_ALERTS_MUTED] ?: false,
             ecoBatteryOptimizationEnabled = prefs[Keys.ECO_BATTERY_OPTIMIZATION_ENABLED] ?: false,
-            remoteControlEnabled = prefs[Keys.REMOTE_CONTROL_ENABLED] ?: true
+            remoteControlEnabled = prefs[Keys.REMOTE_CONTROL_ENABLED] ?: true,
+            cloudAccountProof = prefs[Keys.CLOUD_ACCOUNT_PROOF] ?: ""
         )
     }
 
@@ -261,10 +267,16 @@ class SettingsPreferences(private val context: Context) {
         }
     }
 
+    suspend fun setCloudAccountProof(proof: String) {
+        val cleaned = proof.trim().take(2048)
+        context.dataStore.edit { it[Keys.CLOUD_ACCOUNT_PROOF] = cleaned }
+    }
+
     suspend fun clearLoggedInAccount() {
         context.dataStore.edit {
             it[Keys.LOGGED_IN_ACCOUNT_EMAIL] = ""
             it[Keys.LOGGED_IN_ACCOUNT_NAME] = ""
+            it[Keys.CLOUD_ACCOUNT_PROOF] = ""
         }
     }
 
@@ -374,6 +386,12 @@ class SettingsPreferences(private val context: Context) {
         context.dataStore.edit { prefs ->
             prefs[Keys.LOW_BATTERY_ALERT_ENABLED] = enabled
             prefs[Keys.LOW_BATTERY_THRESHOLD_PERCENT] = clamped
+        }
+    }
+
+    suspend fun setAudioAlertsMuted(muted: Boolean) {
+        context.dataStore.edit { prefs ->
+            prefs[Keys.AUDIO_ALERTS_MUTED] = muted
         }
     }
 

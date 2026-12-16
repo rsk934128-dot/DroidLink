@@ -19,6 +19,7 @@ import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
 import com.example.data.remote.CloudHttpClient
+import com.example.service.BatteryHistoryTracker
 import com.example.service.NotificationHelper
 import com.example.service.RemoteSessionWatchdog
 import com.example.service.ServiceStateBus
@@ -283,15 +284,41 @@ class ExampleRobolectricTest {
     fun `web console html includes mobile program sidebar drawer and toggle buttons`() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val html = context.assets.open("web_console.html").bufferedReader().use { it.readText() }
-        assertTrue(html.contains("id=\"mobileSidebarBtn\""))
-        assertTrue(html.contains("id=\"mobileSidebarFab\""))
-        assertTrue(html.contains("id=\"programSidebar\""))
-        assertTrue(html.contains("id=\"sidebarBackdrop\""))
-        assertTrue(html.contains("function toggleMobileSidebar()"))
-        assertTrue(html.contains("function closeMobileSidebar()"))
-        assertTrue(html.contains("id=\"installAppBtn\""))
-        assertTrue(html.contains("href=\"/manifest.webmanifest\""))
-        assertTrue(html.contains("function triggerInstallWebApp()"))
+        listOf(
+            "id=\"mobileSidebarBtn\"",
+            "id=\"mobileSidebarFab\"",
+            "id=\"programSidebar\"",
+            "id=\"sidebarBackdrop\"",
+            "class=\"sidebar-group-label\"",
+            "function toggleMobileSidebar()",
+            "function closeMobileSidebar()",
+            "id=\"installAppBtn\"",
+            "href=\"/manifest.webmanifest\"",
+            "function triggerInstallWebApp()"
+        ).forEach { token ->
+            assertTrue("Local web_console.html missing mobile sidebar token: $token", html.contains(token))
+        }
+
+        val vercelHtmlFile = listOf(
+            File("vercel-web/public/index.html"),
+            File("../vercel-web/public/index.html")
+        ).firstOrNull { it.exists() }
+        if (vercelHtmlFile != null) {
+            val cloudHtml = vercelHtmlFile.readText()
+            listOf(
+                "id=\"mobileSidebarBtn\"",
+                "id=\"mobileSidebarFab\"",
+                "id=\"programSidebar\"",
+                "id=\"sidebarBackdrop\"",
+                "class=\"sidebar-group-label\"",
+                "function toggleMobileSidebar()",
+                "function closeMobileSidebar()",
+                "function openMobileSidebar()",
+                "function syncMobileSidebarActiveLabel("
+            ).forEach { token ->
+                assertTrue("Vercel index.html missing mobile sidebar token: $token", cloudHtml.contains(token))
+            }
+        }
     }
 
     @Test
@@ -796,7 +823,7 @@ class ExampleRobolectricTest {
         assertTrue(localHtml.contains("url(\"data:image/svg+xml,"))
 
         val localSw = app.assets.open("sw.js").bufferedReader().use { it.readText() }
-        assertTrue(localSw.contains("droidlink-pwa-v3"))
+        assertTrue(localSw.contains("droidlink-pwa-v4"))
         assertTrue(localSw.contains("Promise.allSettled"))
 
         val vercelRoot = listOf(File("vercel-web/public"), File("../vercel-web/public"))
@@ -809,7 +836,7 @@ class ExampleRobolectricTest {
             assertTrue(cloudHtml.contains("url(\"data:image/svg+xml,"))
 
             val cloudSw = File(vercelRoot, "sw.js").readText()
-            assertTrue(cloudSw.contains("droidlink-pwa-v3"))
+            assertTrue(cloudSw.contains("droidlink-pwa-v4"))
             assertTrue(cloudSw.contains("Promise.allSettled"))
         }
     }
@@ -866,4 +893,235 @@ class ExampleRobolectricTest {
             assertTrue(cloudManifest.getJSONArray("screenshots").length() >= 2)
         }
     }
+
+    @Test
+    fun `repository persists and clears cloudAccountProof safely`() = runBlocking {
+        val app = ApplicationProvider.getApplicationContext<DroidLinkApp>()
+
+        app.repository.updateCloudAccountProof("proof_payload.sig_value")
+        val saved = app.repository.getSettings()
+        assertEquals("proof_payload.sig_value", saved.cloudAccountProof)
+
+        app.repository.clearLoggedInAccount()
+        val cleared = app.repository.getSettings()
+        assertEquals("", cleared.cloudAccountProof)
+    }
+
+    @Test
+    fun `cloud and local consoles include camera relay fallback, videoWidth frame gate, and visibility reconnect`() {
+        val app = ApplicationProvider.getApplicationContext<DroidLinkApp>()
+        val localHtml = app.assets.open("web_console.html").bufferedReader().use { it.readText() }
+        assertTrue(localHtml.contains("videoEl.videoWidth"))
+        assertTrue(localHtml.contains("resumePortalConnectionOnActive"))
+
+        val vercelRoot = listOf(File("vercel-web/public"), File("../vercel-web/public"))
+            .firstOrNull { it.exists() }
+        if (vercelRoot != null) {
+            val cloudHtml = File(vercelRoot, "index.html").readText()
+            listOf(
+                "id=\"cameraFallbackImg\"",
+                "fetchCameraFallbackFrame",
+                "startCameraFallbackPoller",
+                "videoEl.videoWidth",
+                "resumeCloudConnectionOnActive"
+            ).forEach { token ->
+                assertTrue("Vercel console missing SIM camera/reconnect token: $token", cloudHtml.contains(token))
+            }
+        }
+    }
+
+    @Test
+    fun `battery history tracker records transitions, prunes 24h window, and serializes cleanly`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        BatteryHistoryTracker.clearHistory(context)
+
+        val now = 1_760_000_000_000L
+        val over24hAgo = now - BatteryHistoryTracker.WINDOW_MS - 60_000L
+
+        BatteryHistoryTracker.recordSample(context, 95, false, over24hAgo)
+        BatteryHistoryTracker.recordSample(context, 80, false, now - 6 * 3600_000L)
+        // Same pct & charging within 5 min should not duplicate
+        BatteryHistoryTracker.recordSample(context, 80, false, now - 6 * 3600_000L + 30_000L)
+        // Charging transition should record even at same pct
+        BatteryHistoryTracker.recordSample(context, 80, true, now - 5 * 3600_000L)
+        // Percentage increase while charging should record
+        BatteryHistoryTracker.recordSample(context, 92, true, now - 4 * 3600_000L)
+        // Steady sample >= 5 min later should record
+        BatteryHistoryTracker.recordSample(context, 92, true, now - 3 * 3600_000L)
+
+        val history = BatteryHistoryTracker.getHistory(context, now)
+        assertEquals(4, history.size)
+        assertEquals(80, history[0].pct)
+        assertFalse(history[0].charging)
+        assertEquals(80, history[1].pct)
+        assertTrue(history[1].charging)
+        assertEquals(92, history[2].pct)
+        assertEquals(92, history[3].pct)
+
+        val arr = BatteryHistoryTracker.toJsonArray(context, nowMs = now)
+        assertEquals(4, arr.length())
+        assertEquals(92, arr.getJSONObject(3).getInt("pct"))
+
+        BatteryHistoryTracker.clearHistory(context)
+    }
+
+    @Test
+    fun `device diagnostics tabs include recharts 24h battery consumption chart and vendor bundle`() {
+        val app = ApplicationProvider.getApplicationContext<DroidLinkApp>()
+        val vendorJs = app.assets.open("vendor/battery-recharts.min.js").bufferedReader().use { it.readText() }
+        assertTrue("Local vendor Recharts bundle should not be empty", vendorJs.length > 50_000)
+
+        val localHtml = app.assets.open("web_console.html").bufferedReader().use { it.readText() }
+        listOf(
+            "/vendor/battery-recharts.min.js",
+            "id=\"batteryHistoryCard\"",
+            "id=\"batteryHistoryChartMount\"",
+            "BatteryHistoryRechartsView",
+            "AreaChart",
+            "ResponsiveContainer",
+            "ReferenceLine",
+            "batteryChargingPulse",
+            ".pill.charging"
+        ).forEach { token ->
+            assertTrue("Local console missing Recharts battery chart token: $token", localHtml.contains(token))
+        }
+
+        val vercelRoot = listOf(File("vercel-web/public"), File("../vercel-web/public"))
+            .firstOrNull { it.exists() }
+        if (vercelRoot != null) {
+            val cloudVendor = File(vercelRoot, "vendor/battery-recharts.min.js")
+            assertTrue("Vercel vendor Recharts bundle must exist", cloudVendor.exists() && cloudVendor.length() > 50_000)
+
+            val cloudHtml = File(vercelRoot, "index.html").readText()
+            listOf(
+                "/vendor/battery-recharts.min.js",
+                "id=\"batteryHistoryCard\"",
+                "id=\"batteryHistoryChartMount\"",
+                "BatteryHistoryRechartsView",
+                "AreaChart",
+                "ResponsiveContainer",
+                "ReferenceLine",
+                "batteryChargingPulse",
+                ".pill.charging"
+            ).forEach { token ->
+                assertTrue("Vercel console missing Recharts battery chart token: $token", cloudHtml.contains(token))
+            }
+        }
+    }
+
+    @Test
+    fun `offline call recording recovery and queued upload with accountProof work end-to-end`() = runBlocking {
+        val app = ApplicationProvider.getApplicationContext<DroidLinkApp>()
+        val cm = app.getSystemService(Context.CONNECTIVITY_SERVICE) as android.net.ConnectivityManager
+        val shadowCm = Shadows.shadowOf(cm)
+        val capabilities = org.robolectric.shadows.ShadowNetworkCapabilities.newInstance()
+        Shadows.shadowOf(capabilities).addCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET)
+        shadowCm.setNetworkCapabilities(cm.activeNetwork, capabilities)
+
+        val audioFile = File(app.repository.recordingsDir(), "offline_test_${System.currentTimeMillis()}.m4a")
+        audioFile.writeBytes("FAKE_AAC_AUDIO_BYTES".toByteArray())
+
+        // Insert a crashed/orphaned RECORDING row older than 4s and a stale UPLOADING row
+        val oldCreatedAt = System.currentTimeMillis() - 10_000L
+        val insertedId = app.repository.insertRecording(
+            com.example.data.model.CallRecordingEntity(
+                title = "Offline GSM Test",
+                phoneNumber = "+8801712345678",
+                callMode = com.example.data.model.CallMode.OFFLINE_GSM.name,
+                filePath = audioFile.absolutePath,
+                durationMs = 8_500L,
+                fileSizeBytes = audioFile.length(),
+                createdAt = oldCreatedAt,
+                syncStatus = com.example.data.model.SyncStatus.RECORDING.name
+            )
+        )
+
+        val recovered = app.repository.syncManager.recoverStuckRecordings(isCurrentlyRecording = false)
+        assertTrue("Expected orphaned offline recording to be recovered", recovered >= 1)
+        val afterRecover = app.repository.getRecordingById(insertedId)
+        assertEquals(com.example.data.model.SyncStatus.PENDING.name, afterRecover?.syncStatus)
+
+        // Spin up a minimal HTTP server to capture headers and body when syncAllPending runs
+        val server = java.net.ServerSocket(0)
+        val port = server.localPort
+        val capturedRequest = CompletableDeferred<String>()
+        val acceptThread = Thread {
+            runCatching {
+                server.accept().use { sock ->
+                    val input = sock.getInputStream()
+                    val buf = ByteArray(16384)
+                    val read = input.read(buf)
+                    val reqText = if (read > 0) String(buf, 0, read, Charsets.UTF_8) else ""
+                    capturedRequest.complete(reqText)
+                    val jsonBody = """{"ok":true,"id":"$insertedId","url":"http://127.0.0.1:$port/api/recordings?action=audio&id=$insertedId"}"""
+                    val response = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: ${jsonBody.length}\r\nConnection: close\r\n\r\n$jsonBody"
+                    sock.getOutputStream().write(response.toByteArray(Charsets.UTF_8))
+                    sock.getOutputStream().flush()
+                }
+            }
+        }
+        acceptThread.start()
+
+        try {
+            app.repository.updateWebsiteUrl("")
+            app.repository.updateVercelRelayUrl("http://127.0.0.1:$port")
+            app.repository.updateLoggedInAccount("offline.sync@gmail.com", "Offline User")
+            app.repository.updatePairedAccountEmail("")
+            app.repository.updateCloudAccountProof("proof_token_abc.sig123")
+            app.repository.updatePin("654321")
+
+            val resolvedUrl = app.repository.resolveRecordingUploadUrl(app.repository.getSettings())
+            assertEquals("http://127.0.0.1:$port/api/recordings", resolvedUrl)
+
+            val synced = app.repository.syncAllPending()
+            assertTrue("Expected queued offline recording to sync when online", synced >= 1)
+
+            val rawHttp = capturedRequest.await()
+            assertTrue(rawHttp.contains("POST /api/recordings"))
+            assertTrue(rawHttp.lowercase().contains("x-droidlink-email: offline.sync@gmail.com"))
+            assertTrue(rawHttp.lowercase().contains("x-droidlink-account-proof: proof_token_abc.sig123"))
+
+            val finalEntity = app.repository.getRecordingById(insertedId)
+            assertEquals(com.example.data.model.SyncStatus.SYNCED.name, finalEntity?.syncStatus)
+        } finally {
+            runCatching { server.close() }
+            runCatching { audioFile.delete() }
+            runCatching { app.repository.getRecordingById(insertedId)?.let { app.repository.deleteRecording(it) } }
+        }
+    }
+
+    @Test
+    fun `web consoles display offline recording queue banner, auto-record toggle, and pending queue refresh`() {
+        val app = ApplicationProvider.getApplicationContext<DroidLinkApp>()
+        val localHtml = app.assets.open("web_console.html").bufferedReader().use { it.readText() }
+        listOf(
+            "id=\"recOfflineQueueBanner\"",
+            "id=\"recOfflineQueueList\"",
+            "id=\"recAutoRecordChk\"",
+            "function renderOfflineRecordingQueue(",
+            "function toggleAutoRecordFromWeb(",
+            "pendingRecordingsCount",
+            "/api/recording/auto-toggle"
+        ).forEach { token ->
+            assertTrue("Local console missing offline recording queue token: $token", localHtml.contains(token))
+        }
+
+        val vercelRoot = listOf(File("vercel-web/public"), File("../vercel-web/public"))
+            .firstOrNull { it.exists() }
+        if (vercelRoot != null) {
+            val cloudHtml = File(vercelRoot, "index.html").readText()
+            listOf(
+                "id=\"recOfflineQueueBanner\"",
+                "id=\"recOfflineQueueList\"",
+                "id=\"recAutoRecordChk\"",
+                "function renderOfflineRecordingQueue(",
+                "function toggleAutoRecordFromCloud(",
+                "pendingRecordingsCount",
+                "rec_auto_toggle"
+            ).forEach { token ->
+                assertTrue("Vercel console missing offline recording queue token: $token", cloudHtml.contains(token))
+            }
+        }
+    }
 }
+

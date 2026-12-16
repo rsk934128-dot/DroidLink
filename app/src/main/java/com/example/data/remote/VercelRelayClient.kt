@@ -5,14 +5,19 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.net.Uri
 import android.os.BatteryManager
 import android.os.Build
+import android.util.Base64
 import android.util.Log
 import androidx.core.content.ContextCompat
+import java.io.ByteArrayOutputStream
 import com.example.data.model.CallMode
 import com.example.data.repository.DroidLinkRepository
 import com.example.service.AntiTheftSirenManager
+import com.example.service.BatteryHistoryTracker
 import com.example.service.CallRecorderService
 import com.example.service.DeviceTelemetryHelper
 import com.example.service.DroidLinkDeviceAdminReceiver
@@ -70,7 +75,23 @@ class VercelRelayClient(
     }
 
     private var loopJob: Job? = null
+    private var camRelayJob: Job? = null
     private val wakeSignal = Channel<Unit>(Channel.CONFLATED)
+
+    @Volatile
+    private var latestProof: String = ""
+
+    @Volatile
+    private var lastBatteryHistorySyncMs: Long = 0L
+
+    @Volatile
+    private var wasRelayOnline: Boolean = false
+
+    @Volatile
+    private var lastAutoSyncAttemptMs: Long = 0L
+
+    @Volatile
+    private var consecutiveSyncFailures: Int = 0
 
     fun wakeNow() {
         wakeSignal.trySend(Unit)
@@ -78,6 +99,7 @@ class VercelRelayClient(
 
     fun start() {
         activeInstance = this
+        ensureCameraFrameRelayLoop()
         if (loopJob?.isActive == true) {
             wakeNow()
             return
@@ -94,6 +116,8 @@ class VercelRelayClient(
                 val pin = settings.pairingPin.trim()
                 val deviceId = settings.deviceId.trim()
                 val deviceName = settings.deviceName.trim().ifBlank { "${Build.MANUFACTURER} ${Build.MODEL}" }
+                val accountProof = settings.cloudAccountProof.trim()
+                latestProof = accountProof
 
                 if (!baseUrl.startsWith("http") || email.isBlank() || deviceId.isBlank()) {
                     val reason = when {
@@ -122,6 +146,11 @@ class VercelRelayClient(
                         val batteryOpt = DeviceTelemetryHelper.readBatteryOptimizationSnapshot(context)
                         put("batteryPercent", batteryPct)
                         put("isCharging", charging)
+                        val nowMs = System.currentTimeMillis()
+                        if (lastBatteryHistorySyncMs == 0L || nowMs - lastBatteryHistorySyncMs >= 120_000L) {
+                            lastBatteryHistorySyncMs = nowMs
+                            put("batteryHistory", BatteryHistoryTracker.toJsonArray(context, maxPoints = 288, nowMs = nowMs))
+                        }
                         put("batteryUnrestricted", batteryOpt.batteryUnrestricted)
                         put("powerSaveMode", batteryOpt.powerSaveMode)
                         put("ecoBatteryOptimization", settings.ecoBatteryOptimizationEnabled)
@@ -154,6 +183,26 @@ class VercelRelayClient(
                         put("accessibilityNeedsRebind", !a11yBound && a11yInSettings)
                         put("remoteControlEnabled", settings.remoteControlEnabled)
                         put("callRecording", state.isCallRecording)
+                        put("autoRecordPhoneCalls", settings.autoRecordPhoneCalls)
+                        put("autoUploadAfterCall", settings.autoUploadAfterCall)
+                        val pendingRows = runCatching { repository.getUnsyncedRecordingsForStatus() }.getOrDefault(emptyList())
+                        put("pendingRecordingsCount", pendingRows.size)
+                        val pendingArr = JSONArray()
+                        pendingRows.take(10).forEach { rec ->
+                            pendingArr.put(
+                                JSONObject()
+                                    .put("id", rec.id)
+                                    .put("title", rec.title)
+                                    .put("phoneNumber", rec.phoneNumber)
+                                    .put("callMode", rec.callMode)
+                                    .put("durationMs", rec.durationMs)
+                                    .put("fileSizeBytes", rec.fileSizeBytes)
+                                    .put("createdAt", rec.createdAt)
+                                    .put("syncStatus", rec.syncStatus)
+                                    .put("errorMessage", rec.errorMessage ?: "")
+                            )
+                        }
+                        put("pendingRecordings", pendingArr)
                         put("micActive", state.isMicExchangeActive)
                         put("micMuted", state.isMicMuted)
                         put("speakerphoneOn", state.isSpeakerphoneOn)
@@ -229,11 +278,15 @@ class VercelRelayClient(
                         put("notificationVolumePercent", volSnap.notificationPercent)
                     }
 
-                    val req = Request.Builder()
+                    val reqBuilder = Request.Builder()
                         .url("$baseUrl/api/device?action=heartbeat")
                         .header("Authorization", "Bearer $pin")
                         .header("X-DroidLink-Email", email)
                         .header("X-DroidLink-Device-Id", deviceId)
+                    if (accountProof.isNotBlank()) {
+                        reqBuilder.header("X-DroidLink-Account-Proof", accountProof)
+                    }
+                    val req = reqBuilder
                         .post(payload.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
                         .build()
 
@@ -275,13 +328,45 @@ class VercelRelayClient(
                                         "Website closed — camera & mic stopped automatically"
                                     )
                                 }
+                                val nowMs = System.currentTimeMillis()
+                                val pendingCount = payload.optInt("pendingRecordingsCount", 0)
+                                val justReconnected = !wasRelayOnline
+                                wasRelayOnline = true
+                                if (settings.autoUploadAfterCall && pendingCount > 0) {
+                                    val shift = consecutiveSyncFailures.coerceIn(0, 3)
+                                    val cooldownMs = if (justReconnected) 0L else (12_000L shl shift).coerceAtMost(60_000L)
+                                    if (nowMs - lastAutoSyncAttemptMs >= cooldownMs) {
+                                        lastAutoSyncAttemptMs = nowMs
+                                        scope.launch {
+                                            val synced = runCatching { repository.syncAllPending() }.getOrDefault(0)
+                                            if (synced > 0) {
+                                                consecutiveSyncFailures = 0
+                                                ServiceStateBus.setLastWebEvent("Synced $synced offline call recording(s) to website")
+                                                wakeNow()
+                                            } else {
+                                                val stillPending = runCatching {
+                                                    repository.getUnsyncedRecordingsForStatus().isNotEmpty()
+                                                }.getOrDefault(false)
+                                                if (stillPending) {
+                                                    consecutiveSyncFailures = (consecutiveSyncFailures + 1).coerceAtMost(4)
+                                                } else {
+                                                    consecutiveSyncFailures = 0
+                                                }
+                                            }
+                                        }
+                                    }
+                                } else if (pendingCount == 0) {
+                                    consecutiveSyncFailures = 0
+                                }
                             } else {
+                                wasRelayOnline = false
                                 val errMsg = json?.optString("error").orEmpty().ifBlank { "HTTP ${resp.code}" }
                                 ServiceStateBus.updateVercelRelayState(false, baseUrl, errMsg)
                             }
                         }
                     }
                 } catch (e: Exception) {
+                    wasRelayOnline = false
                     if (RemoteSessionWatchdog.hasActiveRemoteMedia()) {
                         RemoteSessionWatchdog.markNetworkHandover()
                     }
@@ -295,10 +380,10 @@ class VercelRelayClient(
                     ecoSettingEnabled = settings.ecoBatteryOptimizationEnabled
                 )
                 val nextDelay = when {
-                    hadActivity -> 900L
-                    live.isCameraStreaming || live.isScreenMonitoring || live.isMicExchangeActive || live.webrtcControlConnected -> 1500L
-                    ecoThrottle -> 9000L
-                    else -> 3200L
+                    hadActivity -> 800L
+                    live.isCameraStreaming || live.isScreenMonitoring || live.isMicExchangeActive || live.webrtcControlConnected -> 1400L
+                    ecoThrottle -> 6000L
+                    else -> 2400L
                 }
                 withTimeoutOrNull(nextDelay) { wakeSignal.receive() }
             }
@@ -309,9 +394,97 @@ class VercelRelayClient(
         if (activeInstance === this) {
             activeInstance = null
         }
+        camRelayJob?.cancel()
+        camRelayJob = null
         loopJob?.cancel()
         loopJob = null
         ServiceStateBus.updateVercelRelayState(false, null, "Stopped")
+    }
+
+    private fun ensureCameraFrameRelayLoop() {
+        if (camRelayJob?.isActive == true) return
+        camRelayJob = scope.launch {
+            var lastSentSeq = -1L
+            while (isActive) {
+                val st = ServiceStateBus.state.value
+                if (!st.isCameraStreaming || st.webrtcCameraConnected) {
+                    if (!st.isCameraStreaming) lastSentSeq = -1L
+                    delay(900L)
+                    continue
+                }
+                val settings = runCatching { repository.getSettings() }.getOrNull()
+                val baseUrl = normalizeOrigin(settings?.vercelRelayUrl.orEmpty())
+                val email = (settings?.pairedAccountEmail?.ifBlank { settings.loggedInAccountEmail } ?: "")
+                    .trim()
+                    .lowercase()
+                val pin = settings?.pairingPin?.trim().orEmpty()
+                val deviceId = settings?.deviceId?.trim().orEmpty()
+                val proof = settings?.cloudAccountProof?.trim().orEmpty()
+                if (proof.isNotBlank()) latestProof = proof
+
+                val seq = ServiceStateBus.cameraFrameSeq.get()
+                val frameBytes = ServiceStateBus.latestCameraFrame
+                if (baseUrl.startsWith("http") &&
+                    email.isNotBlank() &&
+                    deviceId.isNotBlank() &&
+                    frameBytes != null &&
+                    frameBytes.isNotEmpty() &&
+                    seq != lastSentSeq
+                ) {
+                    val compactJpeg = compressFrameForCloudRelay(frameBytes)
+                    if (compactJpeg != null && compactJpeg.isNotEmpty()) {
+                        val b64 = Base64.encodeToString(compactJpeg, Base64.NO_WRAP)
+                        if (b64.length <= 200_000) {
+                            val bodyJson = JSONObject()
+                                .put("deviceId", deviceId)
+                                .put("lens", if (st.cameraLensFacing == 0) "FRONT" else "BACK")
+                                .put("ts", System.currentTimeMillis())
+                                .put("frameBase64", b64)
+                            val reqBuilder = Request.Builder()
+                                .url("$baseUrl/api/device?action=camframe")
+                                .header("Authorization", "Bearer $pin")
+                                .header("X-DroidLink-Email", email)
+                                .header("X-DroidLink-Device-Id", deviceId)
+                            if (proof.isNotBlank()) {
+                                reqBuilder.header("X-DroidLink-Account-Proof", proof)
+                            }
+                            val req = reqBuilder
+                                .post(bodyJson.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
+                                .build()
+                            val ok = runCatching {
+                                CloudHttpClient.executeWithFallback { httpClient ->
+                                    httpClient.newCall(req).execute().use { it.isSuccessful }
+                                }
+                            }.getOrDefault(false)
+                            if (ok) {
+                                lastSentSeq = seq
+                            }
+                        }
+                    }
+                }
+                delay(320L)
+            }
+        }
+    }
+
+    private fun compressFrameForCloudRelay(rawJpeg: ByteArray): ByteArray? {
+        if (rawJpeg.size <= 38_000) return rawJpeg
+        return runCatching {
+            val bmp = BitmapFactory.decodeByteArray(rawJpeg, 0, rawJpeg.size) ?: return@runCatching rawJpeg
+            val maxW = 480
+            val scaled = if (bmp.width > maxW) {
+                val targetH = ((bmp.height.toFloat() / bmp.width.toFloat()) * maxW).toInt().coerceAtLeast(160)
+                Bitmap.createScaledBitmap(bmp, maxW, targetH, true).also {
+                    if (it !== bmp) bmp.recycle()
+                }
+            } else {
+                bmp
+            }
+            val out = ByteArrayOutputStream()
+            scaled.compress(Bitmap.CompressFormat.JPEG, 55, out)
+            scaled.recycle()
+            out.toByteArray()
+        }.getOrDefault(rawJpeg)
     }
 
     private fun normalizeOrigin(raw: String): String {
@@ -648,6 +821,24 @@ class VercelRelayClient(
                     val count = repository.syncAllPending()
                     ServiceStateBus.addAdminAudit("Cloud Admin synced $count recording(s)")
                     ServiceStateBus.setLastWebEvent("Synced $count recording(s)")
+                    wakeNow()
+                }
+            }
+
+            "rec_auto_toggle" -> {
+                val enabled = cmd.optBoolean("enabled", true)
+                scope.launch {
+                    repository.updateAutoRecordPhoneCalls(enabled)
+                    val app = context.applicationContext as? com.example.DroidLinkApp
+                    if (enabled && hasPerm(Manifest.permission.READ_PHONE_STATE)) {
+                        app?.phoneCallMonitor?.startMonitoring()
+                    } else if (!enabled) {
+                        app?.phoneCallMonitor?.stopMonitoring()
+                    }
+                    ServiceStateBus.setLastWebEvent(
+                        if (enabled) "Auto Phone Call Recording turned ON" else "Auto Phone Call Recording turned OFF"
+                    )
+                    wakeNow()
                 }
             }
 
@@ -844,11 +1035,16 @@ class VercelRelayClient(
         val rawBody = body.toString()
         repeat(2) { attempt ->
             val delivered = runCatching {
-                val req = Request.Builder()
+                val reqBuilder = Request.Builder()
                     .url(url)
                     .header("Authorization", "Bearer $pin")
                     .header("X-DroidLink-Email", email)
                     .header("X-DroidLink-Device-Id", deviceId)
+                val proof = latestProof
+                if (proof.isNotBlank()) {
+                    reqBuilder.header("X-DroidLink-Account-Proof", proof)
+                }
+                val req = reqBuilder
                     .post(rawBody.toRequestBody("application/json; charset=utf-8".toMediaType()))
                     .build()
                 CloudHttpClient.executeWithFallback { httpClient ->
@@ -867,13 +1063,6 @@ class VercelRelayClient(
     }
 
     private fun readBatteryInfo(): Pair<Int, Boolean> {
-        val statusIntent = context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
-        val level = statusIntent?.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) ?: -1
-        val scale = statusIntent?.getIntExtra(BatteryManager.EXTRA_SCALE, 100) ?: 100
-        val status = statusIntent?.getIntExtra(BatteryManager.EXTRA_STATUS, -1) ?: -1
-        val pct = if (level >= 0 && scale > 0) (level * 100) / scale else 0
-        val charging = status == BatteryManager.BATTERY_STATUS_CHARGING ||
-            status == BatteryManager.BATTERY_STATUS_FULL
-        return pct to charging
+        return BatteryHistoryTracker.readAndRecordCurrentBattery(context)
     }
 }

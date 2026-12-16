@@ -1,4 +1,4 @@
-const CACHE_NAME = 'droidlink-pwa-v3';
+const CACHE_NAME = 'droidlink-pwa-v4';
 const OFFLINE_URL = '/offline.html';
 
 const CORE_PRECACHE_ASSETS = [
@@ -12,7 +12,8 @@ const CORE_PRECACHE_ASSETS = [
   '/icons/favicon-32x32.png',
   '/icons/favicon-48x48.png',
   '/icons/apple-touch-icon.png',
-  '/icons/icon-192.png'
+  '/icons/icon-192.png',
+  '/vendor/battery-recharts.min.js'
 ];
 
 self.addEventListener('install', (event) => {

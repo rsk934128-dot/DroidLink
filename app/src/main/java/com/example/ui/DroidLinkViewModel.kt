@@ -399,11 +399,20 @@ class DroidLinkViewModel(application: Application) : AndroidViewModel(applicatio
                     val hasWebsiteUrl = cleanVercel.startsWith("https://") || cleanVercel.startsWith("http://")
                     if (hasWebsiteUrl && !skipWebsiteCheck) {
                         val action = if (isRegister) "register" else "login"
+                        val currentSettings = repo.getSettings()
+                        val existingProof = currentSettings.cloudAccountProof.takeIf {
+                            it.isNotBlank() &&
+                                (currentSettings.pairedAccountEmail.equals(cleanEmail, ignoreCase = true) ||
+                                    currentSettings.loggedInAccountEmail.equals(cleanEmail, ignoreCase = true))
+                        }.orEmpty()
                         val bodyJson = JSONObject().apply {
                             put("email", cleanEmail)
                             put("password", password)
                             if (displayName.isNotBlank()) {
                                 put("name", displayName.trim())
+                            }
+                            if (existingProof.isNotBlank()) {
+                                put("accountProof", existingProof)
                             }
                         }
                         val req = Request.Builder()
@@ -436,10 +445,12 @@ class DroidLinkViewModel(application: Application) : AndroidViewModel(applicatio
                                         resolvedEmail.substringBefore('@')
                                     } ?: resolvedEmail.substringBefore('@')
                                     val pairCode = json?.optString("pairCode", "").orEmpty().trim()
+                                    val accountProof = json?.optString("accountProof", "").orEmpty().trim()
 
                                     repo.updateVercelRelayUrl(cleanVercel)
                                     repo.updateWebsiteUrl("$cleanVercel/api/recordings")
                                     if (pairCode.isNotBlank()) repo.updatePin(pairCode)
+                                    if (accountProof.isNotBlank()) repo.updateCloudAccountProof(accountProof)
                                     repo.updatePairedAccountEmail(resolvedEmail)
                                     repo.updateLoggedInAccount(resolvedEmail, resolvedName)
                                     runCatching {
@@ -920,6 +931,21 @@ class DroidLinkViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
+    fun setAudioAlertsMuted(muted: Boolean) {
+        viewModelScope.launch {
+            repo.setAudioAlertsMuted(muted)
+            showMessage(
+                if (settings.value.useBengaliUi) {
+                    if (muted) "ব্যাটারি ও অ্যালার্ট শব্দ মিউট করা হয়েছে"
+                    else "ব্যাটারি ও অ্যালার্ট শব্দ চালু করা হয়েছে"
+                } else {
+                    if (muted) "Notification audio alerts muted"
+                    else "Notification audio alerts unmuted"
+                }
+            )
+        }
+    }
+
     fun setEcoBatteryOptimization(enabled: Boolean) {
         viewModelScope.launch {
             repo.setEcoBatteryOptimizationEnabled(enabled)
@@ -979,6 +1005,9 @@ class DroidLinkViewModel(application: Application) : AndroidViewModel(applicatio
                     }
                     runCatching { WebPortalService.start(app) }
                     VercelRelayClient.wakeActiveRelay()
+                    if (settings.value.autoUploadAfterCall) {
+                        runCatching { repo.syncAllPending() }
+                    }
                     ServiceStateBus.setLastWebEvent("QR Paired: ${email.ifBlank { "Website" }}")
                     showMessage("Connected to ${email.ifBlank { "Website" }}")
                 }
@@ -997,6 +1026,9 @@ class DroidLinkViewModel(application: Application) : AndroidViewModel(applicatio
                     }
                     runCatching { WebPortalService.start(app) }
                     VercelRelayClient.wakeActiveRelay()
+                    if (settings.value.autoUploadAfterCall) {
+                        runCatching { repo.syncAllPending() }
+                    }
                     showMessage("Connected to ${email.ifBlank { "Website" }}")
                 }
                 true
@@ -1007,6 +1039,9 @@ class DroidLinkViewModel(application: Application) : AndroidViewModel(applicatio
                     repo.updateWebsiteUrl("$clean/api/recordings")
                     runCatching { WebPortalService.start(app) }
                     VercelRelayClient.wakeActiveRelay()
+                    if (settings.value.autoUploadAfterCall) {
+                        runCatching { repo.syncAllPending() }
+                    }
                     showMessage("Vercel URL paired")
                 }
                 true
@@ -1035,6 +1070,9 @@ class DroidLinkViewModel(application: Application) : AndroidViewModel(applicatio
             }
             runCatching { WebPortalService.start(app) }
             VercelRelayClient.wakeActiveRelay()
+            if (settings.value.autoUploadAfterCall) {
+                runCatching { repo.syncAllPending() }
+            }
             ServiceStateBus.setLastWebEvent("Paired: $cleanEmail")
             showMessage("Connected to $cleanEmail")
         }
@@ -1064,6 +1102,9 @@ class DroidLinkViewModel(application: Application) : AndroidViewModel(applicatio
             if (pinText.isNotBlank()) repo.updatePin(pinText)
             runCatching { WebPortalService.start(app) }
             VercelRelayClient.wakeActiveRelay()
+            if (settings.value.autoUploadAfterCall) {
+                runCatching { repo.syncAllPending() }
+            }
             showMessage("Settings saved")
         }
     }

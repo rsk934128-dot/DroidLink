@@ -40,6 +40,7 @@ object CloudHttpClient {
             .connectTimeout(10, TimeUnit.SECONDS)
             .readTimeout(14, TimeUnit.SECONDS)
             .writeTimeout(16, TimeUnit.SECONDS)
+            .pingInterval(20, TimeUnit.SECONDS)
             .retryOnConnectionFailure(true)
             .build()
     }
@@ -50,6 +51,7 @@ object CloudHttpClient {
             .connectTimeout(12, TimeUnit.SECONDS)
             .readTimeout(16, TimeUnit.SECONDS)
             .writeTimeout(18, TimeUnit.SECONDS)
+            .pingInterval(20, TimeUnit.SECONDS)
             .retryOnConnectionFailure(true)
             .build()
     }

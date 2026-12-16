@@ -280,7 +280,7 @@ class WebPortalService : Service(), LifecycleOwner {
         when (intent?.action) {
             ACTION_STOP -> {
                 explicitlyStopped = true
-                lastStartRequestMs = 0L
+                cancelKeepaliveAlarm()
                 portalStartJob?.cancel()
                 portalStartJob = null
                 emiWatchdogJob?.cancel()
@@ -468,6 +468,11 @@ class WebPortalService : Service(), LifecycleOwner {
                             AntiTheftSirenManager.onUrgentSync = { relay.wakeNow() }
                             runCatching { SimChangeMonitor.registerSystemCallbacks(this@WebPortalService) }
                             SimChangeMonitor.evaluateAsync(this@WebPortalService)
+                            if (loadedSettings.keepAlwaysOn) {
+                                scheduleKeepaliveAlarm()
+                            } else {
+                                cancelKeepaliveAlarm()
+                            }
                             relay.start()
                             runCatching { DeviceTelemetryHelper.startLiveLocationTracking(this@WebPortalService) }
                             startEmiWatchdog()
@@ -487,11 +492,56 @@ class WebPortalService : Service(), LifecycleOwner {
 
     private fun startEmiWatchdog() {
         if (emiWatchdogJob?.isActive == true) return
+        var keepaliveTicks = 0
+        runCatching { BatteryHistoryTracker.readAndRecordCurrentBattery(this@WebPortalService) }
         emiWatchdogJob = watchdogScope.launch {
             while (isActive) {
                 runCatching { EmiLockManager.evaluateAndEnforce(this@WebPortalService) }
+                runCatching { BatteryHistoryTracker.readAndRecordCurrentBattery(this@WebPortalService) }
+                keepaliveTicks++
+                if (keepaliveTicks % 4 == 0 && ServiceStateBus.keepAlwaysOnCached && !explicitlyStopped) {
+                    scheduleKeepaliveAlarm()
+                    VercelRelayClient.wakeActiveRelay()
+                }
                 delay(15_000L)
             }
+        }
+    }
+
+    private fun keepalivePendingIntent(flags: Int): PendingIntent? {
+        val restartIntent = Intent(applicationContext, BootCompletedReceiver::class.java).apply {
+            action = BootCompletedReceiver.ACTION_RESTART_PORTAL_HOST
+        }
+        return PendingIntent.getBroadcast(
+            applicationContext,
+            7071,
+            restartIntent,
+            flags
+        )
+    }
+
+    private fun scheduleKeepaliveAlarm() {
+        runCatching {
+            val alarmManager = getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
+            val pending = keepalivePendingIntent(
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            ) ?: return
+            alarmManager.setAndAllowWhileIdle(
+                AlarmManager.ELAPSED_REALTIME_WAKEUP,
+                SystemClock.elapsedRealtime() + 85_000L,
+                pending
+            )
+        }
+    }
+
+    private fun cancelKeepaliveAlarm() {
+        runCatching {
+            val alarmManager = getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
+            val pending = keepalivePendingIntent(
+                PendingIntent.FLAG_NO_CREATE or PendingIntent.FLAG_IMMUTABLE
+            ) ?: return
+            alarmManager.cancel(pending)
+            pending.cancel()
         }
     }
 
@@ -661,6 +711,11 @@ class WebPortalService : Service(), LifecycleOwner {
         isServiceActive = false
         isForegroundPromoted = false
         lastStartRequestMs = 0L
+        if (explicitlyStopped || !ServiceStateBus.keepAlwaysOnCached) {
+            cancelKeepaliveAlarm()
+        } else {
+            scheduleKeepaliveAlarm()
+        }
         emiWatchdogJob?.cancel()
         emiWatchdogJob = null
         watchdogScope.cancel()

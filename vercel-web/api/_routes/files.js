@@ -1,16 +1,17 @@
 const crypto = require('crypto');
 const {
+  ONLINE_WINDOW_MS,
   getJson,
   setJson,
   deleteJson,
   pushQueue,
+  rehydrateUserFromProof,
   requireUser,
   readJsonBody,
   normalizeEmail,
   isKvEnabled
 } = require('../_lib/store');
 
-const ONLINE_WINDOW_MS = 35000;
 const ALLOWED_OPS = new Set(['roots', 'list', 'mkdir', 'delete', 'upload', 'download', 'revoke']);
 
 function cleanDeviceId(raw) {
@@ -28,11 +29,15 @@ function hasCsrfHeader(req) {
   return String(req?.headers?.['x-requested-with'] || '') === 'DroidLink';
 }
 
-async function verifyDeviceAuth(email, pin) {
+async function verifyDeviceAuth(email, pin, accountProofToken = '') {
   if (!email || !pin) {
     return { ok: false, code: 'MISSING_CREDENTIALS', message: 'Missing Gmail or Pairing PIN' };
   }
-  const user = await getJson(`user:${email}`);
+  let user = await getJson(`user:${email}`);
+  if ((!user || !user.passwordHash) && accountProofToken) {
+    const restored = await rehydrateUserFromProof(accountProofToken, email);
+    if (restored) user = restored;
+  }
   if (user) {
     if (user.pairCode === pin) {
       return { ok: true };
@@ -74,7 +79,8 @@ module.exports = async function handler(req, res) {
       ? auth.slice(7).trim()
       : String(body.pairCode || '').trim();
 
-    const check = await verifyDeviceAuth(email, pin);
+    const accountProof = String(req.headers['x-droidlink-account-proof'] || body.accountProof || '').trim();
+    const check = await verifyDeviceAuth(email, pin, accountProof);
     if (!check.ok) {
       return res.status(401).json({ error: check.message, errorCode: check.code });
     }

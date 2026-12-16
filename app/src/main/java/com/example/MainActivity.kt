@@ -5,6 +5,8 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
+import android.media.AudioManager
+import android.media.ToneGenerator
 import android.os.BatteryManager
 import android.os.Build
 import android.os.Bundle
@@ -40,6 +42,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.VolumeOff
+import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.BatteryAlert
 import androidx.compose.material.icons.filled.DarkMode
@@ -591,6 +595,13 @@ private fun DroidLinkAuthenticatedShell(
     LaunchedEffect(isLowBatteryAlertActive, settings.lowBatteryThresholdPercent) {
         if (isLowBatteryAlertActive && !lastAlertedLowBattery) {
             lastAlertedLowBattery = true
+            if (!settings.audioAlertsMuted) {
+                runCatching {
+                    val tg = ToneGenerator(AudioManager.STREAM_NOTIFICATION, 75)
+                    tg.startTone(ToneGenerator.TONE_PROP_BEEP, 220)
+                    tg.release()
+                }
+            }
             val alertText = "${strings.lowBatBannerTitle}: $batteryPct% (< ${settings.lowBatteryThresholdPercent}%)"
             snackbarHostState.showSnackbar(alertText)
         } else if (!isLowBatteryAlertActive) {
@@ -1062,48 +1073,94 @@ private fun DroidLinkAuthenticatedShell(
                             .padding(horizontal = 16.dp, vertical = 6.dp)
                             .testTag("low_battery_alert_banner")
                     ) {
-                        Row(
+                        Column(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(horizontal = 12.dp, vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
-                            Icon(
-                                imageVector = Icons.Filled.BatteryAlert,
-                                contentDescription = strings.lowBatBannerTitle,
-                                tint = MaterialTheme.colorScheme.error,
-                                modifier = Modifier.graphicsLayer {
-                                    val s = 1f + 0.13f * pulseProgress
-                                    scaleX = s
-                                    scaleY = s
-                                    alpha = 0.72f + 0.28f * pulseProgress
-                                }
-                            )
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = "${strings.lowBatBannerTitle}: $batteryPct%${if (isBatteryCharging) " ⚡" else ""}",
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.Bold
-                                )
-                                Text(
-                                    text = "${strings.lowBatThresholdLbl}: < ${settings.lowBatteryThresholdPercent}%",
-                                    style = MaterialTheme.typography.bodySmall
-                                )
-                            }
-                            if (currentRoute != Routes.ROUTE_SETTINGS) {
-                                TextButton(
-                                    onClick = { navigateTo(Routes.ROUTE_SETTINGS) },
-                                    modifier = Modifier.testTag("low_battery_banner_settings_button")
-                                ) {
-                                    Text(strings.lowBatSettingsBtn)
-                                }
-                            }
-                            TextButton(
-                                onClick = { dismissedBatThreshold = settings.lowBatteryThresholdPercent },
-                                modifier = Modifier.testTag("low_battery_banner_dismiss_button")
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                Text(strings.lowBatBannerDismiss)
+                                Icon(
+                                    imageVector = Icons.Filled.BatteryAlert,
+                                    contentDescription = strings.lowBatBannerTitle,
+                                    tint = MaterialTheme.colorScheme.error,
+                                    modifier = Modifier.graphicsLayer {
+                                        val s = 1f + 0.13f * pulseProgress
+                                        scaleX = s
+                                        scaleY = s
+                                        alpha = 0.72f + 0.28f * pulseProgress
+                                    }
+                                )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "${strings.lowBatBannerTitle}: $batteryPct%${if (isBatteryCharging) " ⚡" else ""}",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    Text(
+                                        text = "${strings.lowBatThresholdLbl}: < ${settings.lowBatteryThresholdPercent}%",
+                                        style = MaterialTheme.typography.bodySmall
+                                    )
+                                }
+                                Surface(
+                                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.55f),
+                                    shape = RoundedCornerShape(12.dp)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = if (settings.audioAlertsMuted) {
+                                                Icons.AutoMirrored.Filled.VolumeOff
+                                            } else {
+                                                Icons.AutoMirrored.Filled.VolumeUp
+                                            },
+                                            contentDescription = strings.lowBatAlertsMutedLbl,
+                                            tint = if (settings.audioAlertsMuted) {
+                                                MaterialTheme.colorScheme.error
+                                            } else {
+                                                MaterialTheme.colorScheme.onSurface
+                                            },
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                        Text(
+                                            text = strings.lowBatMuteAlertsLbl,
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                        androidx.compose.material3.Switch(
+                                            checked = settings.audioAlertsMuted,
+                                            onCheckedChange = { viewModel.setAudioAlertsMuted(it) },
+                                            modifier = Modifier.testTag("low_battery_banner_mute_switch")
+                                        )
+                                    }
+                                }
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.End,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                if (currentRoute != Routes.ROUTE_SETTINGS) {
+                                    TextButton(
+                                        onClick = { navigateTo(Routes.ROUTE_SETTINGS) },
+                                        modifier = Modifier.testTag("low_battery_banner_settings_button")
+                                    ) {
+                                        Text(strings.lowBatSettingsBtn)
+                                    }
+                                }
+                                TextButton(
+                                    onClick = { dismissedBatThreshold = settings.lowBatteryThresholdPercent },
+                                    modifier = Modifier.testTag("low_battery_banner_dismiss_button")
+                                ) {
+                                    Text(strings.lowBatBannerDismiss)
+                                }
                             }
                         }
                     }
@@ -1389,6 +1446,7 @@ private fun DroidLinkAuthenticatedShell(
                             onUpdateLowBatteryAlert = { enabled, pct ->
                                 viewModel.setLowBatteryAlertConfig(enabled, pct)
                             },
+                            onToggleMuteAudioAlerts = { viewModel.setAudioAlertsMuted(it) },
                             onToggleEcoBatteryOpt = { viewModel.setEcoBatteryOptimization(it) },
                             onRequestPermissions = requestAllPermissions
                         )

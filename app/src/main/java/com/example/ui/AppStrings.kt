@@ -281,6 +281,8 @@ interface LocalizedText {
     val lowBatBannerTitle: String
     val lowBatBannerDismiss: String
     val lowBatSettingsBtn: String
+    val lowBatMuteAlertsLbl: String
+    val lowBatAlertsMutedLbl: String
     val batteryOptCardTitle: String
     val batteryOptCardSub: String
     val batteryOptUnrestrictedBadge: String
@@ -612,6 +614,8 @@ object AppStrings {
         override val lowBatBannerTitle = "লো ব্যাটারি সতর্কতা"
         override val lowBatBannerDismiss = "ডিসমিস"
         override val lowBatSettingsBtn = "সেটিংস"
+        override val lowBatMuteAlertsLbl = "শব্দ মিউট"
+        override val lowBatAlertsMutedLbl = "অডিও অ্যালার্ট মিউট"
         override val batteryOptCardTitle = "ব্যাটারি অপ্টিমাইজেশন ও পাওয়ার ম্যানেজমেন্ট"
         override val batteryOptCardSub = "ব্যাকগ্রাউন্ড হোস্ট চালু রাখা এবং ব্যাটারি সাশ্রয় নিয়ন্ত্রণ"
         override val batteryOptUnrestrictedBadge = "Unrestricted ✓"
@@ -942,6 +946,8 @@ object AppStrings {
         override val lowBatBannerTitle = "Low Battery Alert"
         override val lowBatBannerDismiss = "Dismiss"
         override val lowBatSettingsBtn = "Settings"
+        override val lowBatMuteAlertsLbl = "Mute sound"
+        override val lowBatAlertsMutedLbl = "Audio alerts muted"
         override val batteryOptCardTitle = "Battery Optimisation & Power"
         override val batteryOptCardSub = "Keep background portal unrestricted or throttle idle sync to save battery"
         override val batteryOptUnrestrictedBadge = "Unrestricted ✓"

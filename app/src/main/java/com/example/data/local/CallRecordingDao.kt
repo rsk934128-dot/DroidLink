@@ -16,8 +16,17 @@ interface CallRecordingDao {
     @Query("SELECT * FROM call_recordings WHERE id = :id LIMIT 1")
     suspend fun getById(id: Long): CallRecordingEntity?
 
-    @Query("SELECT * FROM call_recordings WHERE syncStatus IN ('PENDING', 'FAILED') ORDER BY createdAt ASC")
+    @Query("SELECT * FROM call_recordings WHERE syncStatus IN ('PENDING', 'FAILED', 'UPLOADING') ORDER BY createdAt ASC")
     suspend fun getPendingOrFailed(): List<CallRecordingEntity>
+
+    @Query("SELECT * FROM call_recordings WHERE syncStatus = 'RECORDING' ORDER BY createdAt ASC")
+    suspend fun getStuckRecordingRows(): List<CallRecordingEntity>
+
+    @Query("SELECT * FROM call_recordings WHERE syncStatus IN ('PENDING', 'FAILED', 'UPLOADING', 'RECORDING') ORDER BY createdAt DESC LIMIT 12")
+    suspend fun getUnsyncedQueueSnapshot(): List<CallRecordingEntity>
+
+    @Query("SELECT COUNT(*) FROM call_recordings WHERE syncStatus IN ('PENDING', 'FAILED', 'UPLOADING', 'RECORDING')")
+    suspend fun countUnsynced(): Int
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insert(entity: CallRecordingEntity): Long
