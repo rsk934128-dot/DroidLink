@@ -6,6 +6,11 @@ import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -33,22 +38,28 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
+import androidx.compose.material.icons.automirrored.filled.Sort
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.DateRange
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Map
 import androidx.compose.material.icons.filled.MicNone
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.SimCard
 import androidx.compose.material.icons.filled.Sync
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
@@ -68,6 +79,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -89,7 +101,10 @@ import com.example.data.model.CallRecordingEntity
 import com.example.data.model.SyncStatus
 import com.example.ui.LocalizedText
 import com.example.ui.MinDurationFilter
+import com.example.ui.RecordingDateFilter
 import com.example.ui.RecordingFilter
+import com.example.ui.RecordingFilterEngine
+import com.example.ui.RecordingSortOrder
 import java.io.OutputStreamWriter
 import java.nio.charset.StandardCharsets
 import java.text.SimpleDateFormat
@@ -110,6 +125,12 @@ fun RecordingsScreen(
     modifier: Modifier = Modifier,
     selectedMinDuration: MinDurationFilter = MinDurationFilter.ALL,
     onSelectMinDuration: (MinDurationFilter) -> Unit = {},
+    selectedDateFilter: RecordingDateFilter = RecordingDateFilter.ALL,
+    onSelectDateFilter: (RecordingDateFilter) -> Unit = {},
+    selectedSortOrder: RecordingSortOrder = RecordingSortOrder.DATE_DESC,
+    onSelectSortOrder: (RecordingSortOrder) -> Unit = {},
+    phoneSearchOnly: Boolean = false,
+    onTogglePhoneSearchOnly: (Boolean) -> Unit = {},
     searchQuery: String = "",
     onSearchQueryChange: (String) -> Unit = {},
     onAddTag: (Long, String) -> Unit = { _, _ -> },
@@ -122,42 +143,31 @@ fun RecordingsScreen(
     }
 
     var localSearchQuery by remember(searchQuery) { mutableStateOf(searchQuery) }
+    var showAdvancedFilters by rememberSaveable { mutableStateOf(true) }
     var tagTargetRecording by remember { mutableStateOf<CallRecordingEntity?>(null) }
     var mapTargetRecording by remember { mutableStateOf<CallRecordingEntity?>(null) }
     var notesModalTargetRecording by remember { mutableStateOf<CallRecordingEntity?>(null) }
     var newTagInput by remember { mutableStateOf("") }
 
-    val activeQuery = localSearchQuery.trim().lowercase()
-    val activeQueryDigits = remember(activeQuery) { activeQuery.filter { it.isDigit() } }
-
-    val filtered = remember(recordings, selectedFilter, selectedMinDuration, activeQuery, activeQueryDigits) {
-        val byMode = when (selectedFilter) {
-            RecordingFilter.ALL -> recordings
-            RecordingFilter.OFFLINE_GSM -> recordings.filter { it.callMode == CallMode.OFFLINE_GSM.name }
-            RecordingFilter.ONLINE_VOIP -> recordings.filter { it.callMode == CallMode.ONLINE_VOIP.name }
-            RecordingFilter.PENDING -> recordings.filter {
-                it.syncStatus == SyncStatus.PENDING.name || it.syncStatus == SyncStatus.FAILED.name
-            }
-            RecordingFilter.SYNCED -> recordings.filter { it.syncStatus == SyncStatus.SYNCED.name }
-        }
-        val minMs = selectedMinDuration.minDurationMs
-        val byDuration = if (minMs > 0L) byMode.filter { it.durationMs > minMs } else byMode
-        if (activeQuery.isEmpty()) {
-            byDuration
-        } else {
-            byDuration.filter { rec ->
-                val titleMatch = rec.title.lowercase().contains(activeQuery)
-                val modeMatch = rec.callMode.lowercase().contains(activeQuery)
-                val phoneMatch = rec.phoneNumber.lowercase().contains(activeQuery) ||
-                    (activeQueryDigits.isNotEmpty() && rec.phoneNumber.filter { it.isDigit() }.contains(activeQueryDigits))
-                val localSimMatch = rec.localPhoneNumber.lowercase().contains(activeQuery) ||
-                    (activeQueryDigits.isNotEmpty() && rec.localPhoneNumber.filter { it.isDigit() }.contains(activeQueryDigits))
-                val locMatch = rec.locationLabel.lowercase().contains(activeQuery)
-                val tagMatch = rec.tagList().any { it.lowercase().contains(activeQuery) }
-                val notesMatch = rec.notes.lowercase().contains(activeQuery)
-                titleMatch || modeMatch || phoneMatch || localSimMatch || locMatch || tagMatch || notesMatch
-            }
-        }
+    val activeQuery = localSearchQuery.trim()
+    val filtered = remember(
+        recordings,
+        selectedFilter,
+        selectedMinDuration,
+        selectedDateFilter,
+        selectedSortOrder,
+        activeQuery,
+        phoneSearchOnly
+    ) {
+        RecordingFilterEngine.filterAndSort(
+            recordings = recordings,
+            selectedFilter = selectedFilter,
+            selectedMinDuration = selectedMinDuration,
+            selectedDateFilter = selectedDateFilter,
+            sortOrder = selectedSortOrder,
+            searchQuery = activeQuery,
+            phoneNumberOnly = phoneSearchOnly
+        )
     }
 
     val pendingCount = recordings.count {
@@ -165,7 +175,20 @@ fun RecordingsScreen(
     }
     val hasActiveFilter = activeQuery.isNotEmpty() ||
         selectedFilter != RecordingFilter.ALL ||
-        selectedMinDuration != MinDurationFilter.ALL
+        selectedMinDuration != MinDurationFilter.ALL ||
+        selectedDateFilter != RecordingDateFilter.ALL ||
+        selectedSortOrder != RecordingSortOrder.DATE_DESC ||
+        phoneSearchOnly
+
+    val resetAllFilters = {
+        localSearchQuery = ""
+        onSearchQueryChange("")
+        onSelectFilter(RecordingFilter.ALL)
+        onSelectMinDuration(MinDurationFilter.ALL)
+        onSelectDateFilter(RecordingDateFilter.ALL)
+        onSelectSortOrder(RecordingSortOrder.DATE_DESC)
+        onTogglePhoneSearchOnly(false)
+    }
 
     val context = LocalContext.current
     val exportCsvLauncher = rememberLauncherForActivityResult(
@@ -364,25 +387,207 @@ fun RecordingsScreen(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState())
                             .padding(horizontal = 16.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        MinDurationFilter.entries.forEach { minDur ->
-                            val durLabel = when (minDur) {
-                                MinDurationFilter.ALL -> "All durations"
-                                MinDurationFilter.OVER_30S -> "> 30 sec"
-                                MinDurationFilter.OVER_1M -> "> 1 min"
-                                MinDurationFilter.OVER_3M -> "> 3 min"
-                                MinDurationFilter.OVER_5M -> "> 5 min"
-                                MinDurationFilter.OVER_10M -> "> 10 min"
-                            }
+                        Row(
+                            modifier = Modifier
+                                .weight(1f)
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
                             FilterChip(
-                                selected = selectedMinDuration == minDur,
-                                onClick = { onSelectMinDuration(minDur) },
-                                label = { Text(durLabel) },
-                                modifier = Modifier.testTag("duration_filter_${minDur.name.lowercase()}")
+                                selected = phoneSearchOnly,
+                                onClick = { onTogglePhoneSearchOnly(!phoneSearchOnly) },
+                                label = { Text(strings.recPhoneOnlyChip) },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Filled.Call,
+                                        contentDescription = strings.recPhoneOnlyChip,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                },
+                                modifier = Modifier.testTag("filter_phone_only_chip")
                             )
+                            FilterChip(
+                                selected = showAdvancedFilters,
+                                onClick = { showAdvancedFilters = !showAdvancedFilters },
+                                label = { Text(strings.recAdvancedFiltersBtn) },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Filled.Tune,
+                                        contentDescription = strings.recAdvancedFiltersBtn,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                },
+                                trailingIcon = {
+                                    Icon(
+                                        imageVector = if (showAdvancedFilters) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                },
+                                modifier = Modifier.testTag("toggle_advanced_filters_button")
+                            )
+                        }
+                        if (hasActiveFilter) {
+                            TextButton(
+                                onClick = resetAllFilters,
+                                modifier = Modifier
+                                    .height(48.dp)
+                                    .testTag("recordings_header_reset_filters_button")
+                            ) {
+                                Text(strings.recClearFiltersBtn)
+                            }
+                        }
+                    }
+
+                    AnimatedVisibility(
+                        visible = showAdvancedFilters,
+                        enter = fadeIn() + expandVertically(),
+                        exit = fadeOut() + shrinkVertically()
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.42f),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
+                            tonalElevation = 2.dp,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 6.dp)
+                                .testTag("recordings_advanced_filters_panel")
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 10.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Filled.Sort,
+                                        contentDescription = strings.recSortLabel,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Text(
+                                        text = strings.recSortLabel,
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                }
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .horizontalScroll(rememberScrollState())
+                                        .padding(horizontal = 12.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    RecordingSortOrder.entries.forEach { order ->
+                                        val sortLabel = when (order) {
+                                            RecordingSortOrder.DATE_DESC -> strings.recSortNewest
+                                            RecordingSortOrder.DATE_ASC -> strings.recSortOldest
+                                            RecordingSortOrder.DURATION_DESC -> strings.recSortLongest
+                                            RecordingSortOrder.DURATION_ASC -> strings.recSortShortest
+                                            RecordingSortOrder.PHONE_MATCH -> strings.recSortPhoneMatch
+                                        }
+                                        FilterChip(
+                                            selected = selectedSortOrder == order,
+                                            onClick = { onSelectSortOrder(order) },
+                                            label = { Text(sortLabel) },
+                                            modifier = Modifier.testTag("sort_${order.name.lowercase()}")
+                                        )
+                                    }
+                                }
+
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.DateRange,
+                                        contentDescription = strings.recDateLabel,
+                                        tint = MaterialTheme.colorScheme.secondary,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Text(
+                                        text = strings.recDateLabel,
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                }
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .horizontalScroll(rememberScrollState())
+                                        .padding(horizontal = 12.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    RecordingDateFilter.entries.forEach { dateFilter ->
+                                        val dateLabel = when (dateFilter) {
+                                            RecordingDateFilter.ALL -> strings.recDateAll
+                                            RecordingDateFilter.TODAY -> strings.recDateToday
+                                            RecordingDateFilter.LAST_7_DAYS -> strings.recDate7Days
+                                            RecordingDateFilter.LAST_30_DAYS -> strings.recDate30Days
+                                        }
+                                        FilterChip(
+                                            selected = selectedDateFilter == dateFilter,
+                                            onClick = { onSelectDateFilter(dateFilter) },
+                                            label = { Text(dateLabel) },
+                                            modifier = Modifier.testTag("date_filter_${dateFilter.name.lowercase()}")
+                                        )
+                                    }
+                                }
+
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Schedule,
+                                        contentDescription = strings.recSortLongest,
+                                        tint = MaterialTheme.colorScheme.tertiary,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Text(
+                                        text = "Duration",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                }
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .horizontalScroll(rememberScrollState())
+                                        .padding(horizontal = 12.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    MinDurationFilter.entries.forEach { minDur ->
+                                        val durLabel = when (minDur) {
+                                            MinDurationFilter.ALL -> "All durations"
+                                            MinDurationFilter.OVER_30S -> "> 30 sec"
+                                            MinDurationFilter.OVER_1M -> "> 1 min"
+                                            MinDurationFilter.OVER_3M -> "> 3 min"
+                                            MinDurationFilter.OVER_5M -> "> 5 min"
+                                            MinDurationFilter.OVER_10M -> "> 10 min"
+                                        }
+                                        FilterChip(
+                                            selected = selectedMinDuration == minDur,
+                                            onClick = { onSelectMinDuration(minDur) },
+                                            label = { Text(durLabel) },
+                                            modifier = Modifier.testTag("duration_filter_${minDur.name.lowercase()}")
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -412,12 +617,7 @@ fun RecordingsScreen(
                             )
                             if (hasActiveFilter && recordings.isNotEmpty()) {
                                 FilledTonalButton(
-                                    onClick = {
-                                        localSearchQuery = ""
-                                        onSearchQueryChange("")
-                                        onSelectFilter(RecordingFilter.ALL)
-                                        onSelectMinDuration(MinDurationFilter.ALL)
-                                    },
+                                    onClick = resetAllFilters,
                                     modifier = Modifier
                                         .height(48.dp)
                                         .testTag("recordings_clear_filters_button")

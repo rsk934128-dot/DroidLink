@@ -420,6 +420,36 @@ fun SettingsScreen(
                         )
                     }
 
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.45f),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = strings.notifOffAlwaysOnBanner,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            OutlinedButton(
+                                onClick = { openAppNotificationSettings(context) },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(48.dp)
+                                    .testTag("settings_os_notif_button")
+                            ) {
+                                Text(
+                                    text = strings.openOsNotifSettingsBtn,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+
                     if (!feedback.testConnectionResult.isNullOrBlank()) {
                         Text(
                             text = feedback.testConnectionResult,
@@ -757,7 +787,7 @@ fun SettingsScreen(
                     PermissionRow("Camera (Remote Camera)", permissions.camera, strings)
                     PermissionRow("Microphone (Call Recording)", permissions.microphone, strings)
                     PermissionRow("Phone State (Auto Call Detect)", permissions.phoneState, strings)
-                    if (settings.hideMobileNotifications && permissions.notifications) {
+                    if (settings.hideMobileNotifications || !permissions.notifications) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,

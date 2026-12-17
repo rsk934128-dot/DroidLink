@@ -596,10 +596,15 @@ private fun DroidLinkAuthenticatedShell(
         if (isLowBatteryAlertActive && !lastAlertedLowBattery) {
             lastAlertedLowBattery = true
             if (!settings.audioAlertsMuted) {
-                runCatching {
-                    val tg = ToneGenerator(AudioManager.STREAM_NOTIFICATION, 75)
-                    tg.startTone(ToneGenerator.TONE_PROP_BEEP, 220)
-                    tg.release()
+                var tg: ToneGenerator? = null
+                try {
+                    tg = runCatching { ToneGenerator(AudioManager.STREAM_NOTIFICATION, 75) }.getOrNull()
+                    if (tg != null) {
+                        tg.startTone(ToneGenerator.TONE_PROP_BEEP, 220)
+                        delay(260L)
+                    }
+                } finally {
+                    runCatching { tg?.release() }
                 }
             }
             val alertText = "${strings.lowBatBannerTitle}: $batteryPct% (< ${settings.lowBatteryThresholdPercent}%)"
@@ -855,7 +860,8 @@ private fun DroidLinkAuthenticatedShell(
             if (ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED) {
                 add(Manifest.permission.ACCESS_FINE_LOCATION)
             }
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            if (!settings.hideMobileNotifications &&
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
                 ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
             ) {
                 add(Manifest.permission.POST_NOTIFICATIONS)
@@ -1386,6 +1392,12 @@ private fun DroidLinkAuthenticatedShell(
                             onDelete = { viewModel.deleteRecording(it) },
                             selectedMinDuration = feedback.selectedMinDuration,
                             onSelectMinDuration = { viewModel.setMinDurationFilter(it) },
+                            selectedDateFilter = feedback.selectedDateFilter,
+                            onSelectDateFilter = { viewModel.setDateFilter(it) },
+                            selectedSortOrder = feedback.selectedSortOrder,
+                            onSelectSortOrder = { viewModel.setSortOrder(it) },
+                            phoneSearchOnly = feedback.phoneSearchOnly,
+                            onTogglePhoneSearchOnly = { viewModel.setPhoneSearchOnly(it) },
                             searchQuery = feedback.recordingsSearchQuery,
                             onSearchQueryChange = { viewModel.setRecordingsSearchQuery(it) },
                             onAddTag = { id, tag -> viewModel.addRecordingTag(id, tag) },

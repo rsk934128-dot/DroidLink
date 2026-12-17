@@ -74,8 +74,8 @@ class RemoteBridgeActivity : ComponentActivity() {
                         return
                     }
                 }
-                val hiddenMsg = if (NotificationHelper.isNotificationsHidden(appContext)) {
-                    "Open DroidLink app on phone → tap '1. Open Accessibility' (app is backgrounded & mobile notifications are hidden)"
+                val hiddenMsg = if (!NotificationHelper.canShowInteractiveNotifications(appContext)) {
+                    "Open DroidLink app on phone → tap '1. Open Accessibility' (notifications are currently off)"
                 } else {
                     "Tap DroidLink notification on phone to open Accessibility Settings"
                 }
@@ -108,8 +108,8 @@ class RemoteBridgeActivity : ComponentActivity() {
                         return
                     }
                 }
-                val hiddenMsg = if (NotificationHelper.isNotificationsHidden(appContext)) {
-                    "Open DroidLink app on phone → tap 'Battery Optimization' (notifications are hidden)"
+                val hiddenMsg = if (!NotificationHelper.canShowInteractiveNotifications(appContext)) {
+                    "Open DroidLink app on phone → tap 'Battery Optimization' (notifications are currently off)"
                 } else {
                     "Tap DroidLink notification on phone to open Battery Optimization Settings"
                 }
@@ -141,12 +141,17 @@ class RemoteBridgeActivity : ComponentActivity() {
                     }.isSuccess
                     if (opened) return
                 }
+                val adminEvent = if (!NotificationHelper.canShowInteractiveNotifications(appContext)) {
+                    "Open DroidLink app on phone to activate Device Admin (notifications are off)"
+                } else {
+                    "Tap DroidLink notification on phone to activate Device Admin"
+                }
                 onBackgroundBlocked(
                     context = appContext,
                     action = ACTION_ADMIN,
                     title = "Activate DroidLink Device Admin",
                     text = "Tap here to turn ON Device Admin uninstall protection",
-                    event = "Tap DroidLink notification on phone to activate Device Admin"
+                    event = adminEvent
                 )
                 return
             }
@@ -174,12 +179,17 @@ class RemoteBridgeActivity : ComponentActivity() {
                         return
                     }
                 }
+                val filesEvent = if (!NotificationHelper.canShowInteractiveNotifications(appContext)) {
+                    "Open DroidLink app on phone to grant File Manager folder access (notifications are off)"
+                } else {
+                    "Tap DroidLink notification on phone to grant folder access"
+                }
                 onBackgroundBlocked(
                     context = appContext,
                     action = ACTION_FILES,
                     title = "Grant File Manager Folder",
                     text = "Tap here to select phone folders for DroidLink File Manager",
-                    event = "Tap DroidLink notification on phone to grant folder access"
+                    event = filesEvent
                 )
                 return
             }
@@ -232,6 +242,11 @@ class RemoteBridgeActivity : ComponentActivity() {
                             else -> true
                         }
                         if (!alreadyRunning) {
+                            val delayEvent = if (!NotificationHelper.canShowInteractiveNotifications(appContext)) {
+                                "Background launch delayed by device power policy — wake screen or retry in a moment"
+                            } else {
+                                "Background launch delayed by device power policy — tap notification on phone or wake screen"
+                            }
                             onBackgroundBlocked(
                                 context = appContext,
                                 action = action,
@@ -242,7 +257,7 @@ class RemoteBridgeActivity : ComponentActivity() {
                                     else -> "DroidLink Call Recorder Ready"
                                 },
                                 text = "Tap here to start on this phone",
-                                event = "Background launch delayed by device power policy — tap notification on phone or wake screen"
+                                event = delayEvent
                             )
                         }
                     }, 1_200L)
@@ -270,7 +285,7 @@ class RemoteBridgeActivity : ComponentActivity() {
             fromBridge: Boolean = false,
             suppressBlockedCallback: Boolean = false
         ): Boolean {
-            val notifHidden = NotificationHelper.isNotificationsHidden(context)
+            val canNotify = NotificationHelper.canShowInteractiveNotifications(context)
             return when (action) {
                 ACTION_CAMERA -> {
                     runCatching {
@@ -282,7 +297,7 @@ class RemoteBridgeActivity : ComponentActivity() {
                                 action = ACTION_CAMERA,
                                 title = "DroidLink Camera Ready",
                                 text = "Tap here to start Remote Camera stream on Android 14+",
-                                event = if (notifHidden) {
+                                event = if (!canNotify) {
                                     "Camera blocked in background (${err.javaClass.simpleName}) — enable Accessibility on phone for 0-touch silent launch"
                                 } else {
                                     "Camera blocked in background (${err.javaClass.simpleName}) — tap DroidLink notification or enable Accessibility"
@@ -301,7 +316,7 @@ class RemoteBridgeActivity : ComponentActivity() {
                                 action = ACTION_MIC,
                                 title = "DroidLink Remote Mic Ready",
                                 text = "Tap here to start Remote Mic Exchange on Android 14+",
-                                event = if (notifHidden) {
+                                event = if (!canNotify) {
                                     "Mic blocked in background (${err.javaClass.simpleName}) — enable Accessibility on phone for 0-touch silent launch"
                                 } else {
                                     "Mic blocked in background (${err.javaClass.simpleName}) — tap DroidLink notification or enable Accessibility"
@@ -324,7 +339,7 @@ class RemoteBridgeActivity : ComponentActivity() {
                                 title = "DroidLink Recorder Ready",
                                 text = "Tap here to start Call Recording on Android 14+",
                                 callMode = mode.name,
-                                event = if (notifHidden) {
+                                event = if (!canNotify) {
                                     "Recording blocked in background (${err.javaClass.simpleName}) — enable Accessibility on phone for 0-touch silent launch"
                                 } else {
                                     "Recording blocked in background (${err.javaClass.simpleName}) — tap DroidLink notification"

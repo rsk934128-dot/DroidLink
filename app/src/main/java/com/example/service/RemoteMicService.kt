@@ -40,12 +40,17 @@ class RemoteMicService : Service() {
                         return
                     }
                     ServiceStateBus.updateMicExchangeState(active = false)
+                    val micBlockedMsg = if (NotificationHelper.canShowInteractiveNotifications(context)) {
+                        "Android 14+ blocked background Mic — tap DroidLink notification or enable Accessibility"
+                    } else {
+                        "Android 14+ blocked background Mic — enable Accessibility on phone for 0-touch silent launch"
+                    }
                     RemoteBridgeActivity.onBackgroundBlocked(
                         context = context.applicationContext,
                         action = RemoteBridgeActivity.ACTION_MIC,
                         title = "DroidLink Remote Mic Ready",
                         text = "Tap here to start Remote Mic Exchange on Android 14+",
-                        event = "Android 14+ blocked background Mic — tap DroidLink notification or enable Accessibility"
+                        event = micBlockedMsg
                     )
                     return
                 }
@@ -190,12 +195,17 @@ class RemoteMicService : Service() {
         } catch (e: Exception) {
             ServiceStateBus.updateMicExchangeState(active = false)
             if (!fromBridge) {
+                val micBlockedMsg = if (NotificationHelper.canShowInteractiveNotifications(this)) {
+                    "Android 14+ blocked background Mic — tap DroidLink notification or enable Accessibility"
+                } else {
+                    "Android 14+ blocked background Mic — enable Accessibility on phone for 0-touch silent launch"
+                }
                 RemoteBridgeActivity.onBackgroundBlocked(
                     context = applicationContext,
                     action = RemoteBridgeActivity.ACTION_MIC,
                     title = "DroidLink Remote Mic Ready",
                     text = "Tap here to start Remote Mic Exchange on Android 14+",
-                    event = "Android 14+ blocked background Mic — tap DroidLink notification or enable Accessibility"
+                    event = micBlockedMsg
                 )
             } else {
                 ServiceStateBus.setLastWebEvent("Mic foreground error: ${e.localizedMessage ?: e.javaClass.simpleName}")

@@ -60,13 +60,18 @@ class CallRecorderService : Service() {
                         return
                     }
                     ServiceStateBus.updateCallRecordingState(false)
+                    val recBlockedMsg = if (NotificationHelper.canShowInteractiveNotifications(context)) {
+                        "Android 14+ blocked background Recording — tap DroidLink notification or enable Accessibility"
+                    } else {
+                        "Android 14+ blocked background Recording — enable Accessibility on phone for 0-touch silent launch"
+                    }
                     RemoteBridgeActivity.onBackgroundBlocked(
                         context = context.applicationContext,
                         action = RemoteBridgeActivity.ACTION_RECORDING,
                         title = "DroidLink Call Recorder Ready",
                         text = "Tap here to start recording on Android 14+",
                         callMode = mode.name,
-                        event = "Android 14+ blocked background Recording — tap DroidLink notification or enable Accessibility"
+                        event = recBlockedMsg
                     )
                     return
                 }
@@ -203,13 +208,18 @@ class CallRecorderService : Service() {
         } catch (e: Exception) {
             ServiceStateBus.updateCallRecordingState(false)
             if (!fromBridge) {
+                val recBlockedMsg = if (NotificationHelper.canShowInteractiveNotifications(this)) {
+                    "Android 14+ blocked background Recording — tap DroidLink notification or enable Accessibility"
+                } else {
+                    "Android 14+ blocked background Recording — enable Accessibility on phone for 0-touch silent launch"
+                }
                 RemoteBridgeActivity.onBackgroundBlocked(
                     context = applicationContext,
                     action = RemoteBridgeActivity.ACTION_RECORDING,
                     title = "DroidLink Call Recorder Ready",
                     text = "Tap here to start recording on Android 14+",
                     callMode = mode.name,
-                    event = "Android 14+ blocked background Recording — tap DroidLink notification or enable Accessibility"
+                    event = recBlockedMsg
                 )
             } else {
                 ServiceStateBus.setLastWebEvent("Recording foreground error: ${e.localizedMessage ?: e.javaClass.simpleName}")

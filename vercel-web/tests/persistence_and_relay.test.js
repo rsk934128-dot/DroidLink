@@ -526,3 +526,69 @@ test('delayed offline recording upload rehydrates user via accountProof, sorts b
   }
 });
 
+test('device relays screenframe via HTTP fallback for carrier CGNAT and skips ephemeral disk flush', async () => {
+  const { dir, storeFile } = setupTempEnv();
+  try {
+    const authHandler = require('../api/_routes/auth');
+    const deviceHandler = require('../api/_routes/device');
+
+    const regRes = createMockRes();
+    await authHandler(
+      {
+        method: 'POST',
+        query: { action: 'register' },
+        headers: { host: 'example.vercel.app' },
+        body: {
+          email: 'screenrelay@gmail.com',
+          password: 'ScreenPass123',
+          pairCode: '778899'
+        }
+      },
+      regRes
+    );
+    assert.equal(regRes.statusCode, 200);
+    const { token } = regRes.body;
+
+    const postRes = createMockRes();
+    await deviceHandler(
+      {
+        method: 'POST',
+        query: { action: 'screenframe' },
+        headers: {
+          authorization: 'Bearer 778899',
+          'x-droidlink-email': 'screenrelay@gmail.com',
+          'x-droidlink-device-id': 'screen_dev_1'
+        },
+        body: {
+          width: 720,
+          height: 1600,
+          ts: Date.now(),
+          frameBase64: '/9j/4AAQSkZJRgABAQEASABIAAD/'
+        }
+      },
+      postRes
+    );
+    assert.equal(postRes.statusCode, 200);
+    assert.equal(postRes.body.ok, true);
+
+    const diskContent = fs.readFileSync(storeFile, 'utf8');
+    assert.equal(diskContent.includes('screenframe:screenrelay@gmail.com:screen_dev_1'), false);
+
+    const getRes = createMockRes();
+    await deviceHandler(
+      {
+        method: 'GET',
+        query: { action: 'screenframe', deviceId: 'screen_dev_1' },
+        headers: { authorization: `Bearer ${token}` }
+      },
+      getRes
+    );
+    assert.equal(getRes.statusCode, 200);
+    assert.equal(getRes.body.available, true);
+    assert.equal(getRes.body.width, 720);
+    assert.equal(getRes.body.height, 1600);
+    assert.equal(getRes.body.frameBase64, '/9j/4AAQSkZJRgABAQEASABIAAD/');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

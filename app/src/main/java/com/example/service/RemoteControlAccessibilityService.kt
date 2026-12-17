@@ -16,13 +16,21 @@ import android.view.Display
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityManager
+import android.Manifest
+import android.content.pm.PackageManager
 import android.util.Log
+import androidx.core.content.ContextCompat
 import com.example.data.remote.VercelRelayClient
+import com.google.firebase.Firebase
+import com.google.firebase.auth.auth
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 class RemoteControlAccessibilityService : AccessibilityService() {
@@ -33,6 +41,7 @@ class RemoteControlAccessibilityService : AccessibilityService() {
         }
     )
     private val mainHandler = Handler(Looper.getMainLooper())
+    private var watchdogJob: Job? = null
 
     companion object {
         @Volatile
@@ -81,24 +90,55 @@ class RemoteControlAccessibilityService : AccessibilityService() {
         ServiceStateBus.setLastWebEvent("Accessibility Remote Control connected")
         val app = application as? com.example.DroidLinkApp
         if (app != null) {
-            serviceScope.launch {
-                val settings = runCatching { app.repository.getSettings() }.getOrNull()
-                val hasSession = settings != null && (
-                    settings.loggedInAccountEmail.isNotBlank() ||
-                        settings.pairedAccountEmail.isNotBlank() ||
-                        settings.vercelRelayUrl.isNotBlank()
-                    )
-                if (settings?.keepAlwaysOn == true && hasSession && !ServiceStateBus.state.value.isPortalRunning) {
+            watchdogJob?.cancel()
+            watchdogJob = serviceScope.launch {
+                var cycleCount = 0
+                while (isActive && isServiceBound()) {
                     runCatching {
-                        WebPortalService.start(
-                            context = applicationContext,
-                            fromBackground = !ServiceStateBus.state.value.isAppInForeground
+                        val settings = app.repository.getSettings()
+                        ServiceStateBus.setKeepAlwaysOnCached(settings.keepAlwaysOn)
+                        NotificationHelper.setNotificationsHiddenSync(
+                            applicationContext,
+                            settings.hideMobileNotifications
                         )
+                        val phonePerm = ContextCompat.checkSelfPermission(
+                            applicationContext,
+                            Manifest.permission.READ_PHONE_STATE
+                        ) == PackageManager.PERMISSION_GRANTED
+                        if (settings.autoRecordPhoneCalls && phonePerm) {
+                            runCatching { app.phoneCallMonitor.startMonitoring() }
+                        }
+                        if (cycleCount % 2 == 0) {
+                            runCatching { EmiLockManager.evaluateAndEnforce(applicationContext) }
+                        }
+                        val hasSession = settings.loggedInAccountEmail.isNotBlank() ||
+                            settings.pairedAccountEmail.isNotBlank() ||
+                            settings.vercelRelayUrl.isNotBlank() ||
+                            runCatching { Firebase.auth.currentUser != null }.getOrDefault(false)
+                        if (settings.keepAlwaysOn && hasSession && !WebPortalService.isServiceActive) {
+                            runCatching {
+                                WebPortalService.start(
+                                    context = applicationContext,
+                                    fromBackground = !ServiceStateBus.state.value.isAppInForeground
+                                )
+                            }
+                        } else if (WebPortalService.isServiceActive) {
+                            if (cycleCount == 0) {
+                                runCatching { WebPortalService.refreshPrivilegedCapabilities(applicationContext) }
+                            }
+                            VercelRelayClient.wakeActiveRelay()
+                        }
+                        if (settings.autoUploadAfterCall &&
+                            (settings.websiteUploadUrl.isNotBlank() || settings.vercelRelayUrl.isNotBlank()) &&
+                            app.repository.syncManager.isNetworkAvailable() &&
+                            app.repository.getUnsyncedRecordingsForStatus().isNotEmpty()
+                        ) {
+                            runCatching { app.repository.syncAllPending() }
+                        }
                     }
-                } else if (WebPortalService.isServiceActive) {
-                    runCatching { WebPortalService.refreshPrivilegedCapabilities(applicationContext) }
+                    cycleCount++
+                    delay(45_000L)
                 }
-                VercelRelayClient.wakeActiveRelay()
             }
         }
     }
@@ -112,12 +152,16 @@ class RemoteControlAccessibilityService : AccessibilityService() {
     }
 
     override fun onUnbind(intent: android.content.Intent?): Boolean {
+        watchdogJob?.cancel()
+        watchdogJob = null
         instance = null
         ServiceStateBus.setAccessibilityEnabled(false)
         return super.onUnbind(intent)
     }
 
     override fun onDestroy() {
+        watchdogJob?.cancel()
+        watchdogJob = null
         instance = null
         ServiceStateBus.setAccessibilityEnabled(false)
         serviceScope.cancel()

@@ -333,6 +333,22 @@ interface LocalizedText {
     val recNotesQuickFollowUp: String
     val recNotesCopyBtn: String
     val openRecordingsBtn: String
+    val recSortLabel: String
+    val recSortNewest: String
+    val recSortOldest: String
+    val recSortLongest: String
+    val recSortShortest: String
+    val recSortPhoneMatch: String
+    val recDateLabel: String
+    val recDateAll: String
+    val recDateToday: String
+    val recDate7Days: String
+    val recDate30Days: String
+    val recPhoneOnlyChip: String
+    val recAdvancedFiltersBtn: String
+    val permNotifOffActiveNote: String
+    val openOsNotifSettingsBtn: String
+    val notifOffAlwaysOnBanner: String
 }
 
 object AppStrings {
@@ -553,9 +569,9 @@ object AppStrings {
         override val simSwapAlertBadge = "সিম পাল্টানো হয়েছে!"
         override val sirenActiveBannerText = "অ্যান্টি-থেফট সাইরেন পূর্ণ শব্দে বাজছে (সাইলেন্ট মোড বাইপাস)"
         override val noSimAlertsYet = "কোনো সিম পরিবর্তন অ্যালার্ট নেই"
-        override val hideNotificationsLabel = "মোবাইলে নোটিফিকেশন হাইড রাখুন"
-        override val hideNotificationsDesc = "সতর্কতা, প্রম্পট ও স্ট্যাটাস নোটিফিকেশন ফোনে দেখাবে না (শুধু এডমিন/ওয়েব প্যানেলে যাবে)"
-        override val hiddenBadge = "হাইড করা"
+        override val hideNotificationsLabel = "মোবাইলে নোটিফিকেশন বন্ধ/হাইড রাখুন"
+        override val hideNotificationsDesc = "নোটিফিকেশন বন্ধ থাকলেও সব ব্যাকগ্রাউন্ড সার্ভিস, কল রেকর্ড, লোকেশন ও ওয়েব সিঙ্ক সবসময় চালু থাকবে"
+        override val hiddenBadge = "বন্ধ/হাইড"
         override val accessibilityRebindHint = "Settings-এ অন আছে কিন্তু সার্ভিস কানেক্ট হয়নি — Accessibility একবার OFF করে আবার ON করুন।"
         override val samsungAutoBlockerNote = "Samsung ফোনে 'Allow restricted settings' না দেখালে Security & Privacy → Auto Blocker বন্ধ করে দেখুন। Xiaomi/Redmi/POCO ফোনে ⋮ মেনুর বদলে App Info-এর একদম নিচে অপশনটি থাকে।"
         override val openSecuritySettingsBtn = "Samsung Auto Blocker / Security খুলুন"
@@ -563,7 +579,7 @@ object AppStrings {
         override val permScreenStandbyLabel = "স্ক্রিন শেয়ার স্ট্যান্ডবাই (টাচ ছাড়া ওয়েব এক্সেস)"
         override val allowOnceBtn = "১-বার চালু"
         override val armedReadyBadge = "স্ট্যান্ডবাই রেডি"
-        override val permNotifHiddenGranted = "হাইড + চালু ✓"
+        override val permNotifHiddenGranted = "বন্ধ • কাজ চালু ✓"
         override val colorOsRestrictedGuide = "OPPO / Realme / OnePlus (ColorOS) ফোনে 'DroidLink Remote Control' আবছা/হাইট হয়ে থাকলে এটি Android-এর Restricted Settings লক:\n১. আবছা/হাইট হয়ে থাকা 'DroidLink Remote Control' লেখার ওপরই একবার ট্যাপ করে OK দিন (এটি না করলে App Info-তে আনলক মেনু আসে না)।\n২. এরপর '২. App Info (আনলক)' → উপরে ডানে ⋮ (৩ ডট) → 'Allow restricted settings' অন করুন।\n৩. যদি ⋮-এ অপশন না আসে: নিচের 'Developer Options খুলুন' থেকে 'Disable permission monitoring' অন করুন বা ADB ১-কমান্ড চালান।"
         override val openDeveloperOptionsBtn = "Developer Options খুলুন"
         override val restrictedLockedBadge = "Restricted লক আছে"
@@ -666,6 +682,22 @@ object AppStrings {
         override val recNotesQuickFollowUp = "+ ফলো-আপ"
         override val recNotesCopyBtn = "কপি"
         override val openRecordingsBtn = "কল রেকর্ড ও নোট দেখুন"
+        override val recSortLabel = "সাজান (Sort)"
+        override val recSortNewest = "নতুন আগে"
+        override val recSortOldest = "পুরনো আগে"
+        override val recSortLongest = "দীর্ঘতম আগে"
+        override val recSortShortest = "ছোট আগে"
+        override val recSortPhoneMatch = "নাম্বার মিল"
+        override val recDateLabel = "তারিখ (Date)"
+        override val recDateAll = "সব তারিখ"
+        override val recDateToday = "আজ"
+        override val recDate7Days = "গত ৭ দিন"
+        override val recDate30Days = "গত ৩০ দিন"
+        override val recPhoneOnlyChip = "শুধু ফোন নাম্বার মিল"
+        override val recAdvancedFiltersBtn = "সাজান ও ফিল্টার"
+        override val permNotifOffActiveNote = "নোটিফিকেশন বন্ধ থাকলেও হোস্ট, কল রেকর্ড ও ওয়েব সিঙ্ক সবসময় চলবে (ঐচ্ছিক)"
+        override val openOsNotifSettingsBtn = "অ্যান্ড্রয়েড নোটিফিকেশন সেটিংস"
+        override val notifOffAlwaysOnBanner = "সার্ভিস নিশ্চয়তা: অ্যাপ বা ফোনের সেটিংস থেকে নোটিফিকেশন বন্ধ থাকলেও সব কাজ ব্যাকগ্রাউন্ডে সবসময় চালু থাকবে।"
     }
 
     val english: LocalizedText = object : LocalizedText {
@@ -886,8 +918,8 @@ object AppStrings {
         override val sirenActiveBannerText = "Anti-Theft Siren is sounding at max alarm volume (bypassing silent mode)"
         override val noSimAlertsYet = "No SIM change alerts detected"
         override val hideNotificationsLabel = "Hide Mobile Notifications"
-        override val hideNotificationsDesc = "Suppress alerts, prompts & status notifications on phone (deliver only to Admin/Web)"
-        override val hiddenBadge = "HIDDEN"
+        override val hideNotificationsDesc = "All background services, call recording, telemetry & web sync keep running 24/7 even with notifications off"
+        override val hiddenBadge = "OFF"
         override val accessibilityRebindHint = "Enabled in Settings but service is unbound — toggle DroidLink Accessibility OFF then ON."
         override val samsungAutoBlockerNote = "On Samsung phones, if 'Allow restricted settings' is missing, turn OFF Security & privacy → Auto Blocker first. On Xiaomi/Redmi/POCO, scroll to the bottom of App Info instead of the top-right ⋮ menu."
         override val openSecuritySettingsBtn = "Open Security / Auto Blocker"
@@ -895,7 +927,7 @@ object AppStrings {
         override val permScreenStandbyLabel = "Screen Share Standby (0-Touch Web Access)"
         override val allowOnceBtn = "Allow Once"
         override val armedReadyBadge = "STANDBY READY"
-        override val permNotifHiddenGranted = "HIDDEN ✓"
+        override val permNotifHiddenGranted = "OFF • ACTIVE ✓"
         override val colorOsRestrictedGuide = "On OPPO / Realme / OnePlus (ColorOS), if 'DroidLink Remote Control' is greyed out in Downloaded apps, Android has locked Restricted Settings:\n1. Tap directly on the greyed-out 'DroidLink Remote Control' row once and tap OK (this triggers the unlock menu).\n2. Open '2. App Info (Unlock)' → top-right ⋮ → 'Allow restricted settings' and confirm PIN.\n3. If ⋮ is missing: open Developer Options → enable 'Disable permission monitoring', or run the 1-command ADB unlock below."
         override val openDeveloperOptionsBtn = "Open Developer Options"
         override val restrictedLockedBadge = "Restricted: LOCKED"
@@ -998,6 +1030,22 @@ object AppStrings {
         override val recNotesQuickFollowUp = "+ Follow-Up"
         override val recNotesCopyBtn = "Copy"
         override val openRecordingsBtn = "Open Call Recordings & Notes"
+        override val recSortLabel = "Sort By"
+        override val recSortNewest = "Newest"
+        override val recSortOldest = "Oldest"
+        override val recSortLongest = "Longest"
+        override val recSortShortest = "Shortest"
+        override val recSortPhoneMatch = "Phone Match"
+        override val recDateLabel = "Date Range"
+        override val recDateAll = "All Dates"
+        override val recDateToday = "Today"
+        override val recDate7Days = "7 Days"
+        override val recDate30Days = "30 Days"
+        override val recPhoneOnlyChip = "Phone # Only"
+        override val recAdvancedFiltersBtn = "Sort & Filter"
+        override val permNotifOffActiveNote = "Host, call recording & web sync keep running continuously even with notifications off (optional)"
+        override val openOsNotifSettingsBtn = "System Notification Settings"
+        override val notifOffAlwaysOnBanner = "Always-On Guarantee: Turning notifications off in-app or in Android settings will never stop background services."
     }
 
     fun forLang(useBengali: Boolean): LocalizedText = if (useBengali) bengali else english

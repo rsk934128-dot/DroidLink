@@ -934,7 +934,7 @@ class LocalWebPortalServer(
                             } else {
                                 val reason = ServiceStateBus.state.value.lastWebEvent
                                     ?.takeIf { !it.startsWith("Starting") }
-                                    ?: if (NotificationHelper.isNotificationsHidden(context)) {
+                                    ?: if (!NotificationHelper.canShowInteractiveNotifications(context)) {
                                         "Android blocked background Camera start — enable Accessibility Service on phone for 1-click silent launch"
                                     } else {
                                         "Tap the DroidLink notification on your phone (or enable Accessibility Service) to start Camera"
@@ -962,13 +962,15 @@ class LocalWebPortalServer(
                             context = context,
                             action = RemoteBridgeActivity.ACTION_ACCESSIBILITY
                         )
+                        val a11yOpenMsg = if (NotificationHelper.canShowInteractiveNotifications(context)) {
+                            "Opening Accessibility Settings on phone (check notification bar if backgrounded)"
+                        } else {
+                            "Accessibility Settings request sent (open DroidLink on phone if notifications are off)"
+                        }
                         sendJson(
                             output,
                             200,
-                            JSONObject().put(
-                                "message",
-                                "Opening Accessibility Settings on phone (check notification bar if backgrounded)"
-                            )
+                            JSONObject().put("message", a11yOpenMsg)
                         )
                     }
 
@@ -977,13 +979,15 @@ class LocalWebPortalServer(
                             context = context,
                             action = RemoteBridgeActivity.ACTION_BATTERY_OPTIMIZATION
                         )
+                        val batOpenMsg = if (NotificationHelper.canShowInteractiveNotifications(context)) {
+                            "Opening Battery Optimization Settings on phone (check notification bar if backgrounded)"
+                        } else {
+                            "Battery Optimization Settings request sent (open DroidLink on phone if notifications are off)"
+                        }
                         sendJson(
                             output,
                             200,
-                            JSONObject().put(
-                                "message",
-                                "Opening Battery Optimization Settings on phone (check notification bar if backgrounded)"
-                            )
+                            JSONObject().put("message", batOpenMsg)
                         )
                     }
 
@@ -1026,8 +1030,8 @@ class LocalWebPortalServer(
                                     JSONObject().put("message", "Screen share prompt opened on mobile device")
                                 )
                             } else {
-                                val reasonMsg = if (NotificationHelper.isNotificationsHidden(context)) {
-                                    "Mobile notifications are hidden — enable Accessibility Service on phone for 1-click silent Screen Share"
+                                val reasonMsg = if (!NotificationHelper.canShowInteractiveNotifications(context)) {
+                                    "Phone notifications are off — enable Accessibility Service on phone for 1-click silent Screen Share"
                                 } else {
                                     "Tap the DroidLink notification on your phone (or use Approve Screen Share button) to allow Screen Share"
                                 }
@@ -1078,7 +1082,7 @@ class LocalWebPortalServer(
                                 RemoteSessionWatchdog.clearWebRecordingFlag()
                                 val reason = ServiceStateBus.state.value.lastWebEvent
                                     ?.takeIf { !it.startsWith("Starting") }
-                                    ?: if (NotificationHelper.isNotificationsHidden(context)) {
+                                    ?: if (!NotificationHelper.canShowInteractiveNotifications(context)) {
                                         "Android blocked background Recording — enable Accessibility Service on phone for 1-click silent launch"
                                     } else {
                                         "Tap the DroidLink notification on your phone (or enable Accessibility Service) to start Recording"
@@ -1155,7 +1159,7 @@ class LocalWebPortalServer(
                             } else {
                                 val reason = ServiceStateBus.state.value.lastWebEvent
                                     ?.takeIf { !it.startsWith("Starting") }
-                                    ?: if (NotificationHelper.isNotificationsHidden(context)) {
+                                    ?: if (!NotificationHelper.canShowInteractiveNotifications(context)) {
                                         "Android blocked background Mic — enable Accessibility Service on phone for 1-click silent launch"
                                     } else {
                                         "Tap the DroidLink notification on your phone (or enable Accessibility Service) to start Mic"

@@ -65,6 +65,13 @@ class VercelRelayClient(
             Log.w("VercelRelayClient", "Unhandled relay coroutine error", err)
         }
     )
+    private data class CycleOutcome(
+        val credentialsReady: Boolean,
+        val hadActivity: Boolean,
+        val ecoThrottle: Boolean,
+        val success: Boolean
+    )
+
     companion object {
         @Volatile
         private var activeInstance: VercelRelayClient? = null
@@ -72,10 +79,28 @@ class VercelRelayClient(
         fun wakeActiveRelay() {
             activeInstance?.wakeNow()
         }
+
+        suspend fun performSingleMaintenanceSync(
+            context: Context,
+            repository: DroidLinkRepository,
+            webRtcHost: WebRtcHostManager
+        ): Boolean {
+            val active = activeInstance
+            if (active != null && active.loopJob?.isActive == true) {
+                active.wakeNow()
+                return true
+            }
+            val appCtx = context.applicationContext
+            val client = VercelRelayClient(appCtx, repository, webRtcHost)
+            return runCatching {
+                client.executeSingleCycle(forceBatteryHistory = true, inlineAutoSync = true).success
+            }.getOrDefault(false)
+        }
     }
 
     private var loopJob: Job? = null
     private var camRelayJob: Job? = null
+    private var screenRelayJob: Job? = null
     private val wakeSignal = Channel<Unit>(Channel.CONFLATED)
 
     @Volatile
@@ -100,294 +125,320 @@ class VercelRelayClient(
     fun start() {
         activeInstance = this
         ensureCameraFrameRelayLoop()
+        ensureScreenFrameRelayLoop()
         if (loopJob?.isActive == true) {
             wakeNow()
             return
         }
         loopJob = scope.launch {
             while (isActive) {
-                repository.ensureDeviceIdentity()
-                val settings = repository.getSettings()
-                val baseUrl = normalizeOrigin(settings.vercelRelayUrl)
-                val email = settings.pairedAccountEmail
-                    .ifBlank { settings.loggedInAccountEmail }
-                    .trim()
-                    .lowercase()
-                val pin = settings.pairingPin.trim()
-                val deviceId = settings.deviceId.trim()
-                val deviceName = settings.deviceName.trim().ifBlank { "${Build.MANUFACTURER} ${Build.MODEL}" }
-                val accountProof = settings.cloudAccountProof.trim()
-                latestProof = accountProof
-
-                if (!baseUrl.startsWith("http") || email.isBlank() || deviceId.isBlank()) {
-                    val reason = when {
-                        !baseUrl.startsWith("http") -> "Set Vercel Website URL in Connect Account / Settings"
-                        email.isBlank() -> "Set paired Gmail in Connect Account"
-                        else -> "Initializing device ID..."
-                    }
-                    ServiceStateBus.updateVercelRelayState(false, baseUrl.ifBlank { null }, reason)
+                val outcome = executeSingleCycle(forceBatteryHistory = false, inlineAutoSync = false)
+                if (!outcome.credentialsReady) {
                     withTimeoutOrNull(4000L) { wakeSignal.receive() }
                     continue
                 }
-
-                var hadActivity = false
-                try {
-                    DroidLinkDeviceAdminReceiver.refreshBusStatus(context)
-                    DeviceTelemetryHelper.refreshDeviceTelemetry(context, forcePublicIpLookup = false)
-                    val state = ServiceStateBus.state.value
-                    val (batteryPct, charging) = readBatteryInfo()
-                    val payload = JSONObject().apply {
-                        put("email", email)
-                        put("pairCode", pin)
-                        put("deviceId", deviceId)
-                        put("deviceName", deviceName)
-                        put("deviceModel", "${Build.MANUFACTURER} ${Build.MODEL}")
-                        put("androidVersion", "Android ${Build.VERSION.RELEASE}")
-                        val batteryOpt = DeviceTelemetryHelper.readBatteryOptimizationSnapshot(context)
-                        put("batteryPercent", batteryPct)
-                        put("isCharging", charging)
-                        val nowMs = System.currentTimeMillis()
-                        if (lastBatteryHistorySyncMs == 0L || nowMs - lastBatteryHistorySyncMs >= 120_000L) {
-                            lastBatteryHistorySyncMs = nowMs
-                            put("batteryHistory", BatteryHistoryTracker.toJsonArray(context, maxPoints = 288, nowMs = nowMs))
-                        }
-                        put("batteryUnrestricted", batteryOpt.batteryUnrestricted)
-                        put("powerSaveMode", batteryOpt.powerSaveMode)
-                        put("ecoBatteryOptimization", settings.ecoBatteryOptimizationEnabled)
-                        put("networkTransport", state.networkTransport)
-                        put("networkEpoch", state.networkEpoch)
-                        put("localIp", state.localIpAddress)
-                        put("publicIp", state.publicIp)
-                        put("ipCountry", state.publicIpCountry)
-                        put("ipCity", state.publicIpCity)
-                        put("ipIsp", state.publicIpIsp)
-                        if (state.publicIpLat != null) put("ipLat", state.publicIpLat)
-                        if (state.publicIpLon != null) put("ipLon", state.publicIpLon)
-                        if (state.gpsLat != null) put("gpsLat", state.gpsLat)
-                        if (state.gpsLon != null) put("gpsLon", state.gpsLon)
-                        if (state.gpsAccuracyMeters != null) put("gpsAccuracy", state.gpsAccuracyMeters.toDouble())
-                        put("gpsProvider", state.gpsProvider ?: "")
-                        put("gpsUpdatedAt", state.gpsUpdatedAt ?: 0L)
-                        put("locationPermission", DeviceTelemetryHelper.hasLocationPermission(context))
-                        put("simCards", DeviceTelemetryHelper.simListToJsonArray(state.simCards))
-                        put("cameraStreaming", state.isCameraStreaming)
-                        put("cameraLens", if (state.cameraLensFacing == 0) "FRONT" else "BACK")
-                        put("screenMonitoring", state.isScreenMonitoring)
-                        put("screenProjectionArmed", state.isScreenProjectionArmed)
-                        put("backgroundCameraArmed", state.isBackgroundCameraArmed)
-                        put("backgroundMicArmed", state.isBackgroundMicArmed)
-                        val a11yBound = RemoteControlAccessibilityService.isServiceBound()
-                        val a11yInSettings = RemoteControlAccessibilityService.isEnabledInSystem(context)
-                        ServiceStateBus.setAccessibilityEnabled(a11yBound)
-                        put("accessibilityReady", a11yBound)
-                        put("accessibilityNeedsRebind", !a11yBound && a11yInSettings)
-                        put("remoteControlEnabled", settings.remoteControlEnabled)
-                        put("callRecording", state.isCallRecording)
-                        put("autoRecordPhoneCalls", settings.autoRecordPhoneCalls)
-                        put("autoUploadAfterCall", settings.autoUploadAfterCall)
-                        val pendingRows = runCatching { repository.getUnsyncedRecordingsForStatus() }.getOrDefault(emptyList())
-                        put("pendingRecordingsCount", pendingRows.size)
-                        val pendingArr = JSONArray()
-                        pendingRows.take(10).forEach { rec ->
-                            pendingArr.put(
-                                JSONObject()
-                                    .put("id", rec.id)
-                                    .put("title", rec.title)
-                                    .put("phoneNumber", rec.phoneNumber)
-                                    .put("callMode", rec.callMode)
-                                    .put("durationMs", rec.durationMs)
-                                    .put("fileSizeBytes", rec.fileSizeBytes)
-                                    .put("createdAt", rec.createdAt)
-                                    .put("syncStatus", rec.syncStatus)
-                                    .put("errorMessage", rec.errorMessage ?: "")
-                            )
-                        }
-                        put("pendingRecordings", pendingArr)
-                        put("micActive", state.isMicExchangeActive)
-                        put("micMuted", state.isMicMuted)
-                        put("speakerphoneOn", state.isSpeakerphoneOn)
-                        put("webrtcMicConnected", state.webrtcMicConnected)
-                        put("cameraPermission", hasPerm(Manifest.permission.CAMERA))
-                        put("micPermission", hasPerm(Manifest.permission.RECORD_AUDIO))
-                        put("phonePermission", hasPerm(Manifest.permission.READ_PHONE_STATE))
-                        put("lastWebEvent", state.lastWebEvent ?: "")
-                        put("deviceAdminActive", state.isDeviceAdminActive)
-                        put("deviceOwner", state.isDeviceOwner)
-                        put("uninstallBlocked", state.isUninstallBlocked)
-                        put("factoryResetBlocked", state.isFactoryResetBlocked)
-                        put("antiBypassLocked", state.isAntiBypassLocked)
-                        put("lockScreenMessage", state.lockScreenMessage)
-                        put("adminAuditLogs", JSONArray(state.adminAuditLogs))
-                        put("enterpriseProvisionCmd", DroidLinkDeviceAdminReceiver.enterpriseProvisionCommand(context))
-                        EmiLockManager.syncBusFromSettings(settings)
-                        val emiBus = ServiceStateBus.state.value
-                        put("emiEnabled", settings.emiEnabled)
-                        put("emiLocked", settings.emiLocked)
-                        put("emiStatus", emiBus.emiStatus)
-                        put("emiCustomerName", settings.emiCustomerName)
-                        put("emiImei", settings.emiImei)
-                        put("emiDueDate", settings.emiDueDate)
-                        put("emiDueAmount", settings.emiDueAmount)
-                        put("emiPaymentDetails", settings.emiPaymentDetails)
-                        put("emiSupportPhone", settings.emiSupportPhone)
-                        put("emiLastPaymentAt", settings.emiLastPaymentAt)
-                        GeofenceMonitor.syncBusFromSettings(settings)
-                        val geoBus = ServiceStateBus.state.value
-                        put("geofenceEnabled", settings.geofenceEnabled)
-                        put("geofenceConfigured", settings.geofenceConfigured)
-                        put("geofenceName", settings.geofenceName)
-                        put("geofenceLat", settings.geofenceLat)
-                        put("geofenceLon", settings.geofenceLon)
-                        put("geofenceRadiusMeters", settings.geofenceRadiusMeters)
-                        put("geofenceInside", geoBus.geofenceInside)
-                        if (geoBus.geofenceDistanceMeters != null) {
-                            put("geofenceDistanceMeters", geoBus.geofenceDistanceMeters)
-                        }
-                        put("geofenceBreached", geoBus.geofenceBreached)
-                        put("geofenceLastAlertAt", geoBus.geofenceLastAlertAt)
-                        put("geofenceLastAlertMessage", geoBus.geofenceLastAlertMessage)
-                        put("geofenceAlerts", JSONArray(geoBus.geofenceAlerts))
-                        val trailArr = JSONArray()
-                        geoBus.gpsTrail.forEach { pt ->
-                            trailArr.put(
-                                JSONObject()
-                                    .put("lat", pt.lat)
-                                    .put("lon", pt.lon)
-                                    .put("ts", pt.ts)
-                            )
-                        }
-                        put("gpsTrail", trailArr)
-                        SimChangeMonitor.syncBusFromSettings(context, settings, state.simCards)
-                        val simBus = ServiceStateBus.state.value
-                        put("simWatchEnabled", settings.simWatchEnabled)
-                        put("trustedSimSummary", simBus.trustedSimSummary)
-                        put("currentSimSummary", simBus.currentSimSummary)
-                        put("simChangeAlertActive", simBus.simChangeAlertActive)
-                        put("simChangeLastAlertAt", simBus.simChangeLastAlertAt)
-                        put("simChangeLastAlertMessage", simBus.simChangeLastAlertMessage)
-                        put("simChangeAlerts", JSONArray(simBus.simChangeAlerts))
-                        put("sirenActive", simBus.sirenActive)
-                        put("sirenStartedAt", simBus.sirenStartedAt)
-                        put("hideMobileNotifications", settings.hideMobileNotifications)
-                        val fileFoldersCount = StorageFileManager.refreshBusFileManagerCount(context)
-                        put("fileManagerFoldersCount", fileFoldersCount)
-                        put("fileManagerReady", fileFoldersCount > 0)
-                        val volSnap = RemoteVolumeManager.refreshBusVolume(context)
-                        put("masterVolumePercent", volSnap.masterPercent)
-                        put("mediaVolumePercent", volSnap.mediaPercent)
-                        put("notificationVolumePercent", volSnap.notificationPercent)
-                    }
-
-                    val reqBuilder = Request.Builder()
-                        .url("$baseUrl/api/device?action=heartbeat")
-                        .header("Authorization", "Bearer $pin")
-                        .header("X-DroidLink-Email", email)
-                        .header("X-DroidLink-Device-Id", deviceId)
-                    if (accountProof.isNotBlank()) {
-                        reqBuilder.header("X-DroidLink-Account-Proof", accountProof)
-                    }
-                    val req = reqBuilder
-                        .post(payload.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
-                        .build()
-
-                    CloudHttpClient.executeWithFallback { httpClient ->
-                        httpClient.newCall(req).execute().use { resp ->
-                            val raw = resp.body?.string().orEmpty()
-                            val json = runCatching { JSONObject(raw) }.getOrNull()
-                            if (resp.isSuccessful) {
-                                ServiceStateBus.updateVercelRelayState(true, baseUrl, "Connected (Live)")
-                                json?.optJSONArray("iceServers")?.let { arr ->
-                                    webRtcHost.updateExternalIceServers(arr)
-                                }
-                                val cmds = json?.optJSONArray("commands") ?: JSONArray()
-                                if (cmds.length() > 0) {
-                                    hadActivity = true
-                                    RemoteSessionWatchdog.onCloudViewerActivity()
-                                } else if (json?.optBoolean("viewerActive", false) == true ||
-                                    json?.optBoolean("websiteActive", false) == true ||
-                                    json?.optBoolean("hasActiveViewer", false) == true ||
-                                    json?.optInt("activeViewers", 0) ?: 0 > 0
-                                ) {
-                                    RemoteSessionWatchdog.onCloudViewerActivity()
-                                }
-                                for (i in 0 until cmds.length()) {
-                                    val cmd = cmds.optJSONObject(i) ?: continue
-                                    dispatchCommand(baseUrl, email, pin, deviceId, cmd)
-                                }
-                                val viewerExplicitlyInactive = when {
-                                    json == null -> false
-                                    json.has("viewerActive") && !json.optBoolean("viewerActive", true) -> true
-                                    json.has("websiteActive") && !json.optBoolean("websiteActive", true) -> true
-                                    json.has("hasActiveViewer") && !json.optBoolean("hasActiveViewer", true) -> true
-                                    json.has("activeViewers") && json.optInt("activeViewers", 1) <= 0 -> true
-                                    else -> false
-                                }
-                                if (viewerExplicitlyInactive && RemoteSessionWatchdog.hasActiveRemoteMedia()) {
-                                    RemoteSessionWatchdog.onExplicitDisconnect(
-                                        context,
-                                        "Website closed — camera & mic stopped automatically"
-                                    )
-                                }
-                                val nowMs = System.currentTimeMillis()
-                                val pendingCount = payload.optInt("pendingRecordingsCount", 0)
-                                val justReconnected = !wasRelayOnline
-                                wasRelayOnline = true
-                                if (settings.autoUploadAfterCall && pendingCount > 0) {
-                                    val shift = consecutiveSyncFailures.coerceIn(0, 3)
-                                    val cooldownMs = if (justReconnected) 0L else (12_000L shl shift).coerceAtMost(60_000L)
-                                    if (nowMs - lastAutoSyncAttemptMs >= cooldownMs) {
-                                        lastAutoSyncAttemptMs = nowMs
-                                        scope.launch {
-                                            val synced = runCatching { repository.syncAllPending() }.getOrDefault(0)
-                                            if (synced > 0) {
-                                                consecutiveSyncFailures = 0
-                                                ServiceStateBus.setLastWebEvent("Synced $synced offline call recording(s) to website")
-                                                wakeNow()
-                                            } else {
-                                                val stillPending = runCatching {
-                                                    repository.getUnsyncedRecordingsForStatus().isNotEmpty()
-                                                }.getOrDefault(false)
-                                                if (stillPending) {
-                                                    consecutiveSyncFailures = (consecutiveSyncFailures + 1).coerceAtMost(4)
-                                                } else {
-                                                    consecutiveSyncFailures = 0
-                                                }
-                                            }
-                                        }
-                                    }
-                                } else if (pendingCount == 0) {
-                                    consecutiveSyncFailures = 0
-                                }
-                            } else {
-                                wasRelayOnline = false
-                                val errMsg = json?.optString("error").orEmpty().ifBlank { "HTTP ${resp.code}" }
-                                ServiceStateBus.updateVercelRelayState(false, baseUrl, errMsg)
-                            }
-                        }
-                    }
-                } catch (e: Exception) {
-                    wasRelayOnline = false
-                    if (RemoteSessionWatchdog.hasActiveRemoteMedia()) {
-                        RemoteSessionWatchdog.markNetworkHandover()
-                    }
-                    val err = e.localizedMessage?.take(60) ?: "Network error"
-                    ServiceStateBus.updateVercelRelayState(false, baseUrl, "Offline: $err")
-                }
-
                 val live = ServiceStateBus.state.value
-                val ecoThrottle = DeviceTelemetryHelper.shouldThrottleForBattery(
-                    context = context,
-                    ecoSettingEnabled = settings.ecoBatteryOptimizationEnabled
-                )
                 val nextDelay = when {
-                    hadActivity -> 800L
+                    outcome.hadActivity -> 800L
                     live.isCameraStreaming || live.isScreenMonitoring || live.isMicExchangeActive || live.webrtcControlConnected -> 1400L
-                    ecoThrottle -> 6000L
+                    outcome.ecoThrottle -> 6000L
                     else -> 2400L
                 }
                 withTimeoutOrNull(nextDelay) { wakeSignal.receive() }
             }
         }
+    }
+
+    private suspend fun executeSingleCycle(
+        forceBatteryHistory: Boolean,
+        inlineAutoSync: Boolean
+    ): CycleOutcome {
+        repository.ensureDeviceIdentity()
+        val settings = repository.getSettings()
+        val baseUrl = normalizeOrigin(settings.vercelRelayUrl)
+        val email = settings.pairedAccountEmail
+            .ifBlank { settings.loggedInAccountEmail }
+            .trim()
+            .lowercase()
+        val pin = settings.pairingPin.trim()
+        val deviceId = settings.deviceId.trim()
+        val deviceName = settings.deviceName.trim().ifBlank { "${Build.MANUFACTURER} ${Build.MODEL}" }
+        val accountProof = settings.cloudAccountProof.trim()
+        latestProof = accountProof
+
+        if (!baseUrl.startsWith("http") || email.isBlank() || deviceId.isBlank()) {
+            val reason = when {
+                !baseUrl.startsWith("http") -> "Set Vercel Website URL in Connect Account / Settings"
+                email.isBlank() -> "Set paired Gmail in Connect Account"
+                else -> "Initializing device ID..."
+            }
+            ServiceStateBus.updateVercelRelayState(false, baseUrl.ifBlank { null }, reason)
+            return CycleOutcome(credentialsReady = false, hadActivity = false, ecoThrottle = false, success = false)
+        }
+
+        var hadActivity = false
+        var success = false
+        try {
+            DroidLinkDeviceAdminReceiver.refreshBusStatus(context)
+            DeviceTelemetryHelper.refreshDeviceTelemetry(context, forcePublicIpLookup = false)
+            val state = ServiceStateBus.state.value
+            val (batteryPct, charging) = readBatteryInfo()
+            val payload = JSONObject().apply {
+                put("email", email)
+                put("pairCode", pin)
+                put("deviceId", deviceId)
+                put("deviceName", deviceName)
+                put("deviceModel", "${Build.MANUFACTURER} ${Build.MODEL}")
+                put("androidVersion", "Android ${Build.VERSION.RELEASE}")
+                val batteryOpt = DeviceTelemetryHelper.readBatteryOptimizationSnapshot(context)
+                put("batteryPercent", batteryPct)
+                put("isCharging", charging)
+                val nowMs = System.currentTimeMillis()
+                if (forceBatteryHistory || lastBatteryHistorySyncMs == 0L || nowMs - lastBatteryHistorySyncMs >= 120_000L) {
+                    lastBatteryHistorySyncMs = nowMs
+                    put("batteryHistory", BatteryHistoryTracker.toJsonArray(context, maxPoints = 288, nowMs = nowMs))
+                }
+                put("batteryUnrestricted", batteryOpt.batteryUnrestricted)
+                put("powerSaveMode", batteryOpt.powerSaveMode)
+                put("ecoBatteryOptimization", settings.ecoBatteryOptimizationEnabled)
+                put("networkTransport", state.networkTransport)
+                put("networkEpoch", state.networkEpoch)
+                put("localIp", state.localIpAddress)
+                put("publicIp", state.publicIp)
+                put("ipCountry", state.publicIpCountry)
+                put("ipCity", state.publicIpCity)
+                put("ipIsp", state.publicIpIsp)
+                if (state.publicIpLat != null) put("ipLat", state.publicIpLat)
+                if (state.publicIpLon != null) put("ipLon", state.publicIpLon)
+                if (state.gpsLat != null) put("gpsLat", state.gpsLat)
+                if (state.gpsLon != null) put("gpsLon", state.gpsLon)
+                if (state.gpsAccuracyMeters != null) put("gpsAccuracy", state.gpsAccuracyMeters.toDouble())
+                put("gpsProvider", state.gpsProvider ?: "")
+                put("gpsUpdatedAt", state.gpsUpdatedAt ?: 0L)
+                put("locationPermission", DeviceTelemetryHelper.hasLocationPermission(context))
+                put("simCards", DeviceTelemetryHelper.simListToJsonArray(state.simCards))
+                put("cameraStreaming", state.isCameraStreaming)
+                put("cameraLens", if (state.cameraLensFacing == 0) "FRONT" else "BACK")
+                put("screenMonitoring", state.isScreenMonitoring)
+                put("screenProjectionArmed", state.isScreenProjectionArmed)
+                put("backgroundCameraArmed", state.isBackgroundCameraArmed)
+                put("backgroundMicArmed", state.isBackgroundMicArmed)
+                val a11yBound = RemoteControlAccessibilityService.isServiceBound()
+                val a11yInSettings = RemoteControlAccessibilityService.isEnabledInSystem(context)
+                ServiceStateBus.setAccessibilityEnabled(a11yBound)
+                put("accessibilityReady", a11yBound)
+                put("accessibilityNeedsRebind", !a11yBound && a11yInSettings)
+                put("remoteControlEnabled", settings.remoteControlEnabled)
+                put("callRecording", state.isCallRecording)
+                put("autoRecordPhoneCalls", settings.autoRecordPhoneCalls)
+                put("autoUploadAfterCall", settings.autoUploadAfterCall)
+                val pendingRows = runCatching { repository.getUnsyncedRecordingsForStatus() }.getOrDefault(emptyList())
+                put("pendingRecordingsCount", pendingRows.size)
+                val pendingArr = JSONArray()
+                pendingRows.take(10).forEach { rec ->
+                    pendingArr.put(
+                        JSONObject()
+                            .put("id", rec.id)
+                            .put("title", rec.title)
+                            .put("phoneNumber", rec.phoneNumber)
+                            .put("callMode", rec.callMode)
+                            .put("durationMs", rec.durationMs)
+                            .put("fileSizeBytes", rec.fileSizeBytes)
+                            .put("createdAt", rec.createdAt)
+                            .put("syncStatus", rec.syncStatus)
+                            .put("errorMessage", rec.errorMessage ?: "")
+                    )
+                }
+                put("pendingRecordings", pendingArr)
+                put("micActive", state.isMicExchangeActive)
+                put("micMuted", state.isMicMuted)
+                put("speakerphoneOn", state.isSpeakerphoneOn)
+                put("webrtcMicConnected", state.webrtcMicConnected)
+                put("cameraPermission", hasPerm(Manifest.permission.CAMERA))
+                put("micPermission", hasPerm(Manifest.permission.RECORD_AUDIO))
+                put("phonePermission", hasPerm(Manifest.permission.READ_PHONE_STATE))
+                put("lastWebEvent", state.lastWebEvent ?: "")
+                put("deviceAdminActive", state.isDeviceAdminActive)
+                put("deviceOwner", state.isDeviceOwner)
+                put("uninstallBlocked", state.isUninstallBlocked)
+                put("factoryResetBlocked", state.isFactoryResetBlocked)
+                put("antiBypassLocked", state.isAntiBypassLocked)
+                put("lockScreenMessage", state.lockScreenMessage)
+                put("adminAuditLogs", JSONArray(state.adminAuditLogs))
+                put("enterpriseProvisionCmd", DroidLinkDeviceAdminReceiver.enterpriseProvisionCommand(context))
+                EmiLockManager.syncBusFromSettings(settings)
+                val emiBus = ServiceStateBus.state.value
+                put("emiEnabled", settings.emiEnabled)
+                put("emiLocked", settings.emiLocked)
+                put("emiStatus", emiBus.emiStatus)
+                put("emiCustomerName", settings.emiCustomerName)
+                put("emiImei", settings.emiImei)
+                put("emiDueDate", settings.emiDueDate)
+                put("emiDueAmount", settings.emiDueAmount)
+                put("emiPaymentDetails", settings.emiPaymentDetails)
+                put("emiSupportPhone", settings.emiSupportPhone)
+                put("emiLastPaymentAt", settings.emiLastPaymentAt)
+                GeofenceMonitor.syncBusFromSettings(settings)
+                val geoBus = ServiceStateBus.state.value
+                put("geofenceEnabled", settings.geofenceEnabled)
+                put("geofenceConfigured", settings.geofenceConfigured)
+                put("geofenceName", settings.geofenceName)
+                put("geofenceLat", settings.geofenceLat)
+                put("geofenceLon", settings.geofenceLon)
+                put("geofenceRadiusMeters", settings.geofenceRadiusMeters)
+                put("geofenceInside", geoBus.geofenceInside)
+                if (geoBus.geofenceDistanceMeters != null) {
+                    put("geofenceDistanceMeters", geoBus.geofenceDistanceMeters)
+                }
+                put("geofenceBreached", geoBus.geofenceBreached)
+                put("geofenceLastAlertAt", geoBus.geofenceLastAlertAt)
+                put("geofenceLastAlertMessage", geoBus.geofenceLastAlertMessage)
+                put("geofenceAlerts", JSONArray(geoBus.geofenceAlerts))
+                val trailArr = JSONArray()
+                geoBus.gpsTrail.forEach { pt ->
+                    trailArr.put(
+                        JSONObject()
+                            .put("lat", pt.lat)
+                            .put("lon", pt.lon)
+                            .put("ts", pt.ts)
+                    )
+                }
+                put("gpsTrail", trailArr)
+                SimChangeMonitor.syncBusFromSettings(context, settings, state.simCards)
+                val simBus = ServiceStateBus.state.value
+                put("simWatchEnabled", settings.simWatchEnabled)
+                put("trustedSimSummary", simBus.trustedSimSummary)
+                put("currentSimSummary", simBus.currentSimSummary)
+                put("simChangeAlertActive", simBus.simChangeAlertActive)
+                put("simChangeLastAlertAt", simBus.simChangeLastAlertAt)
+                put("simChangeLastAlertMessage", simBus.simChangeLastAlertMessage)
+                put("simChangeAlerts", JSONArray(simBus.simChangeAlerts))
+                put("sirenActive", simBus.sirenActive)
+                put("sirenStartedAt", simBus.sirenStartedAt)
+                put("hideMobileNotifications", settings.hideMobileNotifications)
+                val fileFoldersCount = StorageFileManager.refreshBusFileManagerCount(context)
+                put("fileManagerFoldersCount", fileFoldersCount)
+                put("fileManagerReady", fileFoldersCount > 0)
+                val volSnap = RemoteVolumeManager.refreshBusVolume(context)
+                put("masterVolumePercent", volSnap.masterPercent)
+                put("mediaVolumePercent", volSnap.mediaPercent)
+                put("notificationVolumePercent", volSnap.notificationPercent)
+            }
+
+            val reqBuilder = Request.Builder()
+                .url("$baseUrl/api/device?action=heartbeat")
+                .header("Authorization", "Bearer $pin")
+                .header("X-DroidLink-Email", email)
+                .header("X-DroidLink-Device-Id", deviceId)
+            if (accountProof.isNotBlank()) {
+                reqBuilder.header("X-DroidLink-Account-Proof", accountProof)
+            }
+            val req = reqBuilder
+                .post(payload.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
+                .build()
+
+            CloudHttpClient.executeWithFallback { httpClient ->
+                httpClient.newCall(req).execute().use { resp ->
+                    val raw = resp.body?.string().orEmpty()
+                    val json = runCatching { JSONObject(raw) }.getOrNull()
+                    if (resp.isSuccessful) {
+                        success = true
+                        ServiceStateBus.updateVercelRelayState(true, baseUrl, "Connected (Live)")
+                        json?.optJSONArray("iceServers")?.let { arr ->
+                            webRtcHost.updateExternalIceServers(arr)
+                        }
+                        val cmds = json?.optJSONArray("commands") ?: JSONArray()
+                        if (cmds.length() > 0) {
+                            hadActivity = true
+                            RemoteSessionWatchdog.onCloudViewerActivity()
+                        } else if (json?.optBoolean("viewerActive", false) == true ||
+                            json?.optBoolean("websiteActive", false) == true ||
+                            json?.optBoolean("hasActiveViewer", false) == true ||
+                            json?.optInt("activeViewers", 0) ?: 0 > 0
+                        ) {
+                            RemoteSessionWatchdog.onCloudViewerActivity()
+                        }
+                        for (i in 0 until cmds.length()) {
+                            val cmd = cmds.optJSONObject(i) ?: continue
+                            dispatchCommand(baseUrl, email, pin, deviceId, cmd)
+                        }
+                        val viewerExplicitlyInactive = when {
+                            json == null -> false
+                            json.has("viewerActive") && !json.optBoolean("viewerActive", true) -> true
+                            json.has("websiteActive") && !json.optBoolean("websiteActive", true) -> true
+                            json.has("hasActiveViewer") && !json.optBoolean("hasActiveViewer", true) -> true
+                            json.has("activeViewers") && json.optInt("activeViewers", 1) <= 0 -> true
+                            else -> false
+                        }
+                        if (viewerExplicitlyInactive && RemoteSessionWatchdog.hasActiveRemoteMedia()) {
+                            RemoteSessionWatchdog.onExplicitDisconnect(
+                                context,
+                                "Website closed — camera & mic stopped automatically"
+                            )
+                        }
+                        val nowMs = System.currentTimeMillis()
+                        val pendingCount = payload.optInt("pendingRecordingsCount", 0)
+                        val justReconnected = !wasRelayOnline
+                        wasRelayOnline = true
+                        if (settings.autoUploadAfterCall && pendingCount > 0) {
+                            if (inlineAutoSync) {
+                                val synced = runCatching { repository.syncAllPending() }.getOrDefault(0)
+                                if (synced > 0) {
+                                    ServiceStateBus.setLastWebEvent("Synced $synced offline call recording(s) to website")
+                                }
+                            } else {
+                                val shift = consecutiveSyncFailures.coerceIn(0, 3)
+                                val cooldownMs = if (justReconnected) 0L else (12_000L shl shift).coerceAtMost(60_000L)
+                                if (nowMs - lastAutoSyncAttemptMs >= cooldownMs) {
+                                    lastAutoSyncAttemptMs = nowMs
+                                    scope.launch {
+                                        val synced = runCatching { repository.syncAllPending() }.getOrDefault(0)
+                                        if (synced > 0) {
+                                            consecutiveSyncFailures = 0
+                                            ServiceStateBus.setLastWebEvent("Synced $synced offline call recording(s) to website")
+                                            wakeNow()
+                                        } else {
+                                            val stillPending = runCatching {
+                                                repository.getUnsyncedRecordingsForStatus().isNotEmpty()
+                                            }.getOrDefault(false)
+                                            if (stillPending) {
+                                                consecutiveSyncFailures = (consecutiveSyncFailures + 1).coerceAtMost(4)
+                                            } else {
+                                                consecutiveSyncFailures = 0
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        } else if (pendingCount == 0) {
+                            consecutiveSyncFailures = 0
+                        }
+                    } else {
+                        wasRelayOnline = false
+                        val errMsg = json?.optString("error").orEmpty().ifBlank { "HTTP ${resp.code}" }
+                        ServiceStateBus.updateVercelRelayState(false, baseUrl, errMsg)
+                    }
+                }
+            }
+        } catch (e: Exception) {
+            wasRelayOnline = false
+            if (RemoteSessionWatchdog.hasActiveRemoteMedia()) {
+                RemoteSessionWatchdog.markNetworkHandover()
+            }
+            val err = e.localizedMessage?.take(60) ?: "Network error"
+            ServiceStateBus.updateVercelRelayState(false, baseUrl, "Offline: $err")
+        }
+
+        val ecoThrottle = DeviceTelemetryHelper.shouldThrottleForBattery(
+            context = context,
+            ecoSettingEnabled = settings.ecoBatteryOptimizationEnabled
+        )
+        return CycleOutcome(
+            credentialsReady = true,
+            hadActivity = hadActivity,
+            ecoThrottle = ecoThrottle,
+            success = success
+        )
     }
 
     fun stop() {
@@ -396,6 +447,8 @@ class VercelRelayClient(
         }
         camRelayJob?.cancel()
         camRelayJob = null
+        screenRelayJob?.cancel()
+        screenRelayJob = null
         loopJob?.cancel()
         loopJob = null
         ServiceStateBus.updateVercelRelayState(false, null, "Stopped")
@@ -482,6 +535,93 @@ class VercelRelayClient(
             }
             val out = ByteArrayOutputStream()
             scaled.compress(Bitmap.CompressFormat.JPEG, 55, out)
+            scaled.recycle()
+            out.toByteArray()
+        }.getOrDefault(rawJpeg)
+    }
+
+    private fun ensureScreenFrameRelayLoop() {
+        if (screenRelayJob?.isActive == true) return
+        screenRelayJob = scope.launch {
+            var lastSentSeq = -1L
+            while (isActive) {
+                val st = ServiceStateBus.state.value
+                if (!st.isScreenMonitoring || st.webrtcScreenConnected) {
+                    if (!st.isScreenMonitoring) lastSentSeq = -1L
+                    delay(900L)
+                    continue
+                }
+                val settings = runCatching { repository.getSettings() }.getOrNull()
+                val baseUrl = normalizeOrigin(settings?.vercelRelayUrl.orEmpty())
+                val email = (settings?.pairedAccountEmail?.ifBlank { settings.loggedInAccountEmail } ?: "")
+                    .trim()
+                    .lowercase()
+                val pin = settings?.pairingPin?.trim().orEmpty()
+                val deviceId = settings?.deviceId?.trim().orEmpty()
+                val proof = settings?.cloudAccountProof?.trim().orEmpty()
+                if (proof.isNotBlank()) latestProof = proof
+
+                val seq = ServiceStateBus.screenFrameSeq.get()
+                val frameBytes = ServiceStateBus.latestScreenFrame
+                if (baseUrl.startsWith("http") &&
+                    email.isNotBlank() &&
+                    deviceId.isNotBlank() &&
+                    frameBytes != null &&
+                    frameBytes.isNotEmpty() &&
+                    seq != lastSentSeq
+                ) {
+                    val compactJpeg = compressScreenFrameForCloudRelay(frameBytes)
+                    if (compactJpeg != null && compactJpeg.isNotEmpty()) {
+                        val b64 = Base64.encodeToString(compactJpeg, Base64.NO_WRAP)
+                        if (b64.length <= 200_000) {
+                            val bodyJson = JSONObject()
+                                .put("deviceId", deviceId)
+                                .put("width", st.screenWidth)
+                                .put("height", st.screenHeight)
+                                .put("ts", System.currentTimeMillis())
+                                .put("frameBase64", b64)
+                            val reqBuilder = Request.Builder()
+                                .url("$baseUrl/api/device?action=screenframe")
+                                .header("Authorization", "Bearer $pin")
+                                .header("X-DroidLink-Email", email)
+                                .header("X-DroidLink-Device-Id", deviceId)
+                            if (proof.isNotBlank()) {
+                                reqBuilder.header("X-DroidLink-Account-Proof", proof)
+                            }
+                            val req = reqBuilder
+                                .post(bodyJson.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
+                                .build()
+                            val ok = runCatching {
+                                CloudHttpClient.executeWithFallback { httpClient ->
+                                    httpClient.newCall(req).execute().use { it.isSuccessful }
+                                }
+                            }.getOrDefault(false)
+                            if (ok) {
+                                lastSentSeq = seq
+                            }
+                        }
+                    }
+                }
+                delay(320L)
+            }
+        }
+    }
+
+    private fun compressScreenFrameForCloudRelay(rawJpeg: ByteArray): ByteArray? {
+        if (rawJpeg.size <= 46_000) return rawJpeg
+        return runCatching {
+            val bmp = BitmapFactory.decodeByteArray(rawJpeg, 0, rawJpeg.size) ?: return@runCatching rawJpeg
+            val maxW = 540
+            val scaled = if (bmp.width > maxW) {
+                val targetH = ((bmp.height.toFloat() / bmp.width.toFloat()) * maxW).toInt().coerceAtLeast(160)
+                Bitmap.createScaledBitmap(bmp, maxW, targetH, true).also {
+                    if (it !== bmp) bmp.recycle()
+                }
+            } else {
+                bmp
+            }
+            val out = ByteArrayOutputStream()
+            scaled.compress(Bitmap.CompressFormat.JPEG, 58, out)
             scaled.recycle()
             out.toByteArray()
         }.getOrDefault(rawJpeg)

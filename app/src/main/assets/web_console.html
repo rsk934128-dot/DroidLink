@@ -301,14 +301,78 @@
       transform: translateY(10px);
     }
 
+    .mobile-programs-dock {
+      display: none;
+    }
+    .mobile-programs-dock-head {
+      display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 6px;
+    }
+    .mobile-programs-dock-title {
+      font-size: 0.74rem; font-weight: 800; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted);
+    }
+    .mobile-programs-grid {
+      display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px;
+    }
+    .mobile-prog-tile {
+      display: flex; align-items: center; gap: 5px;
+      padding: 6px 7px; border-radius: 10px; min-height: 36px;
+      background: var(--card); border: 1px solid var(--border); color: var(--text);
+      font-size: 0.72rem; font-weight: 700; line-height: 1.15; text-align: left;
+      overflow: hidden;
+    }
+    .mobile-prog-tile .mp-ico { font-size: 0.92rem; flex-shrink: 0; line-height: 1; }
+    .mobile-prog-tile .mp-lbl { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .mobile-prog-tile.active {
+      background: var(--emerald-dim); border-color: var(--emerald); color: var(--emerald);
+    }
+
     @media (max-width: 860px) {
-      .topbar { padding: 10px 14px; gap: 8px; }
-      .brand-text h1 { font-size: 1rem; }
-      .mobile-sidebar-btn { display: inline-flex; }
+      .topbar { position: static; padding: 8px 10px; gap: 6px; }
+      .brand { gap: 8px; }
+      .brand-logo { width: 32px; height: 32px; border-radius: 9px; }
+      .brand-text h1 { font-size: 0.92rem; line-height: 1.2; }
+      .brand-text p { font-size: 0.7rem; max-width: 205px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+      .telemetry-strip { width: 100%; flex-wrap: nowrap; overflow-x: auto; gap: 5px; padding-bottom: 2px; scrollbar-width: none; }
+      .telemetry-strip::-webkit-scrollbar { display: none; }
+      .telemetry-strip .pill { padding: 3px 8px; font-size: 0.69rem; white-space: nowrap; flex-shrink: 0; }
+      .topbar .auth-actions { width: 100%; gap: 5px; flex-wrap: wrap; }
+      .topbar button, .topbar a.action-link { padding: 5px 9px; font-size: 0.73rem; min-height: 32px; border-radius: 8px; }
+      .mobile-sidebar-btn { display: inline-flex; padding: 5px 9px; font-size: 0.76rem; min-height: 34px; border-radius: 9px; gap: 5px; }
       .sidebar-backdrop { display: block; }
-      .mobile-sidebar-fab { display: inline-flex; }
-      .toast { bottom: 72px; right: 14px; left: 14px; text-align: center; }
-      .shell { margin: 12px auto; padding: 0 12px 78px; grid-template-columns: 1fr; gap: 12px; }
+      .mobile-sidebar-fab { display: inline-flex; padding: 8px 13px; font-size: 0.78rem; min-height: 40px; }
+      .mobile-programs-dock {
+        display: block;
+        background: var(--surface);
+        border: 1px solid var(--border);
+        border-radius: 13px;
+        padding: 8px;
+        margin-bottom: 8px;
+        box-shadow: var(--shadow-card);
+      }
+      .toast { bottom: 68px; right: 12px; left: 12px; text-align: center; }
+      .shell { margin: 8px auto; padding: 0 10px 76px; grid-template-columns: 1fr; gap: 8px; }
+      .tab-pane { gap: 10px; }
+      main > .card[id$="Banner"] { padding: 8px 10px !important; margin-bottom: 8px !important; gap: 6px !important; border-radius: 11px; }
+      main > .card[id$="Banner"] span { font-size: 0.76rem !important; line-height: 1.3 !important; }
+      main > .card[id$="Banner"] button, main > .card[id$="Banner"] a.action-link { padding: 5px 8px; font-size: 0.72rem; min-height: 30px; }
+      .hero-showcase { min-height: 82px; border-radius: 12px; }
+      .hero-showcase-content { padding: 10px 12px; gap: 8px; }
+      .hero-emblem-row { gap: 9px; }
+      .hero-emblem-row img { width: 34px; height: 34px; border-radius: 9px; }
+      .hero-emblem-row h2 { font-size: 0.94rem !important; line-height: 1.2; }
+      .hero-emblem-row p { font-size: 0.72rem; line-height: 1.25; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+      .hero-showcase-content .btn-row { gap: 6px; }
+      .hero-showcase-content .btn-row button { padding: 5px 9px; font-size: 0.72rem; min-height: 32px; }
+      .program-gallery { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 7px; }
+      .program-tile { border-radius: 10px; }
+      .program-tile img { height: 48px; }
+      .program-tile-body { padding: 6px 6px; gap: 2px; }
+      .program-tile-body strong { font-size: 0.72rem; line-height: 1.2; }
+      .program-tile-body span { font-size: 0.64rem; line-height: 1.2; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+      .qr-wrap { padding: 10px; gap: 10px; }
+      .qr-frame { padding: 7px; border-radius: 10px; }
+      .qr-frame img { width: 132px; height: 132px; }
+      .empty-art { width: min(170px, 60%); margin-bottom: 8px; }
       .sidebar {
         position: fixed !important;
         top: 0;
@@ -345,10 +409,12 @@
         line-height: 1.3;
         min-height: 46px;
       }
-      .tracker-map-box { height: 280px !important; }
-      .card { padding: 14px; gap: 12px; }
-      .viewport { min-height: 280px !important; max-height: 60vh !important; }
-      button, a.action-link { padding: 8px 11px; font-size: 0.8rem; }
+      .tracker-map-box { height: 260px !important; }
+      .card { padding: 11px 12px; gap: 9px; border-radius: 13px; }
+      .card-title { font-size: 0.94rem; }
+      .card-sub { font-size: 0.75rem; }
+      .viewport { min-height: 210px !important; max-height: 50vh !important; }
+      button, a.action-link { padding: 7px 10px; font-size: 0.78rem; min-height: 36px; }
     }
     a.action-link {
       display: inline-flex; align-items: center; justify-content: center; gap: 6px;
@@ -1081,6 +1147,49 @@
     </aside>
 
     <main>
+      <nav id="mobileProgramsDock" class="mobile-programs-dock" aria-label="Mobile Quick Programs">
+        <div class="mobile-programs-dock-head">
+          <span class="mobile-programs-dock-title" data-i18n="mobileQuickProgramsTitle">প্রোগ্রামসমূহ (ট্যাপ করে খুলুন)</span>
+        </div>
+        <div class="mobile-programs-grid">
+          <button type="button" class="mobile-prog-tile active" data-tab="pair" onclick="switchTab('pair')">
+            <span class="mp-ico" aria-hidden="true">🔗</span>
+            <span class="mp-lbl" data-i18n="mpPair">কানেক্ট</span>
+          </button>
+          <button type="button" class="mobile-prog-tile" data-tab="screen" onclick="switchTab('screen')">
+            <span class="mp-ico" aria-hidden="true">🖥️</span>
+            <span class="mp-lbl" data-i18n="mpScreen">স্ক্রিন</span>
+          </button>
+          <button type="button" class="mobile-prog-tile" data-tab="camera" onclick="switchTab('camera')">
+            <span class="mp-ico" aria-hidden="true">📷</span>
+            <span class="mp-lbl" data-i18n="mpCamera">ক্যামেরা</span>
+          </button>
+          <button type="button" class="mobile-prog-tile" data-tab="mic" onclick="switchTab('mic')">
+            <span class="mp-ico" aria-hidden="true">🎙️</span>
+            <span class="mp-lbl" data-i18n="mpMic">মাইক</span>
+          </button>
+          <button type="button" class="mobile-prog-tile" data-tab="recordings" onclick="switchTab('recordings')">
+            <span class="mp-ico" aria-hidden="true">🎧</span>
+            <span class="mp-lbl" data-i18n="mpRec">রেকর্ডিং</span>
+          </button>
+          <button type="button" class="mobile-prog-tile" data-tab="map" onclick="switchTab('map')">
+            <span class="mp-ico" aria-hidden="true">🗺️</span>
+            <span class="mp-lbl" data-i18n="mpMap">ম্যাপ ও সিম</span>
+          </button>
+          <button type="button" class="mobile-prog-tile" data-tab="device" onclick="switchTab('device')">
+            <span class="mp-ico" aria-hidden="true">📱</span>
+            <span class="mp-lbl" data-i18n="mpDevice">ডিভাইস</span>
+          </button>
+          <button type="button" class="mobile-prog-tile" data-tab="admin" onclick="switchTab('admin')">
+            <span class="mp-ico" aria-hidden="true">🛡️</span>
+            <span class="mp-lbl" data-i18n="mpAdmin">এডমিন</span>
+          </button>
+          <button type="button" class="mobile-prog-tile" data-tab="files" onclick="switchTab('files')">
+            <span class="mp-ico" aria-hidden="true">📁</span>
+            <span class="mp-lbl" data-i18n="mpFiles">ফাইল</span>
+          </button>
+        </div>
+      </nav>
       <div id="geofenceAlertBanner" class="card alert-banner-pulse-danger" style="display:none; padding:12px 14px; margin-bottom:12px; gap:10px;">
         <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;">
           <span id="geofenceBannerText" style="font-size:0.88rem; font-weight:700; color:var(--danger-ink); line-height:1.4;"></span>
@@ -1108,7 +1217,16 @@
       <div id="lowBatteryAlertBanner" class="card alert-banner-pulse-warn" style="display:none; padding:12px 14px; margin-bottom:12px; gap:10px;">
         <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;">
           <span id="lowBatteryBannerText" style="font-size:0.88rem; font-weight:700; color:var(--warn-ink); line-height:1.4;"></span>
-          <span id="lowBatteryBannerPill" class="pill offline" style="font-size:0.75rem;">LOW BATTERY</span>
+          <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+            <label class="switch-pill" for="batAudioMuteChk" style="padding:4px 10px; font-size:0.78rem;">
+              <span class="switch-control">
+                <input id="batAudioMuteChk" type="checkbox" onchange="setAudioAlertsMuted(this.checked)" />
+                <span class="switch-slider"></span>
+              </span>
+              <span data-i18n="lblMuteAlertSound">🔇 শব্দ মিউট</span>
+            </label>
+            <span id="lowBatteryBannerPill" class="pill offline" style="font-size:0.75rem;">LOW BATTERY</span>
+          </div>
         </div>
         <div class="btn-row">
           <button type="button" class="cyan-btn" onclick="switchTab('device', document.getElementById('navTabDeviceBtn'))" data-i18n="btnBatSettings">🔋 ব্যাটারি থ্রেশহোল্ড সেটিংস</button>
@@ -1401,6 +1519,26 @@
               <option value="600" data-i18n="dur10m">⏱️ Longer than 10 min</option>
               <option value="custom" data-i18n="durCustom">⏱️ Custom (min)...</option>
             </select>
+            <select id="recSortOrder" class="filter-select" aria-label="Sort call recordings" onchange="renderRecordings()">
+              <option value="date_desc" data-i18n="recSortDateDesc">📅 নতুন আগে</option>
+              <option value="date_asc" data-i18n="recSortDateAsc">📅 পুরনো আগে</option>
+              <option value="duration_desc" data-i18n="recSortDurDesc">⏱️ দীর্ঘতম আগে</option>
+              <option value="duration_asc" data-i18n="recSortDurAsc">⏱️ ছোট আগে</option>
+              <option value="phone_match" data-i18n="recSortPhoneMatch">📞 নাম্বার মিল</option>
+            </select>
+            <select id="recDateFilter" class="filter-select" aria-label="Date range filter" onchange="renderRecordings()">
+              <option value="all" data-i18n="recDateAll">🗓️ সব তারিখ</option>
+              <option value="today" data-i18n="recDateToday">🗓️ আজ</option>
+              <option value="7d" data-i18n="recDate7d">🗓️ গত ৭ দিন</option>
+              <option value="30d" data-i18n="recDate30d">🗓️ গত ৩০ দিন</option>
+            </select>
+            <label class="switch-pill" for="recPhoneOnlyChk" title="Match phone numbers only">
+              <span class="switch-control">
+                <input id="recPhoneOnlyChk" type="checkbox" onchange="renderRecordings()" />
+                <span class="switch-slider"></span>
+              </span>
+              <span data-i18n="recPhoneOnlyLbl">📞 শুধু নাম্বার</span>
+            </label>
             <div id="recCustomDurWrap" style="display:none; align-items:center; gap:6px;">
               <input type="number" id="recCustomMin" min="0" step="0.5" placeholder="1.5" oninput="renderRecordings()" style="width:92px;" />
               <span class="card-sub" data-i18n="durMinUnit">মিনিট+</span>
@@ -2201,7 +2339,30 @@
         batStatSamples: 'সংরক্ষিত স্যাম্পল',
         recAutoRecordLbl: 'অটো কল রেকর্ড (অফলাইনেও)',
         recLiveCallBadge: '🔴 কল রেকর্ড চলছে',
-        recBtnSyncNow: '☁️ এখনই সিঙ্ক'
+        recBtnSyncNow: '☁️ এখনই সিঙ্ক',
+        lblMuteAlertSound: '🔇 শব্দ মিউট',
+        toastAudioMuted: 'অ্যালার্ট শব্দ মিউট করা হয়েছে',
+        toastAudioUnmuted: 'অ্যালার্ট শব্দ চালু করা হয়েছে',
+        recSortDateDesc: '📅 নতুন আগে',
+        recSortDateAsc: '📅 পুরনো আগে',
+        recSortDurDesc: '⏱️ দীর্ঘতম আগে',
+        recSortDurAsc: '⏱️ ছোট আগে',
+        recSortPhoneMatch: '📞 নাম্বার মিল',
+        recDateAll: '🗓️ সব তারিখ',
+        recDateToday: '🗓️ আজ',
+        recDate7d: '🗓️ গত ৭ দিন',
+        recDate30d: '🗓️ গত ৩০ দিন',
+        recPhoneOnlyLbl: '📞 শুধু নাম্বার',
+        mobileQuickProgramsTitle: 'প্রোগ্রামসমূহ (ট্যাপ করে খুলুন)',
+        mpPair: 'কানেক্ট',
+        mpScreen: 'স্ক্রিন',
+        mpCamera: 'ক্যামেরা',
+        mpMic: 'মাইক',
+        mpRec: 'রেকর্ডিং',
+        mpMap: 'ম্যাপ ও সিম',
+        mpDevice: 'ডিভাইস',
+        mpAdmin: 'এডমিন',
+        mpFiles: 'ফাইল'
       },
       en: {
         grpConnect: 'Connection & Device',
@@ -2400,7 +2561,30 @@
         batStatSamples: 'Recorded Samples',
         recAutoRecordLbl: 'Auto-Record Calls (Works Offline)',
         recLiveCallBadge: '🔴 Recording Call Live',
-        recBtnSyncNow: '☁️ Sync Now'
+        recBtnSyncNow: '☁️ Sync Now',
+        lblMuteAlertSound: '🔇 Mute alerts',
+        toastAudioMuted: 'Audio alerts muted',
+        toastAudioUnmuted: 'Audio alerts unmuted',
+        recSortDateDesc: '📅 Newest First',
+        recSortDateAsc: '📅 Oldest First',
+        recSortDurDesc: '⏱️ Longest First',
+        recSortDurAsc: '⏱️ Shortest First',
+        recSortPhoneMatch: '📞 Phone Match',
+        recDateAll: '🗓️ All Dates',
+        recDateToday: '🗓️ Today',
+        recDate7d: '🗓️ Last 7 Days',
+        recDate30d: '🗓️ Last 30 Days',
+        recPhoneOnlyLbl: '📞 Phone # Only',
+        mobileQuickProgramsTitle: 'Programs (Tap to Open)',
+        mpPair: 'Connect',
+        mpScreen: 'Screen',
+        mpCamera: 'Camera',
+        mpMic: 'Mic',
+        mpRec: 'Recordings',
+        mpMap: 'Map & SIM',
+        mpDevice: 'Device',
+        mpAdmin: 'Admin',
+        mpFiles: 'Files'
       }
     };
 
@@ -2835,6 +3019,7 @@
     function switchTab(name, btn) {
       document.querySelectorAll('.tab-pane').forEach(p => p.classList.remove('active'));
       document.querySelectorAll('.nav-btn').forEach(b => b.classList.remove('active'));
+      document.querySelectorAll('.mobile-prog-tile').forEach(t => t.classList.toggle('active', t.getAttribute('data-tab') === name));
       document.getElementById('tab-' + name).classList.add('active');
       const targetBtn = btn || document.querySelector(`.nav-btn[onclick*="'${name}'"]`);
       if (targetBtn) targetBtn.classList.add('active');
@@ -4551,17 +4736,106 @@
       if (searchEl) searchEl.focus();
     }
 
+    function normalizeRecDigits(raw) {
+      return String(raw || '').replace(/\D/g, '');
+    }
+
+    function scorePhoneStringMatch(candidateRaw, qLower, qDigits) {
+      const candidate = String(candidateRaw || '').trim();
+      if (!candidate || !qLower) return 0;
+      const candidateLower = candidate.toLowerCase();
+      const candDigits = normalizeRecDigits(candidate);
+      if (candidateLower === qLower || (qDigits.length > 0 && candDigits === qDigits)) return 5;
+      if (qDigits.length >= 4 && candDigits.endsWith(qDigits)) return 4;
+      if (candidateLower.startsWith(qLower) || (qDigits.length > 0 && candDigits.startsWith(qDigits))) return 4;
+      if (candidateLower.includes(qLower)) return 3;
+      if (qDigits.length > 0 && candDigits.includes(qDigits)) return 2;
+      const qStripped = qDigits.replace(/^0+/, '');
+      if (qStripped.length >= 4 && candDigits.includes(qStripped)) return 1;
+      return 0;
+    }
+
+    function getRecPhoneMatchScore(item, qLower, qDigits) {
+      if (!qLower) return 0;
+      return Math.max(
+        scorePhoneStringMatch(item?.phoneNumber, qLower, qDigits),
+        scorePhoneStringMatch(item?.localPhoneNumber, qLower, qDigits)
+      );
+    }
+
+    function matchesRecDateRange(tsMs, dateFilter) {
+      if (!dateFilter || dateFilter === 'all') return true;
+      if (!Number.isFinite(tsMs) || tsMs <= 0) return false;
+      if (dateFilter === 'today') {
+        const start = new Date();
+        start.setHours(0, 0, 0, 0);
+        return tsMs >= start.getTime();
+      }
+      if (dateFilter === '7d') return tsMs >= Date.now() - 7 * 86400000;
+      if (dateFilter === '30d') return tsMs >= Date.now() - 30 * 86400000;
+      return true;
+    }
+
+    function getRecTimestampMs(item) {
+      const raw = Number(item?.createdAt || item?.capturedAtLocationMs || 0);
+      return Number.isFinite(raw) ? raw : 0;
+    }
+
+    function getRecDurationMs(item) {
+      if (item?.durationMs != null && Number.isFinite(Number(item.durationMs))) {
+        return Number(item.durationMs);
+      }
+      const sec = Number(item?.durationSec || 0);
+      return Number.isFinite(sec) ? sec * 1000 : 0;
+    }
+
+    function sortRecordingsList(list, sortOrder, qLower, qDigits) {
+      const copy = [...list];
+      if (sortOrder === 'date_asc') {
+        return copy.sort((a, b) => getRecTimestampMs(a) - getRecTimestampMs(b));
+      }
+      if (sortOrder === 'duration_desc') {
+        return copy.sort((a, b) => (getRecDurationMs(b) - getRecDurationMs(a)) || (getRecTimestampMs(b) - getRecTimestampMs(a)));
+      }
+      if (sortOrder === 'duration_asc') {
+        return copy.sort((a, b) => (getRecDurationMs(a) - getRecDurationMs(b)) || (getRecTimestampMs(b) - getRecTimestampMs(a)));
+      }
+      if (sortOrder === 'phone_match') {
+        return copy.sort((a, b) => {
+          if (qLower) {
+            const sDiff = getRecPhoneMatchScore(b, qLower, qDigits) - getRecPhoneMatchScore(a, qLower, qDigits);
+            if (sDiff !== 0) return sDiff;
+          }
+          const aPhone = normalizeRecDigits(a?.phoneNumber || a?.localPhoneNumber) || String(a?.phoneNumber || '').toLowerCase();
+          const bPhone = normalizeRecDigits(b?.phoneNumber || b?.localPhoneNumber) || String(b?.phoneNumber || '').toLowerCase();
+          const aEmpty = aPhone ? 0 : 1;
+          const bEmpty = bPhone ? 0 : 1;
+          if (aEmpty !== bEmpty) return aEmpty - bEmpty;
+          const pCmp = aPhone.localeCompare(bPhone);
+          if (pCmp !== 0) return pCmp;
+          return getRecTimestampMs(b) - getRecTimestampMs(a);
+        });
+      }
+      return copy.sort((a, b) => getRecTimestampMs(b) - getRecTimestampMs(a));
+    }
+
     function resetRecordingFilters() {
       const searchEl = document.getElementById('recSearch');
       const clearBtn = document.getElementById('recSearchClearBtn');
       const durSel = document.getElementById('recMinDuration');
       const customEl = document.getElementById('recCustomMin');
       const wrap = document.getElementById('recCustomDurWrap');
+      const sortSel = document.getElementById('recSortOrder');
+      const dateSel = document.getElementById('recDateFilter');
+      const phoneChk = document.getElementById('recPhoneOnlyChk');
       if (searchEl) searchEl.value = '';
       if (clearBtn) clearBtn.style.display = 'none';
       if (durSel) durSel.value = '0';
       if (customEl) customEl.value = '';
       if (wrap) wrap.style.display = 'none';
+      if (sortSel) sortSel.value = 'date_desc';
+      if (dateSel) dateSel.value = 'all';
+      if (phoneChk) phoneChk.checked = false;
       selectedRecTag = '';
       renderRecordings();
     }
@@ -5023,40 +5297,44 @@
 
     function getFilteredRecordings() {
       const q = (document.getElementById('recSearch')?.value || '').trim().toLowerCase();
-      const qDigits = q.replace(/\D/g, '');
+      const qDigits = normalizeRecDigits(q);
       const clearBtn = document.getElementById('recSearchClearBtn');
       if (clearBtn) {
         clearBtn.style.display = q.length > 0 ? 'inline-flex' : 'none';
       }
       const minSec = getMinDurationSeconds();
+      const sortOrder = document.getElementById('recSortOrder')?.value || 'date_desc';
+      const dateFilter = document.getElementById('recDateFilter')?.value || 'all';
+      const phoneOnly = Boolean(document.getElementById('recPhoneOnlyChk')?.checked);
       const tagFilterLower = selectedRecTag.toLowerCase();
-      const filtered = allRecordings.filter(item => {
+      const filteredRaw = allRecordings.filter(item => {
         const itemTags = Array.isArray(item.tags) ? item.tags : [];
-        const phoneStr = String(item.phoneNumber || '');
-        const phoneDigits = phoneStr.replace(/\D/g, '');
-        const localPhoneStr = String(item.localPhoneNumber || '');
-        const localPhoneDigits = localPhoneStr.replace(/\D/g, '');
         const locStr = String(item.locationLabel || '').toLowerCase();
-        const matchesQuery = !q ||
-          (item.title || '').toLowerCase().includes(q) ||
-          (item.callMode || '').toLowerCase().includes(q) ||
-          phoneStr.toLowerCase().includes(q) ||
-          localPhoneStr.toLowerCase().includes(q) ||
-          locStr.includes(q) ||
-          (item.notes || '').toLowerCase().includes(q) ||
-          (qDigits.length > 0 && (phoneDigits.includes(qDigits) || localPhoneDigits.includes(qDigits))) ||
-          itemTags.some(tag => String(tag).toLowerCase().includes(q));
+        const phoneScore = getRecPhoneMatchScore(item, q, qDigits);
+        const matchesQuery = !q || (phoneOnly
+          ? phoneScore > 0
+          : (phoneScore > 0 ||
+            (item.title || '').toLowerCase().includes(q) ||
+            (item.callMode || '').toLowerCase().includes(q) ||
+            locStr.includes(q) ||
+            (item.notes || '').toLowerCase().includes(q) ||
+            itemTags.some(tag => String(tag).toLowerCase().includes(q))));
         if (!matchesQuery) return false;
+        if (!matchesRecDateRange(getRecTimestampMs(item), dateFilter)) return false;
         if (tagFilterLower && !itemTags.some(tag => String(tag).toLowerCase() === tagFilterLower)) {
           return false;
         }
         if (minSec > 0) {
-          const itemSec = Number(item.durationMs != null ? item.durationMs : (Number(item.durationSec || 0) * 1000)) / 1000;
+          const itemSec = getRecDurationMs(item) / 1000;
           return Number.isFinite(itemSec) && itemSec > minSec;
         }
         return true;
       });
-      return { filtered, hasActiveFilter: Boolean(q || minSec > 0 || tagFilterLower) };
+      const filtered = sortRecordingsList(filteredRaw, sortOrder, q, qDigits);
+      return {
+        filtered,
+        hasActiveFilter: Boolean(q || minSec > 0 || tagFilterLower || dateFilter !== 'all' || sortOrder !== 'date_desc' || phoneOnly)
+      };
     }
 
     function escapeCsvField(val) {
@@ -5697,6 +5975,30 @@
     let batAlertDismissedKey = '';
     let lastBatAlertTriggered = false;
     let lastBatteryStatusSnapshot = null;
+    let audioAlertsMuted = (() => {
+      try {
+        return localStorage.getItem('droidlink_audio_alerts_muted') === '1';
+      } catch (_e) { return false; }
+    })();
+
+    function syncAudioMuteUi() {
+      const chk = document.getElementById('batAudioMuteChk');
+      if (chk && document.activeElement !== chk) {
+        chk.checked = audioAlertsMuted;
+      }
+    }
+
+    function setAudioAlertsMuted(muted) {
+      audioAlertsMuted = Boolean(muted);
+      try {
+        localStorage.setItem('droidlink_audio_alerts_muted', audioAlertsMuted ? '1' : '0');
+      } catch (_e) {}
+      syncAudioMuteUi();
+      const dict = i18n[lang] || i18n.bn;
+      showToast(audioAlertsMuted
+        ? (dict.toastAudioMuted || 'Audio alerts muted')
+        : (dict.toastAudioUnmuted || 'Audio alerts unmuted'));
+    }
 
     function syncBatteryThresholdUi() {
       const chk = document.getElementById('batAlertEnableChk');
@@ -5807,6 +6109,7 @@
 
       if (!lastBatAlertTriggered) {
         lastBatAlertTriggered = true;
+        playLowBatteryAlertBeep();
         showToast(msgText);
       }
 
@@ -5817,10 +6120,12 @@
           banner.style.display = 'flex';
           bannerTxt.textContent = msgText;
           bannerPill.textContent = `${pct}% < ${batAlertThreshold}%`;
+          syncAudioMuteUi();
         }
       }
     }
     syncBatteryThresholdUi();
+    syncAudioMuteUi();
 
     function syncBatteryOptimizationUi(s) {
       const optPill = document.getElementById('batOptStatusPill');
@@ -6253,7 +6558,28 @@
 
     renderBatteryHistoryChart(true);
 
+    function playLowBatteryAlertBeep() {
+      if (audioAlertsMuted) return;
+      try {
+        const AudioCtx = window.AudioContext || window.webkitAudioContext;
+        if (!AudioCtx) return;
+        const ctx = new AudioCtx();
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(740, ctx.currentTime);
+        osc.frequency.setValueAtTime(580, ctx.currentTime + 0.12);
+        gain.gain.setValueAtTime(0.08, ctx.currentTime);
+        gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.30);
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start();
+        osc.stop(ctx.currentTime + 0.32);
+      } catch (_e) {}
+    }
+
     function playGeofenceAlertBeep() {
+      if (audioAlertsMuted) return;
       try {
         const AudioCtx = window.AudioContext || window.webkitAudioContext;
         if (!AudioCtx) return;

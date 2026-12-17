@@ -107,12 +107,10 @@ fun DashboardScreen(
         liveState.isScreenMonitoring ||
         liveState.isMicExchangeActive
 
-    val notificationsReady = permissions.notifications
     val allRuntimeReady = permissions.camera &&
         permissions.microphone &&
         permissions.phoneState &&
-        permissions.location &&
-        notificationsReady
+        permissions.location
 
     val allPermissionsReady = allRuntimeReady && permissions.accessibility
 
@@ -229,8 +227,15 @@ fun DashboardScreen(
                         onGrant = { onRequestSinglePermission(Manifest.permission.ACCESS_FINE_LOCATION) }
                     )
 
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                        if (settings.hideMobileNotifications && permissions.notifications) {
+                    if (settings.hideMobileNotifications ||
+                        Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU ||
+                        !permissions.notifications
+                    ) {
+                        val notifDisabledOrHidden = settings.hideMobileNotifications || !permissions.notifications
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 verticalAlignment = Alignment.CenterVertically,
@@ -244,32 +249,62 @@ fun DashboardScreen(
                                     Icon(
                                         imageVector = Icons.Filled.Notifications,
                                         contentDescription = strings.permNotifLabel,
-                                        tint = MaterialTheme.colorScheme.secondary,
+                                        tint = if (notifDisabledOrHidden) MaterialTheme.colorScheme.secondary
+                                        else MaterialTheme.colorScheme.primary,
                                         modifier = Modifier.size(20.dp)
                                     )
+                                    Column {
+                                        Text(
+                                            text = strings.permNotifLabel,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        if (notifDisabledOrHidden) {
+                                            Text(
+                                                text = strings.permNotifOffActiveNote,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                    }
+                                }
+                                Spacer(modifier = Modifier.width(8.dp))
+                                if (notifDisabledOrHidden) {
+                                    StatusPill(
+                                        text = strings.permNotifHiddenGranted,
+                                        active = true,
+                                        accentColor = MaterialTheme.colorScheme.secondary
+                                    )
+                                } else {
+                                    StatusPill(
+                                        text = strings.granted,
+                                        active = true,
+                                        accentColor = MaterialTheme.colorScheme.primary
+                                    )
+                                }
+                            }
+                            if (!settings.hideMobileNotifications && !permissions.notifications) {
+                                OutlinedButton(
+                                    onClick = {
+                                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                                            onRequestSinglePermission(Manifest.permission.POST_NOTIFICATIONS)
+                                        } else {
+                                            openAppNotificationSettings(context)
+                                        }
+                                    },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(48.dp)
+                                        .testTag("perm_notif_button")
+                                ) {
                                     Text(
-                                        text = strings.permNotifLabel,
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        maxLines = 2,
+                                        text = strings.openOsNotifSettingsBtn,
+                                        maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
                                 }
-                                Spacer(modifier = Modifier.width(8.dp))
-                                StatusPill(
-                                    text = strings.permNotifHiddenGranted,
-                                    active = true,
-                                    accentColor = MaterialTheme.colorScheme.secondary
-                                )
                             }
-                        } else {
-                            PermissionActionRow(
-                                icon = Icons.Filled.Notifications,
-                                label = strings.permNotifLabel,
-                                granted = permissions.notifications,
-                                strings = strings,
-                                testTag = "perm_notif_button",
-                                onGrant = { onRequestSinglePermission(Manifest.permission.POST_NOTIFICATIONS) }
-                            )
                         }
                     }
 

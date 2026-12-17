@@ -6,8 +6,11 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.os.Build
 import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
+import androidx.core.content.ContextCompat
 import com.example.MainActivity
 import com.example.R
 
@@ -51,6 +54,25 @@ object NotificationHelper {
             cancelAllNonServiceNotifications(appCtx)
         }
         refreshActivePortalNotification(appCtx)
+    }
+
+    fun isSystemNotificationsEnabled(context: Context): Boolean {
+        val managerEnabled = runCatching {
+            NotificationManagerCompat.from(context).areNotificationsEnabled()
+        }.getOrDefault(true)
+        val runtimeGranted = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            ContextCompat.checkSelfPermission(
+                context,
+                android.Manifest.permission.POST_NOTIFICATIONS
+            ) == PackageManager.PERMISSION_GRANTED
+        } else {
+            true
+        }
+        return managerEnabled && runtimeGranted
+    }
+
+    fun canShowInteractiveNotifications(context: Context): Boolean {
+        return !isNotificationsHidden(context) && isSystemNotificationsEnabled(context)
     }
 
     private fun notificationManager(context: Context): NotificationManager? =
@@ -142,18 +164,26 @@ object NotificationHelper {
         context: Context,
         title: String = "DroidLink Active",
         text: String = "Service running",
-        useSilentChannel: Boolean = false
+        useSilentChannel: Boolean = isNotificationsHidden(context)
     ): Notification {
         ensureChannel(context)
-        val targetChannel = if (useSilentChannel) SILENT_BG_CHANNEL_ID else CHANNEL_ID
-        return NotificationCompat.Builder(context, targetChannel)
+        val hidden = isNotificationsHidden(context)
+        val quiet = hidden || useSilentChannel
+        val targetChannel = if (quiet) SILENT_BG_CHANNEL_ID else CHANNEL_ID
+        val builder = NotificationCompat.Builder(context, targetChannel)
             .setSmallIcon(android.R.drawable.ic_menu_share)
-            .setContentTitle(title)
-            .setContentText(text)
+            .setContentTitle(if (hidden) "System Sync" else title)
+            .setContentText(if (hidden) "Active" else text)
             .setPriority(NotificationCompat.PRIORITY_LOW)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
-            .build()
+        if (quiet) {
+            builder
+                .setVisibility(NotificationCompat.VISIBILITY_SECRET)
+                .setSilent(true)
+                .setLocalOnly(true)
+        }
+        return builder.build()
     }
 
     fun buildSessionNotification(
@@ -214,14 +244,7 @@ object NotificationHelper {
         text: String,
         callMode: String? = null
     ): Boolean {
-        if (isNotificationsHidden(context)) return false
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            val granted = androidx.core.content.ContextCompat.checkSelfPermission(
-                context,
-                android.Manifest.permission.POST_NOTIFICATIONS
-            ) == android.content.pm.PackageManager.PERMISSION_GRANTED
-            if (!granted) return false
-        }
+        if (!canShowInteractiveNotifications(context)) return false
         ensureChannel(context)
         val targetIntent = when (actionType) {
             RemoteBridgeActivity.ACTION_SCREEN -> Intent(context, ScreenConsentActivity::class.java).apply {
@@ -267,7 +290,7 @@ object NotificationHelper {
     }
 
     fun showResumeHostNotification(context: Context) {
-        if (isNotificationsHidden(context)) return
+        if (!canShowInteractiveNotifications(context)) return
         ensureChannel(context)
         val openAppIntent = Intent(context, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
@@ -294,14 +317,7 @@ object NotificationHelper {
         title: String,
         text: String
     ): Boolean {
-        if (isNotificationsHidden(context)) return false
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            val granted = androidx.core.content.ContextCompat.checkSelfPermission(
-                context,
-                android.Manifest.permission.POST_NOTIFICATIONS
-            ) == android.content.pm.PackageManager.PERMISSION_GRANTED
-            if (!granted) return false
-        }
+        if (!canShowInteractiveNotifications(context)) return false
         ensureChannel(context)
         val lockIntent = Intent(context, EmiKioskLockActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or
@@ -339,14 +355,7 @@ object NotificationHelper {
         title: String,
         text: String
     ): Boolean {
-        if (isNotificationsHidden(context)) return false
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            val granted = androidx.core.content.ContextCompat.checkSelfPermission(
-                context,
-                android.Manifest.permission.POST_NOTIFICATIONS
-            ) == android.content.pm.PackageManager.PERMISSION_GRANTED
-            if (!granted) return false
-        }
+        if (!canShowInteractiveNotifications(context)) return false
         ensureChannel(context)
         val openAppIntent = Intent(context, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
@@ -381,14 +390,7 @@ object NotificationHelper {
         title: String,
         text: String
     ): Boolean {
-        if (isNotificationsHidden(context)) return false
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            val granted = androidx.core.content.ContextCompat.checkSelfPermission(
-                context,
-                android.Manifest.permission.POST_NOTIFICATIONS
-            ) == android.content.pm.PackageManager.PERMISSION_GRANTED
-            if (!granted) return false
-        }
+        if (!canShowInteractiveNotifications(context)) return false
         ensureChannel(context)
         val openAppIntent = Intent(context, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
@@ -423,14 +425,7 @@ object NotificationHelper {
         title: String,
         text: String
     ): Boolean {
-        if (isNotificationsHidden(context)) return false
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            val granted = androidx.core.content.ContextCompat.checkSelfPermission(
-                context,
-                android.Manifest.permission.POST_NOTIFICATIONS
-            ) == android.content.pm.PackageManager.PERMISSION_GRANTED
-            if (!granted) return false
-        }
+        if (!canShowInteractiveNotifications(context)) return false
         ensureChannel(context)
         val openAppIntent = Intent(context, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP

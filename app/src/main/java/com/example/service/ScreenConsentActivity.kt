@@ -49,19 +49,11 @@ class ScreenConsentActivity : ComponentActivity() {
                 val ok = runCatching { appContext.startActivity(intent) }.isSuccess
                 if (ok) return true
             }
-            val notifHidden = NotificationHelper.isNotificationsHidden(appContext)
-            val notifGranted = !notifHidden && if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
-                androidx.core.content.ContextCompat.checkSelfPermission(
-                    appContext,
-                    android.Manifest.permission.POST_NOTIFICATIONS
-                ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+            val canNotify = NotificationHelper.canShowInteractiveNotifications(appContext)
+            val eventMsg = if (canNotify) {
+                "Tap DroidLink notification on phone to approve Screen Share"
             } else {
-                true
-            }
-            val eventMsg = when {
-                notifGranted -> "Tap DroidLink notification on phone to approve Screen Share"
-                notifHidden -> "Tap '1-Time Screen Share' inside DroidLink app or enable Accessibility for 0-touch control"
-                else -> "Tap Approve Screen Share button below or enable Accessibility in DroidLink app"
+                "Tap '1-Time Screen Share' inside DroidLink app or enable Accessibility for 0-touch control"
             }
             RemoteBridgeActivity.onBackgroundBlocked(
                 context = appContext,

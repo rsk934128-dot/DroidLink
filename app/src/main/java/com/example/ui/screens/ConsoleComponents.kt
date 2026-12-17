@@ -317,6 +317,18 @@ fun openAppInfoSettings(context: Context) {
     }
 }
 
+fun openAppNotificationSettings(context: Context) {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+        val intent = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+            putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
+        }
+        val opened = runCatching { context.startActivity(intent) }.isSuccess
+        if (opened) return
+    }
+    openAppInfoSettings(context)
+}
+
 fun buildAccessibilitySettingsIntent(context: Context, withHighlight: Boolean = true): Intent {
     val component = ComponentName(context, RemoteControlAccessibilityService::class.java).flattenToString()
     return Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).apply {

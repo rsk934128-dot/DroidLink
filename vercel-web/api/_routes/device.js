@@ -267,6 +267,58 @@ module.exports = async function handler(req, res) {
     return res.status(200).json({ ok: true });
   }
 
+  if (req.method === 'GET' && action === 'screenframe') {
+    const session = requireUser(req);
+    if (!session) {
+      return res.status(401).json({ error: 'Authentication required' });
+    }
+    const requestedId = req.query?.deviceId ? cleanDeviceId(req.query.deviceId) : 'default';
+    const frame = await getJson(`screenframe:${session.email}:${requestedId}`);
+    if (!frame || !frame.frameBase64 || Date.now() - Number(frame.ts || 0) > 15000) {
+      return res.status(200).json({ ok: true, available: false });
+    }
+    return res.status(200).json({
+      ok: true,
+      available: true,
+      ts: Number(frame.ts || 0),
+      width: Number(frame.width || 0),
+      height: Number(frame.height || 0),
+      frameBase64: String(frame.frameBase64)
+    });
+  }
+
+  if (req.method === 'POST' && action === 'screenframe') {
+    let body;
+    try {
+      body = await readJsonBody(req, 256 * 1024);
+    } catch (err) {
+      return res.status(413).json({ error: err?.message || 'Frame too large' });
+    }
+    const email = normalizeEmail(req.headers['x-droidlink-email'] || body.email);
+    const auth = req.headers.authorization || '';
+    const pin = auth.toLowerCase().startsWith('bearer ')
+      ? auth.slice(7).trim()
+      : String(body.pairCode || '').trim();
+    const accountProof = String(req.headers['x-droidlink-account-proof'] || body.accountProof || '').trim();
+
+    const check = await verifyDeviceAuth(email, pin, accountProof);
+    if (!check.ok) {
+      return res.status(401).json({ error: check.message, errorCode: check.code });
+    }
+    const deviceId = cleanDeviceId(req.headers['x-droidlink-device-id'] || body.deviceId);
+    const frameBase64 = String(body.frameBase64 || '').trim();
+    if (!frameBase64 || frameBase64.length > 220000) {
+      return res.status(400).json({ error: 'Invalid frame payload' });
+    }
+    await setJson(`screenframe:${email}:${deviceId}`, {
+      frameBase64,
+      width: Number(body.width || 0),
+      height: Number(body.height || 0),
+      ts: Number(body.ts || Date.now())
+    }, 20);
+    return res.status(200).json({ ok: true });
+  }
+
   if (req.method === 'POST' && action === 'heartbeat') {
     const body = await readJsonBody(req);
     const email = normalizeEmail(req.headers['x-droidlink-email'] || body.email);

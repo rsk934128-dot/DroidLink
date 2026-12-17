@@ -1123,5 +1123,339 @@ class ExampleRobolectricTest {
             }
         }
     }
-}
 
+    @Test
+    fun `audio alert mute preference persists and web consoles expose banner mute toggle and cloud screen relay`() = runBlocking {
+        val app = ApplicationProvider.getApplicationContext<DroidLinkApp>()
+        val initial = app.repository.getSettings()
+        assertFalse(initial.audioAlertsMuted)
+
+        app.repository.setAudioAlertsMuted(true)
+        assertTrue(app.repository.getSettings().audioAlertsMuted)
+
+        app.repository.setAudioAlertsMuted(false)
+        assertFalse(app.repository.getSettings().audioAlertsMuted)
+
+        val localHtml = app.assets.open("web_console.html").bufferedReader().use { it.readText() }
+        listOf(
+            "id=\"batAudioMuteChk\"",
+            "function setAudioAlertsMuted(",
+            "function playLowBatteryAlertBeep()"
+        ).forEach { token ->
+            assertTrue("Local console missing audio mute token: $token", localHtml.contains(token))
+        }
+
+        val vercelRoot = listOf(File("vercel-web/public"), File("../vercel-web/public"))
+            .firstOrNull { it.exists() }
+        if (vercelRoot != null) {
+            val cloudHtml = File(vercelRoot, "index.html").readText()
+            listOf(
+                "id=\"batAudioMuteChk\"",
+                "function setAudioAlertsMuted(",
+                "function playLowBatteryAlertBeep()",
+                "id=\"screenFallbackImg\"",
+                "function fetchScreenFallbackFrame(",
+                "function startScreenFallbackPoller(",
+                "WebRTC NAT / ICE"
+            ).forEach { token ->
+                assertTrue("Vercel console missing audio mute or screen relay token: $token", cloudHtml.contains(token))
+            }
+        }
+    }
+
+    @Test
+    fun `recording filter engine supports date, duration, and smart phone number sorting and filtering`() {
+        val now = 1_760_000_000_000L
+        val recTodayShort = com.example.data.model.CallRecordingEntity(
+            id = 1L,
+            title = "Short Client Call",
+            phoneNumber = "+8801712345678",
+            localPhoneNumber = "01800001111",
+            filePath = "/tmp/1.m4a",
+            durationMs = 25_000L,
+            createdAt = now - 60_000L
+        )
+        val recWeekLong = com.example.data.model.CallRecordingEntity(
+            id = 2L,
+            title = "Long Support Call",
+            phoneNumber = "+8801911223344",
+            localPhoneNumber = "01800001111",
+            filePath = "/tmp/2.m4a",
+            durationMs = 420_000L,
+            createdAt = now - 3L * 24L * 3600_000L
+        )
+        val recMonthMid = com.example.data.model.CallRecordingEntity(
+            id = 3L,
+            title = "Project Followup",
+            phoneNumber = "01712-999888",
+            localPhoneNumber = "",
+            filePath = "/tmp/3.m4a",
+            durationMs = 150_000L,
+            createdAt = now - 15L * 24L * 3600_000L,
+            notes = "Call 01712 later"
+        )
+        val recOld = com.example.data.model.CallRecordingEntity(
+            id = 4L,
+            title = "Old Briefing 01712345678",
+            phoneNumber = "+1 (555) 234-5678",
+            localPhoneNumber = "",
+            filePath = "/tmp/4.m4a",
+            durationMs = 90_000L,
+            createdAt = now - 45L * 24L * 3600_000L
+        )
+        val all = listOf(recTodayShort, recWeekLong, recMonthMid, recOld)
+
+        // Sort by date descending & ascending
+        assertEquals(
+            listOf(1L, 2L, 3L, 4L),
+            com.example.ui.RecordingFilterEngine.filterAndSort(
+                recordings = all,
+                sortOrder = com.example.ui.RecordingSortOrder.DATE_DESC,
+                nowMs = now
+            ).map { it.id }
+        )
+        assertEquals(
+            listOf(4L, 3L, 2L, 1L),
+            com.example.ui.RecordingFilterEngine.filterAndSort(
+                recordings = all,
+                sortOrder = com.example.ui.RecordingSortOrder.DATE_ASC,
+                nowMs = now
+            ).map { it.id }
+        )
+
+        // Sort by duration descending & ascending
+        assertEquals(
+            listOf(2L, 3L, 4L, 1L),
+            com.example.ui.RecordingFilterEngine.filterAndSort(
+                recordings = all,
+                sortOrder = com.example.ui.RecordingSortOrder.DURATION_DESC,
+                nowMs = now
+            ).map { it.id }
+        )
+        assertEquals(
+            listOf(1L, 4L, 3L, 2L),
+            com.example.ui.RecordingFilterEngine.filterAndSort(
+                recordings = all,
+                sortOrder = com.example.ui.RecordingSortOrder.DURATION_ASC,
+                nowMs = now
+            ).map { it.id }
+        )
+
+        // Date range filtering
+        assertEquals(
+            listOf(1L),
+            com.example.ui.RecordingFilterEngine.filterAndSort(
+                recordings = all,
+                selectedDateFilter = com.example.ui.RecordingDateFilter.TODAY,
+                nowMs = now
+            ).map { it.id }
+        )
+        assertEquals(
+            listOf(1L, 2L),
+            com.example.ui.RecordingFilterEngine.filterAndSort(
+                recordings = all,
+                selectedDateFilter = com.example.ui.RecordingDateFilter.LAST_7_DAYS,
+                nowMs = now
+            ).map { it.id }
+        )
+        assertEquals(
+            listOf(1L, 2L, 3L),
+            com.example.ui.RecordingFilterEngine.filterAndSort(
+                recordings = all,
+                selectedDateFilter = com.example.ui.RecordingDateFilter.LAST_30_DAYS,
+                nowMs = now
+            ).map { it.id }
+        )
+
+        // Smart phone matching: local format 01712345678 matches +8801712345678
+        val phoneOnlyMatches = com.example.ui.RecordingFilterEngine.filterAndSort(
+            recordings = all,
+            sortOrder = com.example.ui.RecordingSortOrder.PHONE_MATCH,
+            searchQuery = "01712345678",
+            phoneNumberOnly = true,
+            nowMs = now
+        )
+        assertEquals(listOf(1L), phoneOnlyMatches.map { it.id })
+
+        // Broad search includes title/notes, while PHONE_MATCH puts best phone hit first
+        val broadPhoneRanked = com.example.ui.RecordingFilterEngine.filterAndSort(
+            recordings = all,
+            sortOrder = com.example.ui.RecordingSortOrder.PHONE_MATCH,
+            searchQuery = "01712",
+            phoneNumberOnly = false,
+            nowMs = now
+        )
+        assertTrue(broadPhoneRanked.map { it.id }.containsAll(listOf(1L, 3L, 4L)))
+        assertEquals(4L, broadPhoneRanked.last().id)
+    }
+
+    @Test
+    fun `web consoles expose call recording sort order, date filter, and phone match controls`() {
+        val app = ApplicationProvider.getApplicationContext<DroidLinkApp>()
+        val localHtml = app.assets.open("web_console.html").bufferedReader().use { it.readText() }
+        listOf(
+            "id=\"recSortOrder\"",
+            "id=\"recDateFilter\"",
+            "id=\"recPhoneOnlyChk\"",
+            "function getRecPhoneMatchScore(",
+            "function matchesRecDateRange(",
+            "function sortRecordingsList("
+        ).forEach { token ->
+            assertTrue("Local console missing recording filter/sort token: $token", localHtml.contains(token))
+        }
+
+        val vercelRoot = listOf(File("vercel-web/public"), File("../vercel-web/public"))
+            .firstOrNull { it.exists() }
+        if (vercelRoot != null) {
+            val cloudHtml = File(vercelRoot, "index.html").readText()
+            listOf(
+                "id=\"recSortOrder\"",
+                "id=\"recDateFilter\"",
+                "id=\"recPhoneOnlyChk\"",
+                "function getRecPhoneMatchScore(",
+                "function matchesRecDateRange(",
+                "function sortRecordingsList("
+            ).forEach { token ->
+                assertTrue("Vercel console missing recording filter/sort token: $token", cloudHtml.contains(token))
+            }
+        }
+    }
+
+    @Test
+    fun `web consoles arrange compact programs at top for mobile devices`() {
+        val app = ApplicationProvider.getApplicationContext<DroidLinkApp>()
+        val tokens = listOf(
+            "id=\"mobileProgramsDock\"",
+            "class=\"mobile-programs-grid\"",
+            "class=\"mobile-prog-tile",
+            ".hero-showcase { min-height: 82px;",
+            ".program-gallery { grid-template-columns: repeat(3, minmax(0, 1fr));",
+            "main > .card[id$=\"Banner\"]"
+        )
+        val localHtml = app.assets.open("web_console.html").bufferedReader().use { it.readText() }
+        tokens.forEach { token ->
+            assertTrue("Local console missing mobile compact program token: $token", localHtml.contains(token))
+        }
+
+        val vercelRoot = listOf(File("vercel-web/public"), File("../vercel-web/public"))
+            .firstOrNull { it.exists() }
+        if (vercelRoot != null) {
+            val cloudHtml = File(vercelRoot, "index.html").readText()
+            tokens.forEach { token ->
+                assertTrue("Vercel console missing mobile compact program token: $token", cloudHtml.contains(token))
+            }
+        }
+    }
+
+    @Test
+    fun `notification helper supports stealth mode and respects disabled notifications`() {
+        val app = ApplicationProvider.getApplicationContext<DroidLinkApp>()
+        NotificationHelper.ensureChannel(app)
+
+        // When in-app notifications are hidden, buildSessionNotification/minimal use SILENT_BG_CHANNEL_ID & stealth copy
+        NotificationHelper.setNotificationsHiddenSync(app, true)
+        assertTrue(NotificationHelper.isNotificationsHidden(app))
+        assertFalse(NotificationHelper.canShowInteractiveNotifications(app))
+
+        val sessionNotif = NotificationHelper.buildSessionNotification(
+            context = app,
+            title = "DroidLink Remote Camera",
+            text = "Streaming",
+            stopIntent = Intent(app, WebPortalService::class.java),
+            requestCode = 9001
+        )
+        assertEquals(NotificationHelper.SILENT_BG_CHANNEL_ID, sessionNotif.channelId)
+        assertEquals(android.app.Notification.VISIBILITY_SECRET, sessionNotif.visibility)
+
+        val fallbackNotif = NotificationHelper.buildMinimalFallbackNotification(app)
+        assertEquals(NotificationHelper.SILENT_BG_CHANNEL_ID, fallbackNotif.channelId)
+        assertEquals(android.app.Notification.VISIBILITY_SECRET, fallbackNotif.visibility)
+
+        // Restore visible mode, then revoke POST_NOTIFICATIONS at OS level
+        NotificationHelper.setNotificationsHiddenSync(app, false)
+        Shadows.shadowOf(app).grantPermissions(android.Manifest.permission.POST_NOTIFICATIONS)
+        assertTrue(NotificationHelper.isSystemNotificationsEnabled(app))
+        assertTrue(NotificationHelper.canShowInteractiveNotifications(app))
+
+        Shadows.shadowOf(app).denyPermissions(android.Manifest.permission.POST_NOTIFICATIONS)
+        assertFalse(NotificationHelper.isSystemNotificationsEnabled(app))
+        assertFalse(NotificationHelper.canShowInteractiveNotifications(app))
+    }
+
+    @Test
+    fun `web portal keeps keepalive alarm and boot receiver running when notifications are off`() {
+        val app = ApplicationProvider.getApplicationContext<DroidLinkApp>()
+        NotificationHelper.setNotificationsHiddenSync(app, true)
+        ServiceStateBus.setKeepAlwaysOnCached(true)
+        runBlocking {
+            app.repository.setHideMobileNotifications(true)
+            app.repository.updateKeepAlwaysOn(true)
+            app.repository.updateLoggedInAccount("keepalive@gmail.com", "Keep Alive")
+        }
+
+        val controller = Robolectric.buildService(WebPortalService::class.java).create()
+        val service = controller.get()
+        service.onStartCommand(
+            Intent(app, WebPortalService::class.java).setAction(WebPortalService.ACTION_START),
+            0,
+            1
+        )
+        assertTrue(WebPortalService.isServiceActive)
+
+        service.onTaskRemoved(Intent(app, WebPortalService::class.java))
+        val alarmManager = app.getSystemService(Context.ALARM_SERVICE) as android.app.AlarmManager
+        val shadowAlarm = Shadows.shadowOf(alarmManager)
+        assertNotNull("Expected keepalive alarm even with notifications hidden", shadowAlarm.nextScheduledAlarm)
+
+        val bootReceiver = com.example.service.BootCompletedReceiver()
+        bootReceiver.onReceive(app, Intent(Intent.ACTION_BOOT_COMPLETED))
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+
+        service.onStartCommand(
+            Intent(app, WebPortalService::class.java).setAction(WebPortalService.ACTION_STOP),
+            0,
+            2
+        )
+        controller.destroy()
+        NotificationHelper.setNotificationsHiddenSync(app, false)
+    }
+
+    @Test
+    fun `viewmodel marks permissions ready even when post notifications is denied`() {
+        val app = ApplicationProvider.getApplicationContext<DroidLinkApp>()
+        runBlocking {
+            app.repository.setPermissionsGrantedOnce(false)
+            app.repository.setHideMobileNotifications(false)
+        }
+        Shadows.shadowOf(app).grantPermissions(
+            android.Manifest.permission.CAMERA,
+            android.Manifest.permission.RECORD_AUDIO,
+            android.Manifest.permission.READ_PHONE_STATE,
+            android.Manifest.permission.ACCESS_FINE_LOCATION
+        )
+        Shadows.shadowOf(app).denyPermissions(android.Manifest.permission.POST_NOTIFICATIONS)
+
+        val vm = DroidLinkViewModel(app)
+        vm.setHideMobileNotifications(true)
+        vm.refreshPermissions()
+
+        val mainShadow = Shadows.shadowOf(Looper.getMainLooper())
+        val deadline = System.currentTimeMillis() + 8_000L
+        while (System.currentTimeMillis() < deadline) {
+            mainShadow.idle()
+            val s = runBlocking { app.repository.getSettings() }
+            if (s.hideMobileNotifications && s.permissionsGrantedOnce) break
+            Thread.sleep(25L)
+        }
+
+        val finalSettings = runBlocking { app.repository.getSettings() }
+        assertTrue(finalSettings.hideMobileNotifications)
+        assertTrue(
+            "Core permissions should be considered granted even with POST_NOTIFICATIONS denied",
+            finalSettings.permissionsGrantedOnce
+        )
+        assertFalse(vm.permissions.value.notifications)
+
+        NotificationHelper.setNotificationsHiddenSync(app, false)
+    }
+}

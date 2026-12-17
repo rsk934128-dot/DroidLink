@@ -61,12 +61,17 @@ class RemoteCameraService : Service(), LifecycleOwner {
                         return
                     }
                     ServiceStateBus.updateCameraState(false)
+                    val camBlockedMsg = if (NotificationHelper.canShowInteractiveNotifications(context)) {
+                        "Android 14+ blocked background Camera — tap DroidLink notification or enable Accessibility"
+                    } else {
+                        "Android 14+ blocked background Camera — enable Accessibility on phone for 0-touch silent launch"
+                    }
                     RemoteBridgeActivity.onBackgroundBlocked(
                         context = context.applicationContext,
                         action = RemoteBridgeActivity.ACTION_CAMERA,
                         title = "DroidLink Camera Ready",
                         text = "Tap here to start Remote Camera on Android 14+",
-                        event = "Android 14+ blocked background Camera — tap DroidLink notification or enable Accessibility"
+                        event = camBlockedMsg
                     )
                     return
                 }
@@ -231,12 +236,17 @@ class RemoteCameraService : Service(), LifecycleOwner {
         } catch (e: Exception) {
             ServiceStateBus.updateCameraState(false)
             if (!fromBridge) {
+                val camBlockedMsg = if (NotificationHelper.canShowInteractiveNotifications(this)) {
+                    "Android 14+ blocked background Camera — tap DroidLink notification or enable Accessibility"
+                } else {
+                    "Android 14+ blocked background Camera — enable Accessibility on phone for 0-touch silent launch"
+                }
                 RemoteBridgeActivity.onBackgroundBlocked(
                     context = applicationContext,
                     action = RemoteBridgeActivity.ACTION_CAMERA,
                     title = "DroidLink Camera Ready",
                     text = "Tap here to start Remote Camera on Android 14+",
-                    event = "Android 14+ blocked background Camera — tap DroidLink notification or enable Accessibility"
+                    event = camBlockedMsg
                 )
             } else {
                 ServiceStateBus.setLastWebEvent("Camera foreground error: ${e.localizedMessage ?: e.javaClass.simpleName}")

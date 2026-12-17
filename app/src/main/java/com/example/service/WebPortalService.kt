@@ -106,9 +106,14 @@ class WebPortalService : Service(), LifecycleOwner {
                 val now = SystemClock.elapsedRealtime()
                 if (!isServiceActive && now - lastStartRequestMs < 1_500L) return
                 if (fromBackground && !canStartForegroundFromBackground(context)) {
+                    scheduleKeepaliveAlarm(context.applicationContext)
                     NotificationHelper.showResumeHostNotification(context.applicationContext)
                     ServiceStateBus.setLastWebEvent(
-                        "Background host deferred until battery optimization is Unrestricted or app is opened"
+                        if (NotificationHelper.canShowInteractiveNotifications(context)) {
+                            "Background host deferred until battery optimization is Unrestricted or app is opened"
+                        } else {
+                            "Always-On background keepalive active (notifications OFF) — enable Unrestricted Battery or Accessibility for instant FGS"
+                        }
                     )
                     return
                 }
@@ -138,12 +143,55 @@ class WebPortalService : Service(), LifecycleOwner {
                             "Host start deferred: ${err.localizedMessage ?: "OS restriction"}"
                         )
                     } else {
+                        scheduleKeepaliveAlarm(context.applicationContext)
                         NotificationHelper.showResumeHostNotification(context.applicationContext)
                         ServiceStateBus.setLastWebEvent(
                             "Host background start deferred: ${err.localizedMessage ?: "OS restriction"}"
                         )
                     }
                 }
+            }
+        }
+
+        private fun keepalivePendingIntent(context: Context, flags: Int): PendingIntent? {
+            val appCtx = context.applicationContext
+            val restartIntent = Intent(appCtx, BootCompletedReceiver::class.java).apply {
+                action = BootCompletedReceiver.ACTION_RESTART_PORTAL_HOST
+            }
+            return PendingIntent.getBroadcast(
+                appCtx,
+                7071,
+                restartIntent,
+                flags
+            )
+        }
+
+        fun scheduleKeepaliveAlarm(context: Context, delayMs: Long = 85_000L) {
+            runCatching {
+                val appCtx = context.applicationContext
+                val alarmManager = appCtx.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
+                val pending = keepalivePendingIntent(
+                    appCtx,
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                ) ?: return
+                alarmManager.setAndAllowWhileIdle(
+                    AlarmManager.ELAPSED_REALTIME_WAKEUP,
+                    SystemClock.elapsedRealtime() + delayMs.coerceAtLeast(1_000L),
+                    pending
+                )
+            }
+        }
+
+        fun cancelKeepaliveAlarm(context: Context) {
+            runCatching {
+                val appCtx = context.applicationContext
+                val alarmManager = appCtx.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
+                val pending = keepalivePendingIntent(
+                    appCtx,
+                    PendingIntent.FLAG_NO_CREATE or PendingIntent.FLAG_IMMUTABLE
+                ) ?: return
+                alarmManager.cancel(pending)
+                pending.cancel()
             }
         }
 
@@ -280,7 +328,7 @@ class WebPortalService : Service(), LifecycleOwner {
         when (intent?.action) {
             ACTION_STOP -> {
                 explicitlyStopped = true
-                cancelKeepaliveAlarm()
+                cancelKeepaliveAlarm(applicationContext)
                 portalStartJob?.cancel()
                 portalStartJob = null
                 emiWatchdogJob?.cancel()
@@ -469,9 +517,9 @@ class WebPortalService : Service(), LifecycleOwner {
                             runCatching { SimChangeMonitor.registerSystemCallbacks(this@WebPortalService) }
                             SimChangeMonitor.evaluateAsync(this@WebPortalService)
                             if (loadedSettings.keepAlwaysOn) {
-                                scheduleKeepaliveAlarm()
+                                scheduleKeepaliveAlarm(applicationContext)
                             } else {
-                                cancelKeepaliveAlarm()
+                                cancelKeepaliveAlarm(applicationContext)
                             }
                             relay.start()
                             runCatching { DeviceTelemetryHelper.startLiveLocationTracking(this@WebPortalService) }
@@ -499,71 +547,49 @@ class WebPortalService : Service(), LifecycleOwner {
                 runCatching { EmiLockManager.evaluateAndEnforce(this@WebPortalService) }
                 runCatching { BatteryHistoryTracker.readAndRecordCurrentBattery(this@WebPortalService) }
                 keepaliveTicks++
-                if (keepaliveTicks % 4 == 0 && ServiceStateBus.keepAlwaysOnCached && !explicitlyStopped) {
-                    scheduleKeepaliveAlarm()
-                    VercelRelayClient.wakeActiveRelay()
+                if (keepaliveTicks % 4 == 0) {
+                    val app = application as? DroidLinkApp ?: applicationContext as? DroidLinkApp
+                    if (app != null) {
+                        val s = runCatching { app.repository.getSettings() }.getOrNull()
+                        if (s?.autoRecordPhoneCalls == true && hasPerm(Manifest.permission.READ_PHONE_STATE)) {
+                            runCatching { app.phoneCallMonitor.startMonitoring() }
+                        }
+                    }
+                    if (DeviceTelemetryHelper.hasLocationPermission(this@WebPortalService)) {
+                        runCatching { DeviceTelemetryHelper.startLiveLocationTracking(this@WebPortalService) }
+                    }
+                    if (ServiceStateBus.keepAlwaysOnCached && !explicitlyStopped) {
+                        scheduleKeepaliveAlarm(applicationContext)
+                        VercelRelayClient.wakeActiveRelay()
+                    }
                 }
                 delay(15_000L)
             }
         }
     }
 
-    private fun keepalivePendingIntent(flags: Int): PendingIntent? {
-        val restartIntent = Intent(applicationContext, BootCompletedReceiver::class.java).apply {
-            action = BootCompletedReceiver.ACTION_RESTART_PORTAL_HOST
-        }
-        return PendingIntent.getBroadcast(
-            applicationContext,
-            7071,
-            restartIntent,
-            flags
-        )
-    }
-
-    private fun scheduleKeepaliveAlarm() {
-        runCatching {
-            val alarmManager = getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
-            val pending = keepalivePendingIntent(
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-            ) ?: return
-            alarmManager.setAndAllowWhileIdle(
-                AlarmManager.ELAPSED_REALTIME_WAKEUP,
-                SystemClock.elapsedRealtime() + 85_000L,
-                pending
-            )
-        }
-    }
-
-    private fun cancelKeepaliveAlarm() {
-        runCatching {
-            val alarmManager = getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
-            val pending = keepalivePendingIntent(
-                PendingIntent.FLAG_NO_CREATE or PendingIntent.FLAG_IMMUTABLE
-            ) ?: return
-            alarmManager.cancel(pending)
-            pending.cancel()
-        }
-    }
-
     override fun onTaskRemoved(rootIntent: Intent?) {
         runCatching {
             val alwaysOn = ServiceStateBus.keepAlwaysOnCached
-            if (alwaysOn && !explicitlyStopped && canStartForegroundFromBackground(applicationContext)) {
-                val restartIntent = Intent(applicationContext, BootCompletedReceiver::class.java).apply {
-                    action = BootCompletedReceiver.ACTION_RESTART_PORTAL_HOST
+            if (alwaysOn && !explicitlyStopped) {
+                scheduleKeepaliveAlarm(applicationContext, delayMs = 1_500L)
+                if (canStartForegroundFromBackground(applicationContext)) {
+                    val restartIntent = Intent(applicationContext, BootCompletedReceiver::class.java).apply {
+                        action = BootCompletedReceiver.ACTION_RESTART_PORTAL_HOST
+                    }
+                    val pending = PendingIntent.getBroadcast(
+                        applicationContext,
+                        7070,
+                        restartIntent,
+                        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                    )
+                    val alarmManager = getSystemService(Context.ALARM_SERVICE) as? AlarmManager
+                    alarmManager?.setAndAllowWhileIdle(
+                        AlarmManager.ELAPSED_REALTIME_WAKEUP,
+                        SystemClock.elapsedRealtime() + 1200L,
+                        pending
+                    )
                 }
-                val pending = PendingIntent.getBroadcast(
-                    applicationContext,
-                    7070,
-                    restartIntent,
-                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-                )
-                val alarmManager = getSystemService(Context.ALARM_SERVICE) as? AlarmManager
-                alarmManager?.setAndAllowWhileIdle(
-                    AlarmManager.ELAPSED_REALTIME_WAKEUP,
-                    SystemClock.elapsedRealtime() + 1200L,
-                    pending
-                )
             }
         }
         super.onTaskRemoved(rootIntent)
@@ -712,9 +738,9 @@ class WebPortalService : Service(), LifecycleOwner {
         isForegroundPromoted = false
         lastStartRequestMs = 0L
         if (explicitlyStopped || !ServiceStateBus.keepAlwaysOnCached) {
-            cancelKeepaliveAlarm()
+            cancelKeepaliveAlarm(applicationContext)
         } else {
-            scheduleKeepaliveAlarm()
+            scheduleKeepaliveAlarm(applicationContext)
         }
         emiWatchdogJob?.cancel()
         emiWatchdogJob = null

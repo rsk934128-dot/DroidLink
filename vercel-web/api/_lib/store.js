@@ -28,7 +28,8 @@ function getStoreFilePath() {
 }
 
 function isEphemeralKey(key) {
-  return String(key || '').startsWith('camframe:');
+  const k = String(key || '');
+  return k.startsWith('camframe:') || k.startsWith('screenframe:');
 }
 
 function pruneExpiredFromMap(targetMap) {

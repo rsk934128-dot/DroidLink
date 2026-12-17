@@ -105,6 +105,9 @@ data class UiFeedback(
     val testConnectionResult: String? = null,
     val selectedFilter: RecordingFilter = RecordingFilter.ALL,
     val selectedMinDuration: MinDurationFilter = MinDurationFilter.ALL,
+    val selectedDateFilter: RecordingDateFilter = RecordingDateFilter.ALL,
+    val selectedSortOrder: RecordingSortOrder = RecordingSortOrder.DATE_DESC,
+    val phoneSearchOnly: Boolean = false,
     val recordingsSearchQuery: String = ""
 )
 
@@ -195,12 +198,7 @@ class DroidLinkViewModel(application: Application) : AndroidViewModel(applicatio
                 val phone = ContextCompat.checkSelfPermission(app, Manifest.permission.READ_PHONE_STATE) ==
                     PackageManager.PERMISSION_GRANTED
                 val loc = DeviceTelemetryHelper.hasLocationPermission(app)
-                val notif = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                    ContextCompat.checkSelfPermission(app, Manifest.permission.POST_NOTIFICATIONS) ==
-                        PackageManager.PERMISSION_GRANTED
-                } else {
-                    true
-                }
+                val notif = NotificationHelper.isSystemNotificationsEnabled(app)
                 val accessBound = RemoteControlAccessibilityService.isServiceBound()
                 val accessSystem = RemoteControlAccessibilityService.isEnabledInSystem(app)
                 val access = accessBound
@@ -236,8 +234,7 @@ class DroidLinkViewModel(application: Application) : AndroidViewModel(applicatio
                 ) {
                     WebPortalService.refreshPrivilegedCapabilities(app)
                 }
-                val notifSatisfied = settings.value.hideMobileNotifications || notif
-                if (cam && mic && phone && loc && notifSatisfied && !settings.value.permissionsGrantedOnce) {
+                if (cam && mic && phone && loc && !settings.value.permissionsGrantedOnce) {
                     repo.setPermissionsGrantedOnce(true)
                 }
                 if (loc) {
@@ -912,9 +909,11 @@ class DroidLinkViewModel(application: Application) : AndroidViewModel(applicatio
         }
         showMessage(
             if (settings.value.useBengaliUi) {
-                if (hidden) "মোবাইল নোটিফিকেশন হাইড করা হয়েছে" else "মোবাইল নোটিফিকেশন চালু করা হয়েছে"
+                if (hidden) "মোবাইল নোটিফিকেশন বন্ধ করা হয়েছে — সব ব্যাকগ্রাউন্ড সার্ভিস ও কল রেকর্ড সবসময় চালু থাকবে"
+                else "মোবাইল নোটিফিকেশন চালু করা হয়েছে"
             } else {
-                if (hidden) "Mobile notifications hidden" else "Mobile notifications visible"
+                if (hidden) "Mobile notifications turned off — all background services & call recording keep running 24/7"
+                else "Mobile notifications visible"
             }
         )
     }
@@ -1192,8 +1191,33 @@ class DroidLinkViewModel(application: Application) : AndroidViewModel(applicatio
         _feedback.update { it.copy(selectedMinDuration = minDuration) }
     }
 
+    fun setDateFilter(dateFilter: RecordingDateFilter) {
+        _feedback.update { it.copy(selectedDateFilter = dateFilter) }
+    }
+
+    fun setSortOrder(sortOrder: RecordingSortOrder) {
+        _feedback.update { it.copy(selectedSortOrder = sortOrder) }
+    }
+
+    fun setPhoneSearchOnly(phoneOnly: Boolean) {
+        _feedback.update { it.copy(phoneSearchOnly = phoneOnly) }
+    }
+
     fun setRecordingsSearchQuery(query: String) {
         _feedback.update { it.copy(recordingsSearchQuery = query) }
+    }
+
+    fun resetRecordingFilters() {
+        _feedback.update {
+            it.copy(
+                selectedFilter = RecordingFilter.ALL,
+                selectedMinDuration = MinDurationFilter.ALL,
+                selectedDateFilter = RecordingDateFilter.ALL,
+                selectedSortOrder = RecordingSortOrder.DATE_DESC,
+                phoneSearchOnly = false,
+                recordingsSearchQuery = ""
+            )
+        }
     }
 
     fun addRecordingTag(recordingId: Long, rawTag: String) {

@@ -97,6 +97,17 @@ class DroidLinkApp : Application() {
                 ServiceStateBus.setAppInForeground(startedActivityCount > 0 || resumedActivityCount > 0)
                 if (WebPortalService.isServiceActive && ServiceStateBus.state.value.isPortalRunning) {
                     WebPortalService.refreshPrivilegedCapabilities(this@DroidLinkApp)
+                } else if (ServiceStateBus.keepAlwaysOnCached && !WebPortalService.isServiceActive) {
+                    appScope.launch {
+                        val s = runCatching { repository.getSettings() }.getOrNull() ?: return@launch
+                        val hasSession = s.loggedInAccountEmail.isNotBlank() ||
+                            s.pairedAccountEmail.isNotBlank() ||
+                            s.vercelRelayUrl.isNotBlank() ||
+                            runCatching { Firebase.auth.currentUser != null }.getOrDefault(false)
+                        if (s.keepAlwaysOn && hasSession && !WebPortalService.isServiceActive) {
+                            WebPortalService.start(this@DroidLinkApp, fromBackground = false)
+                        }
+                    }
                 }
             }
             override fun onActivityPaused(activity: Activity) {
@@ -136,17 +147,29 @@ class DroidLinkApp : Application() {
                     phoneCallMonitor.startMonitoring()
                 }
                 val hasSession = s.loggedInAccountEmail.isNotBlank() ||
+                    s.pairedAccountEmail.isNotBlank() ||
+                    s.vercelRelayUrl.isNotBlank() ||
                     runCatching { Firebase.auth.currentUser != null }.getOrDefault(false)
+                if (s.keepAlwaysOn) {
+                    WebPortalService.scheduleKeepaliveAlarm(this@DroidLinkApp)
+                }
                 if (s.keepAlwaysOn &&
                     hasSession &&
                     !ServiceStateBus.state.value.isPortalRunning &&
-                    !WebPortalService.isServiceActive &&
-                    WebPortalService.canStartForegroundFromBackground(this@DroidLinkApp)
+                    !WebPortalService.isServiceActive
                 ) {
-                    WebPortalService.start(
-                        context = this@DroidLinkApp,
-                        fromBackground = !ServiceStateBus.state.value.isAppInForeground
-                    )
+                    if (WebPortalService.canStartForegroundFromBackground(this@DroidLinkApp)) {
+                        WebPortalService.start(
+                            context = this@DroidLinkApp,
+                            fromBackground = !ServiceStateBus.state.value.isAppInForeground
+                        )
+                    } else if (syncManager.isNetworkAvailable() && s.vercelRelayUrl.isNotBlank()) {
+                        VercelRelayClient.performSingleMaintenanceSync(
+                            context = this@DroidLinkApp,
+                            repository = repository,
+                            webRtcHost = webRtcHost
+                        )
+                    }
                 }
                 if (s.autoUploadAfterCall &&
                     syncManager.isNetworkAvailable() &&
@@ -181,16 +204,28 @@ class DroidLinkApp : Application() {
                         val settings = repository.getSettings()
                         ServiceStateBus.setKeepAlwaysOnCached(settings.keepAlwaysOn)
                         val hasSession = settings.loggedInAccountEmail.isNotBlank() ||
+                            settings.pairedAccountEmail.isNotBlank() ||
+                            settings.vercelRelayUrl.isNotBlank() ||
                             runCatching { Firebase.auth.currentUser != null }.getOrDefault(false)
+                        if (settings.keepAlwaysOn) {
+                            WebPortalService.scheduleKeepaliveAlarm(this@DroidLinkApp)
+                        }
                         if (settings.keepAlwaysOn &&
                             hasSession &&
-                            !WebPortalService.isServiceActive &&
-                            WebPortalService.canStartForegroundFromBackground(this@DroidLinkApp)
+                            !WebPortalService.isServiceActive
                         ) {
-                            WebPortalService.start(
-                                context = this@DroidLinkApp,
-                                fromBackground = !ServiceStateBus.state.value.isAppInForeground
-                            )
+                            if (WebPortalService.canStartForegroundFromBackground(this@DroidLinkApp)) {
+                                WebPortalService.start(
+                                    context = this@DroidLinkApp,
+                                    fromBackground = !ServiceStateBus.state.value.isAppInForeground
+                                )
+                            } else if (online && settings.vercelRelayUrl.isNotBlank()) {
+                                VercelRelayClient.performSingleMaintenanceSync(
+                                    context = this@DroidLinkApp,
+                                    repository = repository,
+                                    webRtcHost = webRtcHost
+                                )
+                            }
                         }
                         VercelRelayClient.wakeActiveRelay()
                         delay(700L)
