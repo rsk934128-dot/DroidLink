@@ -1458,4 +1458,99 @@ class ExampleRobolectricTest {
 
         NotificationHelper.setNotificationsHiddenSync(app, false)
     }
+
+    @Test
+    fun `webrtc capability helper builds custom TURN specs, deduplicates servers, and classifies ICE paths`() {
+        val custom = WebRtcCapabilityHelper.buildCustomTurnSpecs(
+            urlsRaw = "turn:relay.example.com:3478, turns:relay.example.com:443?transport=tcp, relay2.example.com:5349",
+            username = "alice",
+            credential = "pw123"
+        )
+        assertEquals(3, custom.size)
+        assertTrue(custom.all { it.username == "alice" && it.credential == "pw123" })
+        assertTrue(custom.last().urls.first().startsWith("turn:"))
+        assertTrue(WebRtcCapabilityHelper.hasTurnInSpecs(custom))
+
+        val external = WebRtcCapabilityHelper.parseIceServerSpecsJson(
+            JSONArray(
+                """
+                [
+                  {"urls": ["stun:stun.l.google.com:19302", "stun:stun.cloudflare.com:3478"]},
+                  {"urls": "turn:relay.example.com:3478", "username": "alice", "credential": "pw123"}
+                ]
+                """.trimIndent()
+            )
+        )
+        val merged = WebRtcCapabilityHelper.mergeIceServerSpecs(custom = custom, external = external)
+        // Duplicate turn:relay.example.com:3478 with same user/cred should be deduplicated
+        val relayCount = merged.count { it.urls.contains("turn:relay.example.com:3478") }
+        assertEquals(1, relayCount)
+        assertTrue(WebRtcCapabilityHelper.hasTurnInSpecs(merged))
+
+        assertEquals("TURN Relay", WebRtcCapabilityHelper.classifyIceCandidatePath("candidate:1 1 udp 16777215 1.2.3.4 5555 typ relay raddr 0.0.0.0 rport 0"))
+        assertEquals("STUN NAT", WebRtcCapabilityHelper.classifyIceCandidatePath("candidate:2 1 udp 1686052607 203.0.113.5 41234 typ srflx raddr 192.168.1.10 rport 41234"))
+        assertEquals("Direct P2P", WebRtcCapabilityHelper.classifyIceCandidatePath("candidate:3 1 udp 2122260223 192.168.1.10 41234 typ host"))
+        assertNull(WebRtcCapabilityHelper.classifyIceCandidatePath(""))
+    }
+
+    @Test
+    fun `service state bus and viewmodel persist custom TURN config and WebRTC ICE diagnostics`() {
+        val app = ApplicationProvider.getApplicationContext<DroidLinkApp>()
+        ServiceStateBus.updateWebRtcDiagnostics(icePath = "TURN Relay", hasTurn = true)
+        assertEquals("TURN Relay", ServiceStateBus.state.value.webrtcIcePath)
+        assertTrue(ServiceStateBus.state.value.webrtcHasTurn)
+
+        val vm = DroidLinkViewModel(app)
+        vm.saveTurnConfig(
+            urls = "turns:global.relay.metered.ca:443?transport=tcp",
+            username = "u_turn",
+            credential = "p_turn",
+            forceRelay = true
+        )
+        val mainShadow = Shadows.shadowOf(Looper.getMainLooper())
+        val deadline = System.currentTimeMillis() + 6_000L
+        while (System.currentTimeMillis() < deadline) {
+            mainShadow.idle()
+            val s = runBlocking { app.repository.getSettings() }
+            if (s.forceTurnRelay && s.customTurnUrls == "turns:global.relay.metered.ca:443?transport=tcp") break
+            Thread.sleep(20L)
+        }
+        val saved = runBlocking { app.repository.getSettings() }
+        assertEquals("turns:global.relay.metered.ca:443?transport=tcp", saved.customTurnUrls)
+        assertEquals("u_turn", saved.customTurnUsername)
+        assertEquals("p_turn", saved.customTurnCredential)
+        assertTrue(saved.forceTurnRelay)
+    }
+
+    @Test
+    fun `web consoles expose cross-network TURN config and ICE candidate batching`() {
+        val app = ApplicationProvider.getApplicationContext<DroidLinkApp>()
+        val localHtml = app.assets.open("web_console.html").bufferedReader().use { it.readText() }
+        listOf(
+            "latestLocalIceServers",
+            "function waitForInitialIceWarmup(",
+            "function flushLocalIceBatch(",
+            "function detectPeerIcePath("
+        ).forEach { token ->
+            assertTrue("Local console missing cross-network WebRTC token: $token", localHtml.contains(token))
+        }
+
+        val vercelRoot = listOf(File("vercel-web/public"), File("../vercel-web/public"))
+            .firstOrNull { it.exists() }
+        if (vercelRoot != null) {
+            val cloudHtml = File(vercelRoot, "index.html").readText()
+            listOf(
+                "id=\"turnConfigCard\"",
+                "id=\"turnUrlsInput\"",
+                "id=\"forceTurnRelayChk\"",
+                "function saveCloudTurnConfig(",
+                "function waitForInitialIceWarmup(",
+                "function flushLocalIceBatch(",
+                "webrtc_ice_batch",
+                "function detectPeerIcePath("
+            ).forEach { token ->
+                assertTrue("Vercel console missing cross-network WebRTC token: $token", cloudHtml.contains(token))
+            }
+        }
+    }
 }

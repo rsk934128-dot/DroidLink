@@ -197,21 +197,22 @@ async function deleteJson(key) {
   }
 }
 
-async function pushQueue(key, item, ttlSeconds = 120) {
+async function pushQueue(key, item, ttlSeconds = 120, maxItems = 120) {
   if (isKvEnabled()) {
     await kvCmd(['RPUSH', key, JSON.stringify(item)]);
+    await kvCmd(['LTRIM', key, String(-Math.max(20, maxItems)), '-1']);
     await kvCmd(['EXPIRE', key, String(ttlSeconds)]);
     return;
   }
   const list = (await getJson(key)) || [];
   list.push(item);
-  await setJson(key, list.slice(-60), ttlSeconds);
+  await setJson(key, list.slice(-Math.max(20, maxItems)), ttlSeconds);
 }
 
 async function drainQueue(key) {
   if (isKvEnabled()) {
     const items = [];
-    for (let i = 0; i < 40; i++) {
+    for (let i = 0; i < 120; i++) {
       const raw = await kvCmd(['LPOP', key]);
       if (!raw) break;
       try {

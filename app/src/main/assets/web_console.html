@@ -2607,12 +2607,14 @@
     let lastRttMs = null;
 
     let statusFetchInFlight = false;
+    let latestLocalIceServers = [];
+    let activeIcePath = 'Standby';
     // WebRTC peer connections per channel: 'control' | 'screen' | 'camera' | 'mic'
     const rtcPeers = {
-      control: { pc: null, dc: null, sessionId: null, connecting: false, iceTimer: null, pingTimer: null, disconnectTimer: null, pendingLocalIce: [] },
-      screen: { pc: null, sessionId: null, connecting: false, iceTimer: null, fallbackTimer: null, disconnectTimer: null, mjpegFallback: false, pendingLocalIce: [] },
-      camera: { pc: null, sessionId: null, connecting: false, iceTimer: null, fallbackTimer: null, disconnectTimer: null, mjpegFallback: false, pendingLocalIce: [] },
-      mic: { pc: null, sessionId: null, connecting: false, iceTimer: null, disconnectTimer: null, audioTransceiver: null, remoteStream: null, pendingLocalIce: [] }
+      control: { pc: null, dc: null, sessionId: null, connecting: false, iceTimer: null, pingTimer: null, disconnectTimer: null, localIceFlushTimer: null, icePath: '', pendingLocalIce: [] },
+      screen: { pc: null, sessionId: null, connecting: false, iceTimer: null, fallbackTimer: null, disconnectTimer: null, localIceFlushTimer: null, icePath: '', mjpegFallback: false, pendingLocalIce: [] },
+      camera: { pc: null, sessionId: null, connecting: false, iceTimer: null, fallbackTimer: null, disconnectTimer: null, localIceFlushTimer: null, icePath: '', mjpegFallback: false, pendingLocalIce: [] },
+      mic: { pc: null, sessionId: null, connecting: false, iceTimer: null, disconnectTimer: null, localIceFlushTimer: null, icePath: '', audioTransceiver: null, remoteStream: null, pendingLocalIce: [] }
     };
 
     let intercomStream = null;
@@ -3501,34 +3503,117 @@
 
     // ---------- WebRTC Signaling & PeerConnection Engine ----------
 
+    function dedupeIceServerList(list) {
+      const seen = new Set();
+      const out = [];
+      for (const entry of list || []) {
+        if (!entry) continue;
+        const urls = Array.isArray(entry.urls)
+          ? entry.urls.map(u => String(u || '').trim()).filter(Boolean)
+          : [String(entry.urls || entry.url || '').trim()].filter(Boolean);
+        if (!urls.length) continue;
+        const user = String(entry.username || '').trim();
+        const cred = String(entry.credential || '').trim();
+        const key = `${urls.map(u => u.toLowerCase()).sort().join('|')}|${user}|${cred}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        const norm = { urls: urls.length === 1 ? urls[0] : urls };
+        if (user) norm.username = user;
+        if (cred) norm.credential = cred;
+        out.push(norm);
+      }
+      return out;
+    }
+
     function createPeerConfig() {
+      const fallback = [
+        { urls: 'stun:stun.l.google.com:19302' },
+        { urls: 'stun:stun1.l.google.com:19302' },
+        { urls: 'stun:stun2.l.google.com:19302' },
+        { urls: 'stun:stun.cloudflare.com:3478' },
+        { urls: 'stun:stun.nextcloud.com:443' }
+      ];
+      const merged = dedupeIceServerList(
+        Array.isArray(latestLocalIceServers) && latestLocalIceServers.length > 0
+          ? [...latestLocalIceServers, ...fallback]
+          : fallback
+      );
       return {
-        iceServers: [
-          { urls: 'stun:stun.l.google.com:19302' },
-          { urls: 'stun:stun1.l.google.com:19302' },
-          { urls: 'stun:stun2.l.google.com:19302' },
-          { urls: 'stun:stun.cloudflare.com:3478' }
-        ]
+        iceServers: merged,
+        iceCandidatePoolSize: 4,
+        bundlePolicy: 'max-bundle',
+        rtcpMuxPolicy: 'require'
       };
+    }
+
+    function flushLocalIceBatch(channel) {
+      const entry = rtcPeers[channel];
+      if (!entry || !entry.sessionId || !entry.pendingLocalIce || !entry.pendingLocalIce.length) return;
+      if (entry.localIceFlushTimer) {
+        clearTimeout(entry.localIceFlushTimer);
+        entry.localIceFlushTimer = null;
+      }
+      const batch = entry.pendingLocalIce.splice(0, entry.pendingLocalIce.length);
+      fetch('/api/webrtc/ice', {
+        method: 'POST',
+        headers: authHeaders(),
+        body: JSON.stringify(
+          batch.length === 1
+            ? { sessionId: entry.sessionId, ...batch[0] }
+            : { sessionId: entry.sessionId, candidates: batch }
+        )
+      }).catch(() => {});
     }
 
     function sendOrQueueLocalIce(channel, candidate) {
       const entry = rtcPeers[channel];
       if (!entry || !candidate) return;
-      const payload = {
+      entry.pendingLocalIce.push({
         candidate: candidate.candidate,
         sdpMid: candidate.sdpMid,
         sdpMLineIndex: candidate.sdpMLineIndex
-      };
-      if (entry.sessionId) {
-        fetch('/api/webrtc/ice', {
-          method: 'POST',
-          headers: authHeaders(),
-          body: JSON.stringify({ sessionId: entry.sessionId, ...payload })
-        }).catch(() => {});
-      } else {
-        entry.pendingLocalIce.push(payload);
+      });
+      if (entry.sessionId && !entry.localIceFlushTimer) {
+        entry.localIceFlushTimer = setTimeout(() => flushLocalIceBatch(channel), 220);
       }
+    }
+
+    async function detectPeerIcePath(pc, channel) {
+      const entry = rtcPeers[channel];
+      if (!pc || !entry || entry.pc !== pc || typeof pc.getStats !== 'function') return;
+      try {
+        const stats = await pc.getStats();
+        let selectedPair = null;
+        stats.forEach((st) => {
+          if (st.type === 'transport' && st.selectedCandidatePairId) {
+            selectedPair = stats.get(st.selectedCandidatePairId) || selectedPair;
+          }
+          if (!selectedPair && st.type === 'candidate-pair' && (st.nominated || st.selected || st.state === 'succeeded')) {
+            selectedPair = st;
+          }
+        });
+        if (!selectedPair) return;
+        const localCand = selectedPair.localCandidateId ? stats.get(selectedPair.localCandidateId) : null;
+        const remoteCand = selectedPair.remoteCandidateId ? stats.get(selectedPair.remoteCandidateId) : null;
+        const lType = localCand?.candidateType || '';
+        const rType = remoteCand?.candidateType || '';
+        let path = '';
+        if (lType === 'relay' || rType === 'relay') path = 'TURN Relay';
+        else if (lType === 'srflx' || rType === 'srflx' || lType === 'prflx' || rType === 'prflx') path = 'STUN NAT';
+        else if (lType === 'host' || rType === 'host') path = 'Direct P2P';
+        if (path && entry.pc === pc) {
+          entry.icePath = path;
+          updateWebRtcPill();
+        }
+      } catch (_e) {}
+    }
+
+    function computeActiveIcePath() {
+      for (const ch of ['control', 'screen', 'camera', 'mic']) {
+        const entry = rtcPeers[ch];
+        if (entry && entry.icePath) return entry.icePath;
+      }
+      return 'Standby';
     }
 
     function updateWebRtcPill() {
@@ -3539,6 +3624,7 @@
       const screenUp = rtcPeers.screen.pc && rtcPeers.screen.pc.connectionState === 'connected';
       const camUp = rtcPeers.camera.pc && rtcPeers.camera.pc.connectionState === 'connected';
       const micUp = rtcPeers.mic.pc && rtcPeers.mic.pc.connectionState === 'connected';
+      activeIcePath = computeActiveIcePath();
 
       if (dcOpen || screenUp || camUp || micUp) {
         let tierClass = 'sig-good';
@@ -3565,11 +3651,13 @@
         }
         pill.className = `pill ${tierClass}`;
         if (barsEl) barsEl.setAttribute('data-bars', String(bars));
-        const rttTxt = lastRttMs !== null ? ` • ${lastRttMs}ms` : '';
-        lbl.textContent = `WebRTC LIVE${rttTxt}`;
+        const parts = ['WebRTC LIVE'];
+        if (lastRttMs !== null) parts.push(`${lastRttMs}ms`);
+        if (activeIcePath && activeIcePath !== 'Standby') parts.push(activeIcePath);
+        lbl.textContent = parts.join(' • ');
         pill.title = lastRttMs !== null
-          ? `WebRTC Signal: ${qualityText} (${lastRttMs} ms RTT)`
-          : `WebRTC Signal: ${qualityText}`;
+          ? `WebRTC Signal: ${qualityText} (${lastRttMs} ms RTT • ${activeIcePath})`
+          : `WebRTC Signal: ${qualityText} (${activeIcePath})`;
       } else {
         pill.className = 'pill';
         if (barsEl) barsEl.setAttribute('data-bars', '0');
@@ -3578,13 +3666,48 @@
       }
     }
 
+    function waitForInitialIceWarmup(pc, maxMs = 650, settleMs = 180) {
+      if (!pc || pc.iceGatheringState === 'complete') return Promise.resolve();
+      return new Promise((resolve) => {
+        let settled = false;
+        let nonHostTimer = null;
+        const done = () => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(maxTimer);
+          if (nonHostTimer) clearTimeout(nonHostTimer);
+          pc.removeEventListener('icegatheringstatechange', onGatherState);
+          pc.removeEventListener('icecandidate', onCand);
+          resolve();
+        };
+        const onGatherState = () => {
+          if (pc.iceGatheringState === 'complete') done();
+        };
+        const onCand = (ev) => {
+          if (!ev.candidate) {
+            done();
+            return;
+          }
+          const c = String(ev.candidate.candidate || '');
+          if (/\btyp (relay|srflx|prflx)\b/i.test(c) && !nonHostTimer) {
+            nonHostTimer = setTimeout(done, settleMs);
+          }
+        };
+        const maxTimer = setTimeout(done, maxMs);
+        pc.addEventListener('icegatheringstatechange', onGatherState);
+        pc.addEventListener('icecandidate', onCand);
+      });
+    }
+
     async function negotiatePeer(channel, pc, includeAudio = false) {
       const entry = rtcPeers[channel];
       const offer = await pc.createOffer();
       await pc.setLocalDescription(offer);
+      await waitForInitialIceWarmup(pc, 650, 180);
+      if (entry.pc !== pc) return;
 
       const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
-      const offerTimeout = controller ? setTimeout(() => controller.abort(), 10000) : null;
+      const offerTimeout = controller ? setTimeout(() => controller.abort(), 14000) : null;
       let res;
       try {
         res = await fetch('/api/webrtc/offer', {
@@ -3594,8 +3717,9 @@
           body: JSON.stringify({
             channel,
             type: offer.type,
-            sdp: offer.sdp,
-            audio: includeAudio
+            sdp: pc.localDescription?.sdp || offer.sdp,
+            audio: includeAudio,
+            iceServers: createPeerConfig().iceServers
           })
         });
       } finally {
@@ -3608,14 +3732,7 @@
       const answer = await res.json();
       if (entry.pc !== pc) return;
       entry.sessionId = answer.sessionId;
-      while (entry.pendingLocalIce && entry.pendingLocalIce.length) {
-        const queued = entry.pendingLocalIce.shift();
-        fetch('/api/webrtc/ice', {
-          method: 'POST',
-          headers: authHeaders(),
-          body: JSON.stringify({ sessionId: entry.sessionId, ...queued })
-        }).catch(() => {});
-      }
+      flushLocalIceBatch(channel);
       await pc.setRemoteDescription({ type: 'answer', sdp: answer.sdp });
 
       // Trickle remote ICE polling for NAT/multi-interface cases
@@ -3633,9 +3750,10 @@
           if (entry.pc.iceConnectionState === 'connected' || entry.pc.iceConnectionState === 'completed') {
             clearInterval(entry.iceTimer);
             entry.iceTimer = null;
+            detectPeerIcePath(entry.pc, channel);
           }
         } catch (_e) {}
-      }, 500);
+      }, 450);
     }
 
     async function ensureControlWebRtc() {
@@ -3749,7 +3867,7 @@
         if (!entry.mjpegFallback && videoEl.readyState < 2) {
           enableMjpegFallback(channel);
         }
-      }, 5500);
+      }, 10500);
 
       try {
         const pc = new RTCPeerConnection(createPeerConfig());
@@ -3860,7 +3978,9 @@
       const entry = rtcPeers[channel];
       if (!entry) return;
       entry.connecting = false;
+      entry.icePath = '';
       entry.pendingLocalIce = [];
+      if (entry.localIceFlushTimer) { clearTimeout(entry.localIceFlushTimer); entry.localIceFlushTimer = null; }
       if (entry.iceTimer) { clearInterval(entry.iceTimer); entry.iceTimer = null; }
       if (entry.pingTimer) { clearInterval(entry.pingTimer); entry.pingTimer = null; }
       if (entry.fallbackTimer) { clearTimeout(entry.fallbackTimer); entry.fallbackTimer = null; }
@@ -4430,6 +4550,9 @@
           return;
         }
         const s = await res.json();
+        if (Array.isArray(s.iceServers) && s.iceServers.length > 0) {
+          latestLocalIceServers = s.iceServers;
+        }
         document.getElementById('authModal').classList.remove('visible');
         document.getElementById('logoutBtn').style.display = 'inline-block';
 
@@ -4603,6 +4726,7 @@
           ['WebRTC Screen Peer', s.webrtcScreenConnected ? 'STREAMING' : 'IDLE'],
           ['WebRTC Camera Peer', s.webrtcCameraConnected ? 'STREAMING' : 'IDLE'],
           ['WebRTC Mic Peer', s.webrtcMicConnected ? 'TWO-WAY AUDIO' : (s.micActive ? 'READY' : 'IDLE')],
+          ['WebRTC ICE Path', activeIcePath !== 'Standby' ? activeIcePath : (s.webrtcIcePath || (s.webrtcHasTurn ? 'TURN Ready' : 'STUN Only'))],
           ['Mic Exchange State', s.micActive ? (s.micMuted ? 'MUTED' : 'LIVE') : 'OFF'],
           ['Phone Speakerphone', s.speakerphoneOn ? 'ON' : 'OFF'],
           ['Remote Volume', `Media ${s.mediaVolumePercent ?? '--'}% • Notif ${s.notificationVolumePercent ?? '--'}%`],

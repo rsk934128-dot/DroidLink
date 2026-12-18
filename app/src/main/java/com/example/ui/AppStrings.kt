@@ -349,6 +349,19 @@ interface LocalizedText {
     val permNotifOffActiveNote: String
     val openOsNotifSettingsBtn: String
     val notifOffAlwaysOnBanner: String
+    val turnConfigTitle: String
+    val turnConfigSub: String
+    val turnUrlsLabel: String
+    val turnUrlsHint: String
+    val turnUsernameLabel: String
+    val turnCredentialLabel: String
+    val forceTurnRelayLabel: String
+    val forceTurnRelayDesc: String
+    val saveTurnConfigBtn: String
+    val reconnectWebRtcBtn: String
+    val turnActiveBadge: String
+    val turnStunOnlyBadge: String
+    val icePathLabel: String
 }
 
 object AppStrings {
@@ -698,6 +711,19 @@ object AppStrings {
         override val permNotifOffActiveNote = "নোটিফিকেশন বন্ধ থাকলেও হোস্ট, কল রেকর্ড ও ওয়েব সিঙ্ক সবসময় চলবে (ঐচ্ছিক)"
         override val openOsNotifSettingsBtn = "অ্যান্ড্রয়েড নোটিফিকেশন সেটিংস"
         override val notifOffAlwaysOnBanner = "সার্ভিস নিশ্চয়তা: অ্যাপ বা ফোনের সেটিংস থেকে নোটিফিকেশন বন্ধ থাকলেও সব কাজ ব্যাকগ্রাউন্ডে সবসময় চালু থাকবে।"
+        override val turnConfigTitle = "WebRTC ক্রস-নেটওয়ার্ক ও TURN সার্ভার"
+        override val turnConfigSub = "অন্য নেটওয়ার্ক (SIM 4G/5G ↔ Wi-Fi) ও CGNAT পার হয়ে কানেক্ট হতে TURN রিলে ব্যবহার করুন"
+        override val turnUrlsLabel = "TURN সার্ভার URL (কমা দিয়ে একাধিক)"
+        override val turnUrlsHint = "turn:global.relay.metered.ca:80, turns:global.relay.metered.ca:443?transport=tcp"
+        override val turnUsernameLabel = "TURN ইউজারনেম"
+        override val turnCredentialLabel = "TURN পাসওয়ার্ড / Credential"
+        override val forceTurnRelayLabel = "সবসময় TURN রিলে ব্যবহার করুন (Force Relay)"
+        override val forceTurnRelayDesc = "কঠোর ফায়ারওয়াল বা মোবাইল ডাটা NAT ব্লক করলে সরাসরি রিলে দিয়ে কানেক্ট করবে"
+        override val saveTurnConfigBtn = "TURN সেভ ও রিকানেক্ট"
+        override val reconnectWebRtcBtn = "WebRTC রিকানেক্ট"
+        override val turnActiveBadge = "TURN সক্রিয়"
+        override val turnStunOnlyBadge = "শুধু STUN"
+        override val icePathLabel = "বর্তমান ICE পাথ"
     }
 
     val english: LocalizedText = object : LocalizedText {
@@ -1046,6 +1072,19 @@ object AppStrings {
         override val permNotifOffActiveNote = "Host, call recording & web sync keep running continuously even with notifications off (optional)"
         override val openOsNotifSettingsBtn = "System Notification Settings"
         override val notifOffAlwaysOnBanner = "Always-On Guarantee: Turning notifications off in-app or in Android settings will never stop background services."
+        override val turnConfigTitle = "WebRTC Cross-Network & TURN Relay"
+        override val turnConfigSub = "Use a TURN relay to connect reliably across different networks (SIM 4G/5G ↔ Wi-Fi) & strict CGNAT"
+        override val turnUrlsLabel = "TURN Server URLs (comma-separated)"
+        override val turnUrlsHint = "turn:global.relay.metered.ca:80, turns:global.relay.metered.ca:443?transport=tcp"
+        override val turnUsernameLabel = "TURN Username"
+        override val turnCredentialLabel = "TURN Password / Credential"
+        override val forceTurnRelayLabel = "Force TURN Relay Mode"
+        override val forceTurnRelayDesc = "Routes WebRTC media through TURN when carrier CGNAT or firewalls block direct P2P"
+        override val saveTurnConfigBtn = "Save TURN & Reconnect"
+        override val reconnectWebRtcBtn = "Reconnect WebRTC"
+        override val turnActiveBadge = "TURN READY"
+        override val turnStunOnlyBadge = "STUN ONLY"
+        override val icePathLabel = "Active ICE Path"
     }
 
     fun forLang(useBengali: Boolean): LocalizedText = if (useBengali) bengali else english

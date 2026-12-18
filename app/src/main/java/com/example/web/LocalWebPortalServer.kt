@@ -635,6 +635,9 @@ class LocalWebPortalServer(
                             put("micMuted", s.isMicMuted)
                             put("speakerphoneOn", s.isSpeakerphoneOn)
                             put("webrtcRttMs", s.webrtcRttMs ?: -1)
+                            put("webrtcIcePath", s.webrtcIcePath)
+                            put("webrtcHasTurn", s.webrtcHasTurn)
+                            put("iceServers", webRtcHost.getEffectiveIceServersJson())
                             DroidLinkDeviceAdminReceiver.refreshBusStatus(context)
                             val adminState = ServiceStateBus.state.value
                             put("deviceAdminActive", adminState.isDeviceAdminActive)
@@ -843,15 +846,28 @@ class LocalWebPortalServer(
                             JSONObject(String(bodyBytes, StandardCharsets.UTF_8))
                         }.getOrNull() ?: JSONObject()
                         val sessionId = json.optString("sessionId", "")
-                        val candidate = json.optString("candidate", "")
-                        val sdpMid = json.optString("sdpMid", "")
-                        val sdpMLineIndex = json.optInt("sdpMLineIndex", 0)
-                        val added = if (sessionId.isNotBlank() && candidate.isNotBlank()) {
-                            webRtcHost.addRemoteIceCandidate(sessionId, candidate, sdpMid, sdpMLineIndex)
-                        } else {
-                            false
+                        val batch = json.optJSONArray("candidates")
+                        val addedCount = when {
+                            sessionId.isNotBlank() && batch != null && batch.length() > 0 ->
+                                webRtcHost.addRemoteIceCandidatesBatch(sessionId, batch)
+                            sessionId.isNotBlank() && json.optString("candidate", "").isNotBlank() -> {
+                                val ok = webRtcHost.addRemoteIceCandidate(
+                                    sessionId = sessionId,
+                                    candidate = json.optString("candidate", ""),
+                                    sdpMid = json.optString("sdpMid", ""),
+                                    sdpMLineIndex = json.optInt("sdpMLineIndex", 0)
+                                )
+                                if (ok) 1 else 0
+                            }
+                            else -> 0
                         }
-                        sendJson(output, 200, JSONObject().put("added", added))
+                        sendJson(
+                            output,
+                            200,
+                            JSONObject()
+                                .put("added", addedCount > 0)
+                                .put("addedCount", addedCount)
+                        )
                     }
 
                     method == "GET" && path == "/api/webrtc/ice" -> {

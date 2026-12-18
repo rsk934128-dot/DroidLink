@@ -118,6 +118,17 @@ class VercelRelayClient(
     @Volatile
     private var consecutiveSyncFailures: Int = 0
 
+    @Volatile
+    private var activeNegotiationUntilMs: Long = 0L
+
+    private fun markNegotiationActive(durationMs: Long = 18_000L) {
+        val target = System.currentTimeMillis() + durationMs
+        if (target > activeNegotiationUntilMs) {
+            activeNegotiationUntilMs = target
+        }
+        wakeNow()
+    }
+
     fun wakeNow() {
         wakeSignal.trySend(Unit)
     }
@@ -138,8 +149,10 @@ class VercelRelayClient(
                     continue
                 }
                 val live = ServiceStateBus.state.value
+                val negotiating = System.currentTimeMillis() < activeNegotiationUntilMs || webRtcHost.hasConnectingSession()
                 val nextDelay = when {
-                    outcome.hadActivity -> 800L
+                    negotiating -> 450L
+                    outcome.hadActivity -> 750L
                     live.isCameraStreaming || live.isScreenMonitoring || live.isMicExchangeActive || live.webrtcControlConnected -> 1400L
                     outcome.ecoThrottle -> 6000L
                     else -> 2400L
@@ -165,6 +178,12 @@ class VercelRelayClient(
         val deviceName = settings.deviceName.trim().ifBlank { "${Build.MANUFACTURER} ${Build.MODEL}" }
         val accountProof = settings.cloudAccountProof.trim()
         latestProof = accountProof
+        webRtcHost.setCustomTurnConfig(
+            urls = settings.customTurnUrls,
+            username = settings.customTurnUsername,
+            credential = settings.customTurnCredential,
+            forceRelay = settings.forceTurnRelay
+        )
 
         if (!baseUrl.startsWith("http") || email.isBlank() || deviceId.isBlank()) {
             val reason = when {
@@ -253,7 +272,12 @@ class VercelRelayClient(
                 put("micActive", state.isMicExchangeActive)
                 put("micMuted", state.isMicMuted)
                 put("speakerphoneOn", state.isSpeakerphoneOn)
+                put("webrtcControlConnected", state.webrtcControlConnected)
+                put("webrtcScreenConnected", state.webrtcScreenConnected)
+                put("webrtcCameraConnected", state.webrtcCameraConnected)
                 put("webrtcMicConnected", state.webrtcMicConnected)
+                put("webrtcIcePath", state.webrtcIcePath)
+                put("webrtcHasTurn", state.webrtcHasTurn)
                 put("cameraPermission", hasPerm(Manifest.permission.CAMERA))
                 put("micPermission", hasPerm(Manifest.permission.RECORD_AUDIO))
                 put("phonePermission", hasPerm(Manifest.permission.READ_PHONE_STATE))
@@ -346,6 +370,9 @@ class VercelRelayClient(
                         ServiceStateBus.updateVercelRelayState(true, baseUrl, "Connected (Live)")
                         json?.optJSONArray("iceServers")?.let { arr ->
                             webRtcHost.updateExternalIceServers(arr)
+                        }
+                        if (json != null && json.has("forceTurnRelay")) {
+                            webRtcHost.setCloudForceTurnRelay(json.optBoolean("forceTurnRelay", false))
                         }
                         val cmds = json?.optJSONArray("commands") ?: JSONArray()
                         if (cmds.length() > 0) {
@@ -640,6 +667,7 @@ class VercelRelayClient(
         when (cmd.optString("type")) {
             "webrtc_offer" -> {
                 RemoteSessionWatchdog.onCloudViewerActivity()
+                markNegotiationActive()
                 val channel = cmd.optString("channel", "control")
                 val sdp = cmd.optString("sdp", "")
                 val includeAudio = cmd.optBoolean("audio", false)
@@ -659,28 +687,25 @@ class VercelRelayClient(
                                     .put("sessionId", answer.sessionId)
                                     .put("sdp", answer.sdp)
                             )
-                            repeat(28) { step ->
+                            repeat(45) { step ->
                                 if (step > 0) {
                                     delay(350L)
                                 }
                                 val candidates = webRtcHost.drainLocalIceCandidates(answer.sessionId)
-                                for (idx in 0 until candidates.length()) {
-                                    val c = candidates.getJSONObject(idx)
+                                if (candidates.length() > 0) {
                                     postSignal(
                                         baseUrl,
                                         email,
                                         pin,
                                         deviceId,
                                         JSONObject()
-                                            .put("type", "webrtc_ice")
+                                            .put("type", "webrtc_ice_batch")
                                             .put("channel", channel)
                                             .put("sessionId", answer.sessionId)
-                                            .put("candidate", c.optString("candidate"))
-                                            .put("sdpMid", c.optString("sdpMid"))
-                                            .put("sdpMLineIndex", c.optInt("sdpMLineIndex", 0))
+                                            .put("candidates", candidates)
                                     )
                                 }
-                                if (step >= 6 && !webRtcHost.hasActiveSessionFor(channel)) {
+                                if (step >= 12 && !webRtcHost.hasActiveSessionFor(channel)) {
                                     return@repeat
                                 }
                             }
@@ -693,6 +718,7 @@ class VercelRelayClient(
 
             "webrtc_ice" -> {
                 RemoteSessionWatchdog.onCloudViewerActivity()
+                markNegotiationActive()
                 val sid = cmd.optString("sessionId", "")
                 val cand = cmd.optString("candidate", "")
                 val mid = cmd.optString("sdpMid", "")
@@ -700,6 +726,29 @@ class VercelRelayClient(
                 if (sid.isNotBlank() && cand.isNotBlank()) {
                     webRtcHost.addRemoteIceCandidate(sid, cand, mid, idx)
                 }
+            }
+
+            "webrtc_ice_batch" -> {
+                RemoteSessionWatchdog.onCloudViewerActivity()
+                markNegotiationActive()
+                val sid = cmd.optString("sessionId", "")
+                val candidates = cmd.optJSONArray("candidates")
+                if (sid.isNotBlank() && candidates != null && candidates.length() > 0) {
+                    webRtcHost.addRemoteIceCandidatesBatch(sid, candidates)
+                }
+            }
+
+            "ice_config_updated" -> {
+                RemoteSessionWatchdog.onCloudViewerActivity()
+                markNegotiationActive()
+                cmd.optJSONArray("iceServers")?.let { arr ->
+                    webRtcHost.updateExternalIceServers(arr)
+                }
+                if (cmd.has("forceTurnRelay")) {
+                    webRtcHost.setCloudForceTurnRelay(cmd.optBoolean("forceTurnRelay", false))
+                }
+                ServiceStateBus.setLastWebEvent("Cloud TURN / ICE settings updated")
+                wakeNow()
             }
 
             "webrtc_close" -> {
@@ -724,6 +773,7 @@ class VercelRelayClient(
             }
 
             "camera_start" -> {
+                markNegotiationActive()
                 if (hasPerm(Manifest.permission.CAMERA)) {
                     RemoteBridgeActivity.launchViaBridgeOrDirect(
                         context = context,
@@ -739,6 +789,7 @@ class VercelRelayClient(
             "camera_torch" -> RemoteCameraService.toggleTorch(context)
 
             "screen_start" -> {
+                markNegotiationActive()
                 if (!ServiceStateBus.state.value.isScreenMonitoring) {
                     if (ScreenConsentActivity.launch(context)) {
                         ServiceStateBus.setLastWebEvent("Screen share consent requested")
@@ -796,6 +847,7 @@ class VercelRelayClient(
             }
 
             "mic_start" -> {
+                markNegotiationActive()
                 if (hasPerm(Manifest.permission.RECORD_AUDIO)) {
                     RemoteBridgeActivity.launchViaBridgeOrDirect(
                         context = context,

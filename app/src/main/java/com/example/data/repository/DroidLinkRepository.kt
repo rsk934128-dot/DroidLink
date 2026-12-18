@@ -186,6 +186,13 @@ class DroidLinkRepository(
     suspend fun setRemoteControlEnabled(enabled: Boolean) =
         prefs.setRemoteControlEnabled(enabled)
 
+    suspend fun saveTurnConfig(
+        urls: String,
+        username: String,
+        credential: String,
+        forceRelay: Boolean
+    ) = prefs.saveTurnConfig(urls, username, credential, forceRelay)
+
     fun recordingsDir(): File {
         return File(context.filesDir, "call_recordings").apply {
             mkdirs()

@@ -1708,6 +1708,50 @@
           </div>
         </div>
 
+        <div class="card" id="turnConfigCard">
+          <div class="card-head">
+            <div>
+              <div class="card-title" data-i18n="turnCardTitle">🌐 ক্রস-নেটওয়ার্ক WebRTC / TURN রিলে</div>
+              <div class="card-sub" data-i18n="turnCardSub">ভিন্ন ইন্টারনেট / মোবাইল ডেটা (SIM CGNAT ↔ Wi‑Fi) সংযোগ স্থির রাখতে কাস্টম TURN সার্ভার ও রিলে মোড সেট করুন</div>
+            </div>
+            <span id="turnStatusPill" class="pill">STUN Only</span>
+          </div>
+
+          <div id="turnProviderHint" class="card-sub" style="color:var(--info-ink);"></div>
+
+          <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(190px, 1fr)); gap:10px;">
+            <div style="grid-column:1 / -1;">
+              <label class="card-sub" for="turnUrlsInput">TURN / TURNS Server URL(s)</label>
+              <input id="turnUrlsInput" type="text" data-i18n-placeholder="turnUrlsPlaceholder" placeholder="turn:turn.example.com:3478?transport=udp, turns:turn.example.com:443?transport=tcp" style="width:100%; margin-top:4px;" />
+            </div>
+            <div>
+              <label class="card-sub" for="turnUsernameInput">TURN Username</label>
+              <input id="turnUsernameInput" type="text" placeholder="username" style="width:100%; margin-top:4px;" />
+            </div>
+            <div>
+              <label class="card-sub" for="turnCredentialInput">TURN Credential / Password</label>
+              <input id="turnCredentialInput" type="password" placeholder="password / credential" style="width:100%; margin-top:4px;" />
+            </div>
+          </div>
+
+          <div class="btn-row" style="justify-content:space-between; align-items:center;">
+            <label class="switch-pill" for="forceTurnRelayChk">
+              <span class="switch-control">
+                <input id="forceTurnRelayChk" type="checkbox" />
+                <span class="switch-slider"></span>
+              </span>
+              <span data-i18n="turnForceRelayLbl">সবসময় TURN রিলে বাধ্যতামূলক করুন (Strict CGNAT / Firewall মোড)</span>
+            </label>
+            <span id="turnIcePathBadge" class="pill">Path: Standby</span>
+          </div>
+
+          <div class="btn-row">
+            <button type="button" class="primary" onclick="saveCloudTurnConfig()" data-i18n="turnBtnSave">💾 সেভ ও রিকানেক্ট</button>
+            <button type="button" class="cyan-btn" onclick="reconnectAllWebRtc()" data-i18n="turnBtnReconnect">🔄 সব WebRTC রিকানেক্ট</button>
+            <button type="button" class="danger" onclick="clearCloudTurnConfig()" data-i18n="turnBtnClear">রিসেট / মুছুন</button>
+          </div>
+        </div>
+
         <div class="card">
           <div class="card-head">
             <div>
@@ -2424,7 +2468,14 @@
         mpMap: 'ম্যাপ ও সিম',
         mpDevice: 'ডিভাইস',
         mpAdmin: 'এডমিন',
-        mpFiles: 'ফাইল'
+        mpFiles: 'ফাইল',
+        turnCardTitle: '🌐 ক্রস-নেটওয়ার্ক WebRTC / TURN রিলে',
+        turnCardSub: 'ভিন্ন ইন্টারনেট / মোবাইল ডেটা (SIM CGNAT ↔ Wi‑Fi) সংযোগ স্থির রাখতে কাস্টম TURN সার্ভার ও রিলে মোড সেট করুন',
+        turnUrlsPlaceholder: 'turn:turn.example.com:3478?transport=udp, turns:turn.example.com:443?transport=tcp',
+        turnForceRelayLbl: 'সবসময় TURN রিলে বাধ্যতামূলক করুন (Strict CGNAT / Firewall মোড)',
+        turnBtnSave: '💾 সেভ ও রিকানেক্ট',
+        turnBtnReconnect: '🔄 সব WebRTC রিকানেক্ট',
+        turnBtnClear: 'রিসেট / মুছুন'
       },
       en: {
         btnProgramsMenu: 'Programs',
@@ -2666,7 +2717,14 @@
         mpMap: 'Map & SIM',
         mpDevice: 'Device',
         mpAdmin: 'Admin',
-        mpFiles: 'Files'
+        mpFiles: 'Files',
+        turnCardTitle: '🌐 Cross-Network WebRTC / TURN Relay',
+        turnCardSub: 'Configure custom TURN servers or strict relay mode so SIM 4G/5G (CGNAT) connects reliably to external Wi‑Fi networks',
+        turnUrlsPlaceholder: 'turn:turn.example.com:3478?transport=udp, turns:turn.example.com:443?transport=tcp',
+        turnForceRelayLbl: 'Force TURN Relay Only (Strict CGNAT / Firewall Mode)',
+        turnBtnSave: '💾 Save & Reconnect',
+        turnBtnReconnect: '🔄 Reconnect All WebRTC',
+        turnBtnClear: 'Reset / Clear'
       }
     };
 
@@ -2691,15 +2749,19 @@
     let knownDevices = [];
 
     let latestCloudIceServers = null;
+    let cloudForceTurnRelay = false;
+    let cloudHasTurn = false;
+    let cloudTurnSource = 'none';
+    let activeIcePath = 'Standby';
     let pollStatusInFlight = false;
     let lastDeviceNetworkEpoch = null;
     let pollBurstUntil = 0;
     let pollBurstTimerId = null;
     const rtcPeers = {
-      control: { pc: null, dc: null, sessionId: null, connecting: false, offerStartedAt: 0, pingTimer: null, disconnectTimer: null, pendingLocalIce: [], pendingRemoteIce: [] },
-      screen: { pc: null, sessionId: null, connecting: false, offerStartedAt: 0, disconnectTimer: null, pendingLocalIce: [], pendingRemoteIce: [] },
-      camera: { pc: null, sessionId: null, connecting: false, offerStartedAt: 0, disconnectTimer: null, pendingLocalIce: [], pendingRemoteIce: [] },
-      mic: { pc: null, sessionId: null, connecting: false, offerStartedAt: 0, disconnectTimer: null, audioTransceiver: null, pendingLocalIce: [], pendingRemoteIce: [] }
+      control: { pc: null, dc: null, sessionId: null, connecting: false, offerStartedAt: 0, pingTimer: null, disconnectTimer: null, localIceFlushTimer: null, icePath: '', pendingLocalIce: [], pendingRemoteIce: [] },
+      screen: { pc: null, sessionId: null, connecting: false, offerStartedAt: 0, disconnectTimer: null, localIceFlushTimer: null, icePath: '', pendingLocalIce: [], pendingRemoteIce: [] },
+      camera: { pc: null, sessionId: null, connecting: false, offerStartedAt: 0, disconnectTimer: null, localIceFlushTimer: null, icePath: '', pendingLocalIce: [], pendingRemoteIce: [] },
+      mic: { pc: null, sessionId: null, connecting: false, offerStartedAt: 0, disconnectTimer: null, localIceFlushTimer: null, icePath: '', audioTransceiver: null, pendingLocalIce: [], pendingRemoteIce: [] }
     };
 
     let intercomStream = null;
@@ -2808,7 +2870,7 @@
       });
     }
 
-    function schedulePollBurst(durationMs = 7000) {
+    function schedulePollBurst(durationMs = 15000) {
       pollBurstUntil = Math.max(pollBurstUntil, Date.now() + durationMs);
       if (pollBurstTimerId) return;
       pollBurstTimerId = setInterval(() => {
@@ -2818,7 +2880,7 @@
           return;
         }
         pollStatus();
-      }, 650);
+      }, 480);
     }
 
     function handleClientNetworkChange() {
@@ -3115,6 +3177,7 @@
       document.getElementById('vercelOriginText').textContent = window.location.origin;
       startSessionTimers();
       loadQrCode();
+      loadCloudTurnConfig();
       pollStatus();
       loadRecordings();
       loadGdriveStatus();
@@ -3197,9 +3260,9 @@
       const data = await res.json().catch(() => ({}));
       if (data.message) showToast(data.message);
       const t = String(cmd?.type || '');
-      if (/^(start_|stop_|webrtc_offer|admin_restart_host|toggle_)/.test(t)) {
-        schedulePollBurst(7000);
-        setTimeout(() => pollStatus(false), 260);
+      if (/^(start_|stop_|camera_|screen_|mic_|rec_|webrtc_offer|admin_restart_host|toggle_)/.test(t)) {
+        schedulePollBurst(16000);
+        setTimeout(() => pollStatus(false), 220);
       }
     }
 
@@ -3778,14 +3841,29 @@
     }
 
     // -------- WebRTC over Vercel Signaling --------
+    function computeActiveIcePath() {
+      const order = ['control', 'screen', 'camera', 'mic'];
+      for (const ch of order) {
+        const entry = rtcPeers[ch];
+        if (entry && entry.icePath) return entry.icePath;
+      }
+      return 'Standby';
+    }
+
     function updateWebRtcPill() {
       const pill = document.getElementById('webrtcPill');
       const lbl = document.getElementById('webrtcLabel');
       const barsEl = document.getElementById('webrtcSignalBars');
+      const pathBadge = document.getElementById('turnIcePathBadge');
       const dcOpen = rtcPeers.control.dc && rtcPeers.control.dc.readyState === 'open';
       const scr = rtcPeers.screen.pc && rtcPeers.screen.pc.connectionState === 'connected';
       const cam = rtcPeers.camera.pc && rtcPeers.camera.pc.connectionState === 'connected';
       const mic = rtcPeers.mic.pc && rtcPeers.mic.pc.connectionState === 'connected';
+      activeIcePath = computeActiveIcePath();
+      if (pathBadge) {
+        pathBadge.textContent = `Path: ${activeIcePath}`;
+        pathBadge.className = activeIcePath === 'TURN Relay' ? 'pill cyan' : (activeIcePath !== 'Standby' ? 'pill live' : 'pill');
+      }
       if (dcOpen || scr || cam || mic) {
         let tierClass = 'sig-good';
         let bars = 3;
@@ -3811,10 +3889,13 @@
         }
         pill.className = `pill ${tierClass}`;
         if (barsEl) barsEl.setAttribute('data-bars', String(bars));
-        lbl.textContent = lastRttMs !== null ? `WebRTC LIVE • ${lastRttMs}ms` : 'WebRTC LIVE';
+        const parts = ['WebRTC LIVE'];
+        if (lastRttMs !== null) parts.push(`${lastRttMs}ms`);
+        if (activeIcePath && activeIcePath !== 'Standby') parts.push(activeIcePath);
+        lbl.textContent = parts.join(' • ');
         pill.title = lastRttMs !== null
-          ? `WebRTC Signal: ${qualityText} (${lastRttMs} ms RTT)`
-          : `WebRTC Signal: ${qualityText}`;
+          ? `WebRTC Signal: ${qualityText} (${lastRttMs} ms RTT • ${activeIcePath})`
+          : `WebRTC Signal: ${qualityText} (${activeIcePath})`;
       } else {
         pill.className = 'pill';
         if (barsEl) barsEl.setAttribute('data-bars', '0');
@@ -3823,43 +3904,165 @@
       }
     }
 
+    function dedupeIceServerList(list) {
+      const seen = new Set();
+      const out = [];
+      for (const entry of list || []) {
+        if (!entry) continue;
+        const urls = Array.isArray(entry.urls)
+          ? entry.urls.map(u => String(u || '').trim()).filter(Boolean)
+          : [String(entry.urls || entry.url || '').trim()].filter(Boolean);
+        if (!urls.length) continue;
+        const user = String(entry.username || '').trim();
+        const cred = String(entry.credential || '').trim();
+        const key = `${urls.map(u => u.toLowerCase()).sort().join('|')}|${user}|${cred}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        const norm = { urls: urls.length === 1 ? urls[0] : urls };
+        if (user) norm.username = user;
+        if (cred) norm.credential = cred;
+        out.push(norm);
+      }
+      return out;
+    }
+
+    function hasTurnServerInList(list) {
+      return Array.isArray(list) && list.some((s) => {
+        const urls = Array.isArray(s?.urls) ? s.urls : [s?.urls || s?.url || ''];
+        return urls.some((u) => /^turns?:/i.test(String(u || '').trim()));
+      });
+    }
+
     function createPeerConfig() {
       const fallback = [
         { urls: 'stun:stun.l.google.com:19302' },
         { urls: 'stun:stun1.l.google.com:19302' },
         { urls: 'stun:stun2.l.google.com:19302' },
-        { urls: 'stun:stun.cloudflare.com:3478' }
+        { urls: 'stun:stun.cloudflare.com:3478' },
+        { urls: 'stun:stun.nextcloud.com:443' }
       ];
-      if (Array.isArray(latestCloudIceServers) && latestCloudIceServers.length > 0) {
-        return { iceServers: [...latestCloudIceServers, ...fallback] };
+      const merged = dedupeIceServerList(
+        Array.isArray(latestCloudIceServers) && latestCloudIceServers.length > 0
+          ? [...latestCloudIceServers, ...fallback]
+          : fallback
+      );
+      const canForceRelay = Boolean(cloudForceTurnRelay && hasTurnServerInList(merged));
+      return {
+        iceServers: merged,
+        iceCandidatePoolSize: 4,
+        bundlePolicy: 'max-bundle',
+        rtcpMuxPolicy: 'require',
+        iceTransportPolicy: canForceRelay ? 'relay' : 'all'
+      };
+    }
+
+    async function detectPeerIcePath(pc, channel) {
+      const entry = rtcPeers[channel];
+      if (!pc || !entry || entry.pc !== pc || typeof pc.getStats !== 'function') return;
+      try {
+        const stats = await pc.getStats();
+        let selectedPair = null;
+        stats.forEach((st) => {
+          if (st.type === 'transport' && st.selectedCandidatePairId) {
+            selectedPair = stats.get(st.selectedCandidatePairId) || selectedPair;
+          }
+          if (!selectedPair && st.type === 'candidate-pair' && (st.nominated || st.selected || st.state === 'succeeded')) {
+            selectedPair = st;
+          }
+        });
+        if (!selectedPair) return;
+        const localCand = selectedPair.localCandidateId ? stats.get(selectedPair.localCandidateId) : null;
+        const remoteCand = selectedPair.remoteCandidateId ? stats.get(selectedPair.remoteCandidateId) : null;
+        const lType = localCand?.candidateType || '';
+        const rType = remoteCand?.candidateType || '';
+        let path = '';
+        if (lType === 'relay' || rType === 'relay') path = 'TURN Relay';
+        else if (lType === 'srflx' || rType === 'srflx' || lType === 'prflx' || rType === 'prflx') path = 'STUN NAT';
+        else if (lType === 'host' || rType === 'host') path = 'Direct P2P';
+        if (path && entry.pc === pc) {
+          entry.icePath = path;
+          updateWebRtcPill();
+        }
+      } catch (_e) {}
+    }
+
+    function flushLocalIceBatch(channel) {
+      const entry = rtcPeers[channel];
+      if (!entry || !entry.sessionId || !entry.pendingLocalIce || !entry.pendingLocalIce.length) return;
+      if (entry.localIceFlushTimer) {
+        clearTimeout(entry.localIceFlushTimer);
+        entry.localIceFlushTimer = null;
       }
-      return { iceServers: fallback };
+      const batch = entry.pendingLocalIce.splice(0, entry.pendingLocalIce.length);
+      if (batch.length === 1) {
+        sendCloudCommand({ type: 'webrtc_ice', channel, sessionId: entry.sessionId, ...batch[0] });
+      } else {
+        sendCloudCommand({ type: 'webrtc_ice_batch', channel, sessionId: entry.sessionId, candidates: batch });
+      }
+    }
+
+    function waitForInitialIceWarmup(pc, maxMs = 1200, settleMs = 280) {
+      if (!pc || pc.iceGatheringState === 'complete') return Promise.resolve();
+      return new Promise((resolve) => {
+        let settled = false;
+        let nonHostTimer = null;
+        const done = () => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(maxTimer);
+          if (nonHostTimer) clearTimeout(nonHostTimer);
+          pc.removeEventListener('icegatheringstatechange', onGatherState);
+          pc.removeEventListener('icecandidate', onCand);
+          resolve();
+        };
+        const onGatherState = () => {
+          if (pc.iceGatheringState === 'complete') done();
+        };
+        const onCand = (ev) => {
+          if (!ev.candidate) {
+            done();
+            return;
+          }
+          const c = String(ev.candidate.candidate || '');
+          if (/\btyp (relay|srflx|prflx)\b/i.test(c) && !nonHostTimer) {
+            nonHostTimer = setTimeout(done, settleMs);
+          }
+        };
+        const maxTimer = setTimeout(done, maxMs);
+        pc.addEventListener('icegatheringstatechange', onGatherState);
+        pc.addEventListener('icecandidate', onCand);
+      });
     }
 
     function shouldRetryPeer(channel) {
       const entry = rtcPeers[channel];
       if (!entry) return false;
-      if (entry.connecting && Date.now() - (entry.offerStartedAt || 0) < 8000) return false;
+      const elapsed = Date.now() - (entry.offerStartedAt || 0);
+      if (entry.connecting && elapsed < 16000) return false;
       if (!entry.pc) return true;
       const st = entry.pc.connectionState;
-      if (st === 'failed' || st === 'closed') return true;
-      if (!entry.sessionId && Date.now() - (entry.offerStartedAt || 0) >= 8000) return true;
+      const iceSt = entry.pc.iceConnectionState;
+      if (st === 'failed' || st === 'closed' || iceSt === 'failed' || iceSt === 'closed') return true;
+      if (!entry.sessionId && elapsed >= 16000) return true;
       return false;
     }
 
     async function startWebRtcOffer(channel) {
       const entry = rtcPeers[channel];
       if (!entry || typeof RTCPeerConnection === 'undefined') return;
-      if (entry.connecting && Date.now() - (entry.offerStartedAt || 0) < 8000) return;
+      if (entry.connecting && Date.now() - (entry.offerStartedAt || 0) < 16000) return;
 
       closePeer(channel, channel === 'mic');
       entry.connecting = true;
       entry.offerStartedAt = Date.now();
       entry.pendingLocalIce = [];
       entry.pendingRemoteIce = [];
+      entry.icePath = '';
 
-      const pc = new RTCPeerConnection(createPeerConfig());
+      const peerCfg = createPeerConfig();
+      const pc = new RTCPeerConnection(peerCfg);
       entry.pc = pc;
+      schedulePollBurst(16000);
 
       try {
         if (channel === 'control') {
@@ -3869,6 +4072,7 @@
             if (entry.pc !== pc) return;
             entry.connecting = false;
             if (entry.disconnectTimer) { clearTimeout(entry.disconnectTimer); entry.disconnectTimer = null; }
+            detectPeerIcePath(pc, 'control');
             updateWebRtcPill();
             if (entry.pingTimer) clearInterval(entry.pingTimer);
             entry.pingTimer = setInterval(() => {
@@ -3907,6 +4111,7 @@
             remoteMicAudio.srcObject = (ev.streams && ev.streams[0]) ? ev.streams[0] : (stream.addTrack(ev.track), stream);
             remoteMicAudio.play().catch(() => {});
             startMicVisualizer(remoteMicAudio.srcObject);
+            detectPeerIcePath(pc, 'mic');
             updateWebRtcPill();
           };
         } else {
@@ -3929,6 +4134,7 @@
             }
             videoEl.style.display = 'block';
             emptyEl.style.display = 'none';
+            detectPeerIcePath(pc, channel);
             updateWebRtcPill();
             if (channel === 'screen') {
               const scrBadge = document.getElementById('screenStatusBadge');
@@ -3958,23 +4164,18 @@
 
         pc.onicecandidate = (e) => {
           if (!e.candidate || entry.pc !== pc) return;
-          const icePayload = {
-            type: 'webrtc_ice',
-            channel,
+          entry.pendingLocalIce.push({
             candidate: e.candidate.candidate,
             sdpMid: e.candidate.sdpMid,
             sdpMLineIndex: e.candidate.sdpMLineIndex
-          };
-          if (entry.sessionId) {
-            sendCloudCommand({ ...icePayload, sessionId: entry.sessionId });
-          } else {
-            entry.pendingLocalIce.push(icePayload);
+          });
+          if (entry.sessionId && !entry.localIceFlushTimer) {
+            entry.localIceFlushTimer = setTimeout(() => flushLocalIceBatch(channel), 260);
           }
         };
 
         pc.onconnectionstatechange = () => {
           if (entry.pc !== pc) return;
-          updateWebRtcPill();
           const st = pc.connectionState;
           if (st === 'connected') {
             entry.connecting = false;
@@ -3982,6 +4183,7 @@
               clearTimeout(entry.disconnectTimer);
               entry.disconnectTimer = null;
             }
+            detectPeerIcePath(pc, channel);
           } else if (st === 'failed' || st === 'closed') {
             closePeer(channel, channel === 'mic');
           } else if (st === 'disconnected') {
@@ -3991,20 +4193,24 @@
                 if (entry.pc === pc && (pc.connectionState === 'disconnected' || pc.connectionState === 'failed')) {
                   closePeer(channel, channel === 'mic');
                 }
-              }, 4500);
+              }, 5500);
             }
           }
+          updateWebRtcPill();
         };
 
         const offer = await pc.createOffer();
         await pc.setLocalDescription(offer);
+        await waitForInitialIceWarmup(pc, 1200, 280);
         if (entry.pc !== pc) return;
+        const sdpToSend = pc.localDescription?.sdp || offer.sdp;
         const includeAudio = channel === 'mic' || (channel === 'camera' && document.getElementById('camAudioToggle').checked);
         await sendCloudCommand({
           type: 'webrtc_offer',
           channel,
-          sdp: offer.sdp,
-          audio: includeAudio
+          sdp: sdpToSend,
+          audio: includeAudio,
+          iceServers: peerCfg.iceServers
         });
       } catch (_err) {
         if (entry.pc === pc) {
@@ -4020,8 +4226,10 @@
       if (!entry) return;
       entry.connecting = false;
       entry.offerStartedAt = 0;
+      entry.icePath = '';
       entry.pendingLocalIce = [];
       entry.pendingRemoteIce = [];
+      if (entry.localIceFlushTimer) { clearTimeout(entry.localIceFlushTimer); entry.localIceFlushTimer = null; }
       if (entry.disconnectTimer) { clearTimeout(entry.disconnectTimer); entry.disconnectTimer = null; }
       if (entry.pingTimer) { clearInterval(entry.pingTimer); entry.pingTimer = null; }
       if (entry.dc) { try { entry.dc.close(); } catch {} entry.dc = null; }
@@ -4270,10 +4478,7 @@
         if (sig.type === 'webrtc_answer' && sig.sdp) {
           entry.sessionId = sig.sessionId;
           entry.connecting = false;
-          while (entry.pendingLocalIce && entry.pendingLocalIce.length) {
-            const pending = entry.pendingLocalIce.shift();
-            sendCloudCommand({ ...pending, sessionId: sig.sessionId });
-          }
+          flushLocalIceBatch(sig.channel);
           const remoteSet = await entry.pc.setRemoteDescription({ type: 'answer', sdp: sig.sdp })
             .then(() => true)
             .catch(() => false);
@@ -4281,6 +4486,21 @@
             while (entry.pendingRemoteIce && entry.pendingRemoteIce.length) {
               const ice = entry.pendingRemoteIce.shift();
               await entry.pc.addIceCandidate(ice).catch(() => {});
+            }
+          }
+        } else if (sig.type === 'webrtc_ice_batch' && Array.isArray(sig.candidates)) {
+          if (entry.sessionId && sig.sessionId && sig.sessionId !== entry.sessionId) continue;
+          for (const item of sig.candidates) {
+            if (!item || !item.candidate) continue;
+            const iceObj = {
+              candidate: item.candidate,
+              sdpMid: item.sdpMid,
+              sdpMLineIndex: item.sdpMLineIndex
+            };
+            if (!entry.pc.remoteDescription) {
+              entry.pendingRemoteIce.push(iceObj);
+            } else {
+              await entry.pc.addIceCandidate(iceObj).catch(() => {});
             }
           }
         } else if (sig.type === 'webrtc_ice' && sig.candidate) {
@@ -4524,6 +4744,14 @@
         if (Array.isArray(data.iceServers) && data.iceServers.length > 0) {
           latestCloudIceServers = data.iceServers;
         }
+        cloudHasTurn = typeof data.hasTurn === 'boolean' ? data.hasTurn : hasTurnServerInList(latestCloudIceServers);
+        if (typeof data.forceTurnRelay === 'boolean') {
+          cloudForceTurnRelay = data.forceTurnRelay;
+        }
+        if (data.turnSource) {
+          cloudTurnSource = data.turnSource;
+        }
+        syncTurnConfigUi(data);
 
         knownDevices = data.devices || [];
         if (data.activeDeviceId) {
@@ -4637,11 +4865,15 @@
             } else {
               stopScreenFallbackPoller(false);
             }
+            const screenPcState = rtcPeers.screen?.pc?.connectionState || '';
+            const screenIceState = rtcPeers.screen?.pc?.iceConnectionState || '';
+            const screenNegotiating = rtcPeers.screen.connecting || screenPcState === 'connecting' || screenIceState === 'checking';
             if (shouldRetryPeer('screen')) {
               startWebRtcOffer('screen');
             } else if (!hasLiveScreen &&
-              Date.now() - screenStreamStartedAtMs > 7500 &&
-              Date.now() - lastScreenRtcRetryAt > 11000
+              !screenNegotiating &&
+              Date.now() - screenStreamStartedAtMs > 18000 &&
+              Date.now() - lastScreenRtcRetryAt > 18000
             ) {
               lastScreenRtcRetryAt = Date.now();
               startWebRtcOffer('screen');
@@ -4682,11 +4914,15 @@
             } else {
               stopCameraFallbackPoller(false);
             }
+            const camPcState = rtcPeers.camera?.pc?.connectionState || '';
+            const camIceState = rtcPeers.camera?.pc?.iceConnectionState || '';
+            const camNegotiating = rtcPeers.camera.connecting || camPcState === 'connecting' || camIceState === 'checking';
             if (shouldRetryPeer('camera')) {
               startWebRtcOffer('camera');
             } else if (!hasLiveVideo &&
-              Date.now() - camStreamStartedAtMs > 7500 &&
-              Date.now() - lastCamRtcRetryAt > 11000
+              !camNegotiating &&
+              Date.now() - camStreamStartedAtMs > 18000 &&
+              Date.now() - lastCamRtcRetryAt > 18000
             ) {
               lastCamRtcRetryAt = Date.now();
               startWebRtcOffer('camera');
@@ -4740,12 +4976,14 @@
             ctrlBadge.textContent = 'Touch Control: READY';
           }
 
-          const hasTurnServer = Array.isArray(latestCloudIceServers) &&
-            latestCloudIceServers.some((s) => String(s?.urls || '').toLowerCase().includes('turn'));
+          const hasTurnServer = Boolean(cloudHasTurn || hasTurnServerInList(latestCloudIceServers));
+          const iceDiagSummary = hasTurnServer
+            ? `TURN Active (${cloudTurnSource || 'configured'}) • Path: ${activeIcePath !== 'Standby' ? activeIcePath : (d.webrtcIcePath || 'Standby')}${cloudForceTurnRelay ? ' • Relay Only' : ''}`
+            : `STUN Only (Configure TURN below for SIM CGNAT) • Path: ${activeIcePath !== 'Standby' ? activeIcePath : (d.webrtcIcePath || 'Standby')}`;
           renderDiag([
             ['Hosting Platform', 'Vercel Serverless'],
             ['Storage Mode', data.storageMode === 'vercel-kv' ? 'vercel-kv (Persistent)' : `${data.storageMode || 'file-cache'} (Ephemeral — Configure KV_REST_API_URL)`],
-            ['WebRTC NAT / ICE', hasTurnServer ? 'STUN + TURN Relay' : 'STUN Only (Set TURN_URLS on Vercel for SIM CGNAT)'],
+            ['WebRTC NAT / ICE', iceDiagSummary],
             ['Active Device', `${d.deviceName || d.deviceModel} (${d.deviceId || 'default'})`],
             ['Paired Fleet', `${knownDevices.length} device(s)`],
             ['Device Model', d.deviceModel],
@@ -4920,6 +5158,140 @@
         screenFallbackImg.removeAttribute('src');
         screenFallbackLastTs = 0;
       }
+    }
+
+    function syncTurnConfigUi(cfg) {
+      if (!cfg) return;
+      const pill = document.getElementById('turnStatusPill');
+      const hint = document.getElementById('turnProviderHint');
+      const urlsEl = document.getElementById('turnUrlsInput');
+      const userEl = document.getElementById('turnUsernameInput');
+      const forceChk = document.getElementById('forceTurnRelayChk');
+      const hasTurn = Boolean(cfg.hasTurn);
+      const src = cfg.turnSource || cloudTurnSource || 'none';
+      if (pill) {
+        pill.className = hasTurn ? 'pill live' : 'pill warn';
+        pill.textContent = hasTurn
+          ? (cfg.forceTurnRelay ? `TURN Strict (${src})` : `TURN Active (${src})`)
+          : 'STUN Only';
+      }
+      if (hint) {
+        if (hasTurn) {
+          hint.style.color = 'var(--emerald)';
+          hint.textContent = lang === 'bn'
+            ? `✓ TURN রিলে সক্রিয় (${src}) — ভিন্ন Wi‑Fi বা সিম ডেটা নেটওয়ার্ক থেকেও WebRTC সরাসরি রুট করতে পারবে`
+            : `✓ TURN relay active (${src}) — WebRTC can traverse carrier CGNAT and external firewalls`;
+        } else {
+          hint.style.color = 'var(--warn-ink)';
+          hint.textContent = lang === 'bn'
+            ? '⚠️ কোনো TURN সার্ভার পাওয়া যায়নি — ভিন্ন নেটওয়ার্কে (SIM 4G ↔ Wi‑Fi) কানেক্ট করতে নিচে TURN সার্ভার দিন অথবা Vercel-এ TURN_URLS / CLOUDFLARE_TURN সেট করুন'
+            : '⚠️ No TURN server detected — add custom TURN credentials below or configure TURN_URLS / CLOUDFLARE_TURN on Vercel for cross-network WebRTC';
+        }
+      }
+      if (urlsEl && document.activeElement !== urlsEl && typeof cfg.customTurnUrls === 'string') {
+        urlsEl.value = cfg.customTurnUrls;
+      }
+      if (userEl && document.activeElement !== userEl && typeof cfg.customTurnUsername === 'string') {
+        userEl.value = cfg.customTurnUsername;
+      }
+      if (forceChk && document.activeElement !== forceChk && typeof cfg.forceTurnRelay === 'boolean') {
+        forceChk.checked = cfg.forceTurnRelay;
+      }
+    }
+
+    async function loadCloudTurnConfig() {
+      try {
+        const res = await fetch('/api/device?action=ice-config', {
+          credentials: 'same-origin',
+          headers: authHeaders()
+        });
+        if (!res.ok) return;
+        const data = await res.json();
+        if (Array.isArray(data.iceServers) && data.iceServers.length > 0) {
+          latestCloudIceServers = data.iceServers;
+        }
+        cloudHasTurn = Boolean(data.hasTurn);
+        cloudForceTurnRelay = Boolean(data.forceTurnRelay);
+        cloudTurnSource = data.turnSource || 'none';
+        syncTurnConfigUi(data);
+      } catch (_e) {}
+    }
+
+    async function saveCloudTurnConfig() {
+      const turnUrls = (document.getElementById('turnUrlsInput')?.value || '').trim();
+      const turnUsername = (document.getElementById('turnUsernameInput')?.value || '').trim();
+      const turnCredential = (document.getElementById('turnCredentialInput')?.value || '').trim();
+      const forceTurnRelay = Boolean(document.getElementById('forceTurnRelayChk')?.checked);
+      const res = await fetch('/api/device?action=ice-config', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: authHeaders(),
+        body: JSON.stringify({
+          turnUrls,
+          turnUsername,
+          turnCredential,
+          forceTurnRelay,
+          deviceId: selectedDeviceId || undefined
+        })
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        showToast(data.error || 'Failed to save TURN settings');
+        return;
+      }
+      if (Array.isArray(data.iceServers) && data.iceServers.length > 0) {
+        latestCloudIceServers = data.iceServers;
+      }
+      cloudHasTurn = Boolean(data.hasTurn);
+      cloudForceTurnRelay = Boolean(data.forceTurnRelay);
+      cloudTurnSource = data.turnSource || 'none';
+      syncTurnConfigUi(data);
+      const credEl = document.getElementById('turnCredentialInput');
+      if (credEl && data.customTurnConfigured) credEl.value = '';
+      showToast(lang === 'bn' ? 'TURN ও ICE সেটিংস সেভ হয়েছে — WebRTC রিকানেক্ট হচ্ছে' : 'TURN/ICE settings saved — reconnecting WebRTC');
+      reconnectAllWebRtc();
+    }
+
+    async function clearCloudTurnConfig() {
+      const res = await fetch('/api/device?action=ice-config', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: authHeaders(),
+        body: JSON.stringify({
+          clear: true,
+          deviceId: selectedDeviceId || undefined
+        })
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        showToast(data.error || 'Failed to reset TURN settings');
+        return;
+      }
+      if (Array.isArray(data.iceServers)) {
+        latestCloudIceServers = data.iceServers;
+      }
+      cloudHasTurn = Boolean(data.hasTurn);
+      cloudForceTurnRelay = Boolean(data.forceTurnRelay);
+      cloudTurnSource = data.turnSource || 'none';
+      const urlsEl = document.getElementById('turnUrlsInput');
+      const userEl = document.getElementById('turnUsernameInput');
+      const credEl = document.getElementById('turnCredentialInput');
+      const forceChk = document.getElementById('forceTurnRelayChk');
+      if (urlsEl) urlsEl.value = '';
+      if (userEl) userEl.value = '';
+      if (credEl) credEl.value = '';
+      if (forceChk) forceChk.checked = false;
+      syncTurnConfigUi(data);
+      showToast(lang === 'bn' ? 'কাস্টম TURN সেটিংস মুছে ফেলা হয়েছে' : 'Custom TURN settings cleared');
+      reconnectAllWebRtc();
+    }
+
+    function reconnectAllWebRtc() {
+      closeAllPeers();
+      schedulePollBurst(16000);
+      setTimeout(() => {
+        if (sessionVerified) pollStatus(false);
+      }, 250);
     }
 
     function renderDiag(pairs) {

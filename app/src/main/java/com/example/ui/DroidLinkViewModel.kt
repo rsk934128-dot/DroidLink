@@ -1108,6 +1108,40 @@ class DroidLinkViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
+    fun saveTurnConfig(
+        urls: String,
+        username: String,
+        credential: String,
+        forceRelay: Boolean
+    ) {
+        val cleanUrls = urls.trim()
+        val cleanUser = username.trim()
+        val cleanCred = credential.trim()
+        viewModelScope.launch {
+            repo.saveTurnConfig(cleanUrls, cleanUser, cleanCred, forceRelay)
+            runCatching {
+                app.webRtcHost.setCustomTurnConfig(cleanUrls, cleanUser, cleanCred, forceRelay)
+                app.webRtcHost.closeAll()
+            }
+            VercelRelayClient.wakeActiveRelay()
+            ServiceStateBus.setLastWebEvent("WebRTC TURN/ICE config updated")
+            showMessage(
+                if (settings.value.useBengaliUi) "WebRTC TURN ও ICE সেটিংস সেভ হয়েছে — নতুন সংযোগ প্রস্তুত"
+                else "WebRTC TURN & ICE settings saved — ready to reconnect"
+            )
+        }
+    }
+
+    fun reconnectWebRtcNow() {
+        runCatching { app.webRtcHost.closeAll() }
+        VercelRelayClient.wakeActiveRelay()
+        ServiceStateBus.setLastWebEvent("WebRTC peers reset for reconnect")
+        showMessage(
+            if (settings.value.useBengaliUi) "WebRTC সংযোগ রিসেট করা হয়েছে"
+            else "WebRTC peers reset for fresh connection"
+        )
+    }
+
     fun regeneratePin() {
         viewModelScope.launch {
             val newPin = repo.regeneratePin()

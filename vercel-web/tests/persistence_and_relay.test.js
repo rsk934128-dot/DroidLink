@@ -41,6 +41,11 @@ function setupTempEnv() {
   delete process.env.TURN_URLS;
   delete process.env.TURN_USERNAME;
   delete process.env.TURN_CREDENTIAL;
+  delete process.env.ICE_SERVERS_JSON;
+  delete process.env.CLOUDFLARE_TURN_TOKEN_ID;
+  delete process.env.CLOUDFLARE_TURN_API_TOKEN;
+  delete process.env.METERED_TURN_DOMAIN;
+  delete process.env.METERED_TURN_API_KEY;
   if (globalThis.__droidlinkMem) globalThis.__droidlinkMem.clear();
   if (globalThis.__droidlinkDiskState) {
     globalThis.__droidlinkDiskState.filePath = '';
@@ -588,6 +593,194 @@ test('device relays screenframe via HTTP fallback for carrier CGNAT and skips ep
     assert.equal(getRes.body.width, 720);
     assert.equal(getRes.body.height, 1600);
     assert.equal(getRes.body.frameBase64, '/9j/4AAQSkZJRgABAQEASABIAAD/');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('device ice-config saves custom TURN, preserves credential on partial update, and clears cleanly', async () => {
+  const { dir } = setupTempEnv();
+  try {
+    const authHandler = require('../api/_routes/auth');
+    const deviceHandler = require('../api/_routes/device');
+
+    const regRes = createMockRes();
+    await authHandler(
+      {
+        method: 'POST',
+        query: { action: 'register' },
+        headers: { host: 'example.vercel.app' },
+        body: {
+          email: 'turnuser@gmail.com',
+          password: 'TurnPass123',
+          pairCode: '554433'
+        }
+      },
+      regRes
+    );
+    assert.equal(regRes.statusCode, 200);
+    const { token } = regRes.body;
+
+    // Initial GET: STUN-only
+    const getInit = createMockRes();
+    await deviceHandler(
+      {
+        method: 'GET',
+        query: { action: 'ice-config' },
+        headers: { authorization: `Bearer ${token}` }
+      },
+      getInit
+    );
+    assert.equal(getInit.statusCode, 200);
+    assert.equal(getInit.body.hasTurn, false);
+    assert.equal(getInit.body.turnSource, 'stun-only');
+    assert.ok(Array.isArray(getInit.body.iceServers) && getInit.body.iceServers.length >= 4);
+
+    // POST custom TURN servers
+    const postSave = createMockRes();
+    await deviceHandler(
+      {
+        method: 'POST',
+        query: { action: 'ice-config' },
+        headers: { authorization: `Bearer ${token}` },
+        body: {
+          turnUrls: 'turn:relay.example.com:3478, turns:relay.example.com:443?transport=tcp',
+          turnUsername: 'alice',
+          turnCredential: 'secret-pass-1',
+          forceTurnRelay: true
+        }
+      },
+      postSave
+    );
+    assert.equal(postSave.statusCode, 200);
+    assert.equal(postSave.body.hasTurn, true);
+    assert.equal(postSave.body.forceTurnRelay, true);
+    assert.equal(postSave.body.turnSource, 'custom-account');
+    assert.equal(postSave.body.customTurnConfigured, true);
+    const turnEntry = postSave.body.iceServers.find((s) => JSON.stringify(s.urls).includes('turn:relay.example.com'));
+    assert.ok(turnEntry);
+    assert.equal(turnEntry.credential, 'secret-pass-1');
+
+    // Partial POST toggling forceTurnRelay with blank turnCredential preserves secret-pass-1
+    const postPartial = createMockRes();
+    await deviceHandler(
+      {
+        method: 'POST',
+        query: { action: 'ice-config' },
+        headers: { authorization: `Bearer ${token}` },
+        body: {
+          turnUrls: 'turn:relay.example.com:3478, turns:relay.example.com:443?transport=tcp',
+          turnUsername: 'alice',
+          turnCredential: '',
+          forceTurnRelay: false
+        }
+      },
+      postPartial
+    );
+    assert.equal(postPartial.statusCode, 200);
+    assert.equal(postPartial.body.forceTurnRelay, false);
+    const preservedEntry = postPartial.body.iceServers.find((s) => JSON.stringify(s.urls).includes('turn:relay.example.com'));
+    assert.equal(preservedEntry.credential, 'secret-pass-1');
+
+    // Clear resets back to STUN-only
+    const postClear = createMockRes();
+    await deviceHandler(
+      {
+        method: 'POST',
+        query: { action: 'ice-config' },
+        headers: { authorization: `Bearer ${token}` },
+        body: { clear: true }
+      },
+      postClear
+    );
+    assert.equal(postClear.statusCode, 200);
+    assert.equal(postClear.body.hasTurn, false);
+    assert.equal(postClear.body.customTurnConfigured, false);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('control and signal queues retain >60 items for cross-network WebRTC ICE bursts', async () => {
+  const { dir } = setupTempEnv();
+  try {
+    const authHandler = require('../api/_routes/auth');
+    const deviceHandler = require('../api/_routes/device');
+    const controlHandler = require('../api/_routes/control');
+
+    const regRes = createMockRes();
+    await authHandler(
+      {
+        method: 'POST',
+        query: { action: 'register' },
+        headers: { host: 'example.vercel.app' },
+        body: {
+          email: 'iceburst@gmail.com',
+          password: 'BurstPass123',
+          pairCode: '889900'
+        }
+      },
+      regRes
+    );
+    assert.equal(regRes.statusCode, 200);
+    const { token } = regRes.body;
+
+    // Enqueue WebRTC offer + 75 ICE commands from console
+    const offerRes = createMockRes();
+    await controlHandler(
+      {
+        method: 'POST',
+        headers: { authorization: `Bearer ${token}` },
+        body: {
+          deviceId: 'dev_ice_1',
+          type: 'webrtc_offer',
+          payload: { channel: 'screen', sessionId: 'sess_1', sdp: 'v=0...' }
+        }
+      },
+      offerRes
+    );
+    assert.equal(offerRes.statusCode, 200);
+
+    for (let i = 0; i < 75; i++) {
+      const iceRes = createMockRes();
+      await controlHandler(
+        {
+          method: 'POST',
+          headers: { authorization: `Bearer ${token}` },
+          body: {
+            deviceId: 'dev_ice_1',
+            type: 'webrtc_ice',
+            payload: { sessionId: 'sess_1', candidate: `cand-${i}` }
+          }
+        },
+        iceRes
+      );
+      assert.equal(iceRes.statusCode, 200);
+    }
+
+    // Heartbeat drains all 76 commands without dropping the initial offer
+    const hbRes = createMockRes();
+    await deviceHandler(
+      {
+        method: 'POST',
+        query: { action: 'heartbeat' },
+        headers: {
+          authorization: 'Bearer 889900',
+          'x-droidlink-email': 'iceburst@gmail.com',
+          'x-droidlink-device-id': 'dev_ice_1'
+        },
+        body: {
+          deviceName: 'Test Phone',
+          batteryPercent: 85,
+          webrtcIcePath: 'TURN Relay'
+        }
+      },
+      hbRes
+    );
+    assert.equal(hbRes.statusCode, 200);
+    assert.equal(hbRes.body.commands.length, 76);
+    assert.equal(hbRes.body.commands[0].type, 'webrtc_offer');
+    assert.equal(hbRes.body.commands[75].payload.candidate, 'cand-74');
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

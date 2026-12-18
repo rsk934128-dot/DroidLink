@@ -41,7 +41,7 @@ module.exports = async function handler(req, res) {
     ...body,
     deviceId: targetDeviceId,
     ts: Date.now()
-  }, 60);
+  }, 90, 120);
 
   return res.status(200).json({
     ok: true,

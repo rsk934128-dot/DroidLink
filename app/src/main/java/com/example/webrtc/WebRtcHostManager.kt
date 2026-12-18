@@ -14,7 +14,9 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -52,6 +54,34 @@ import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ConcurrentLinkedQueue
 
+internal data class IceServerSpec(
+    val urls: List<String>,
+    val username: String = "",
+    val credential: String = ""
+) {
+    fun toJson(): JSONObject = JSONObject().apply {
+        if (urls.size == 1) put("urls", urls.first())
+        else put("urls", JSONArray(urls))
+        if (username.isNotBlank()) put("username", username)
+        if (credential.isNotBlank()) put("credential", credential)
+    }
+
+    fun toPeerIceServer(): PeerConnection.IceServer? = runCatching {
+        val builder = PeerConnection.IceServer.builder(urls)
+        if (username.isNotBlank()) builder.setUsername(username)
+        if (credential.isNotBlank()) builder.setPassword(credential)
+        builder.createIceServer()
+    }.getOrNull()
+
+    fun hasTurnUrl(): Boolean = urls.any {
+        val lower = it.trim().lowercase()
+        lower.startsWith("turn:") || lower.startsWith("turns:")
+    }
+
+    fun dedupeKey(): String =
+        "${urls.map { it.trim().lowercase() }.sorted().joinToString("|")}|$username|$credential"
+}
+
 internal object WebRtcCapabilityHelper {
     fun isEmulatorEnvironment(
         fingerprint: String = Build.FINGERPRINT.orEmpty(),
@@ -83,9 +113,9 @@ internal object WebRtcCapabilityHelper {
         return hwAec to hwNs
     }
 
-    fun parseIceServersJson(arr: JSONArray?): List<PeerConnection.IceServer> {
+    fun parseIceServerSpecsJson(arr: JSONArray?): List<IceServerSpec> {
         if (arr == null || arr.length() == 0) return emptyList()
-        val parsed = mutableListOf<PeerConnection.IceServer>()
+        val parsed = mutableListOf<IceServerSpec>()
         for (i in 0 until arr.length()) {
             val obj = arr.optJSONObject(i) ?: continue
             val urls = buildList {
@@ -105,24 +135,93 @@ internal object WebRtcCapabilityHelper {
                 }
             }.distinct()
             if (urls.isEmpty()) continue
-            runCatching {
-                val builder = PeerConnection.IceServer.builder(urls)
-                val username = obj.optString("username", "").trim()
-                val credential = obj.optString("credential", "").trim()
-                if (username.isNotBlank()) builder.setUsername(username)
-                if (credential.isNotBlank()) builder.setPassword(credential)
-                parsed.add(builder.createIceServer())
-            }
+            val username = obj.optString("username", "").trim()
+            val credential = obj.optString("credential", "").trim()
+            parsed.add(IceServerSpec(urls = urls, username = username, credential = credential))
         }
         return parsed
     }
 
-    fun defaultStunIceServers(): List<PeerConnection.IceServer> = listOf(
-        PeerConnection.IceServer.builder("stun:stun.l.google.com:19302").createIceServer(),
-        PeerConnection.IceServer.builder("stun:stun1.l.google.com:19302").createIceServer(),
-        PeerConnection.IceServer.builder("stun:stun2.l.google.com:19302").createIceServer(),
-        PeerConnection.IceServer.builder("stun:stun.cloudflare.com:3478").createIceServer()
+    fun parseIceServersJson(arr: JSONArray?): List<PeerConnection.IceServer> {
+        return parseIceServerSpecsJson(arr).mapNotNull { it.toPeerIceServer() }
+    }
+
+    fun buildCustomTurnSpecs(
+        urlsRaw: String,
+        username: String,
+        credential: String
+    ): List<IceServerSpec> {
+        val tokens = urlsRaw
+            .split(',', '\n', ';')
+            .map { it.trim() }
+            .filter { it.isNotBlank() }
+            .mapNotNull { token ->
+                val lower = token.lowercase()
+                when {
+                    lower.startsWith("turn:") ||
+                        lower.startsWith("turns:") ||
+                        lower.startsWith("stun:") ||
+                        lower.startsWith("stuns:") -> token
+                    !lower.contains("://") && token.contains('.') -> "turn:$token"
+                    else -> null
+                }
+            }
+            .distinct()
+        if (tokens.isEmpty()) return emptyList()
+        return tokens.map { url ->
+            val lower = url.lowercase()
+            val isTurn = lower.startsWith("turn:") || lower.startsWith("turns:")
+            IceServerSpec(
+                urls = listOf(url),
+                username = if (isTurn) username.trim() else "",
+                credential = if (isTurn) credential.trim() else ""
+            )
+        }
+    }
+
+    fun defaultStunSpecs(): List<IceServerSpec> = listOf(
+        IceServerSpec(listOf("stun:stun.l.google.com:19302")),
+        IceServerSpec(listOf("stun:stun1.l.google.com:19302")),
+        IceServerSpec(listOf("stun:stun2.l.google.com:19302")),
+        IceServerSpec(listOf("stun:stun.cloudflare.com:3478")),
+        IceServerSpec(listOf("stun:stun.nextcloud.com:443"))
     )
+
+    fun defaultStunIceServers(): List<PeerConnection.IceServer> =
+        defaultStunSpecs().mapNotNull { it.toPeerIceServer() }
+
+    fun mergeIceServerSpecs(
+        custom: List<IceServerSpec>,
+        external: List<IceServerSpec>,
+        defaults: List<IceServerSpec> = defaultStunSpecs()
+    ): List<IceServerSpec> {
+        val seen = LinkedHashSet<String>()
+        val merged = mutableListOf<IceServerSpec>()
+        (custom + external + defaults).forEach { spec ->
+            if (spec.urls.isNotEmpty() && seen.add(spec.dedupeKey())) {
+                merged.add(spec)
+            }
+        }
+        return merged
+    }
+
+    fun hasTurnInSpecs(specs: List<IceServerSpec>): Boolean = specs.any { it.hasTurnUrl() }
+
+    fun specsToJsonArray(specs: List<IceServerSpec>): JSONArray {
+        val arr = JSONArray()
+        specs.forEach { arr.put(it.toJson()) }
+        return arr
+    }
+
+    fun classifyIceCandidatePath(candidateSdp: String?): String? {
+        val sdp = candidateSdp.orEmpty().lowercase()
+        return when {
+            sdp.contains(" typ relay") -> "TURN Relay"
+            sdp.contains(" typ srflx") || sdp.contains(" typ prflx") -> "STUN NAT"
+            sdp.contains(" typ host") -> "Direct P2P"
+            else -> null
+        }
+    }
 }
 
 data class WebRtcOfferAnswer(
@@ -153,13 +252,54 @@ class WebRtcHostManager(private val context: Context) {
     private var micAudioTrack: AudioTrack? = null
 
     @Volatile
-    private var cachedExternalIceServers: List<PeerConnection.IceServer> = emptyList()
+    private var cachedExternalIceSpecs: List<IceServerSpec> = emptyList()
+
+    @Volatile
+    private var customTurnSpecs: List<IceServerSpec> = emptyList()
+
+    @Volatile
+    private var customForceTurnRelay: Boolean = false
+
+    @Volatile
+    private var cloudForceTurnRelay: Boolean = false
 
     fun updateExternalIceServers(iceServersJson: JSONArray?) {
-        val parsed = WebRtcCapabilityHelper.parseIceServersJson(iceServersJson)
+        val parsed = WebRtcCapabilityHelper.parseIceServerSpecsJson(iceServersJson)
         if (parsed.isNotEmpty()) {
-            cachedExternalIceServers = parsed
+            cachedExternalIceSpecs = parsed
+            refreshHasTurnDiagnostic()
         }
+    }
+
+    fun setCustomTurnConfig(
+        urls: String,
+        username: String,
+        credential: String,
+        forceRelay: Boolean
+    ) {
+        customTurnSpecs = WebRtcCapabilityHelper.buildCustomTurnSpecs(urls, username, credential)
+        customForceTurnRelay = forceRelay
+        refreshHasTurnDiagnostic()
+    }
+
+    fun setCloudForceTurnRelay(forceRelay: Boolean) {
+        cloudForceTurnRelay = forceRelay
+    }
+
+    private fun refreshHasTurnDiagnostic() {
+        val merged = WebRtcCapabilityHelper.mergeIceServerSpecs(
+            custom = customTurnSpecs,
+            external = cachedExternalIceSpecs
+        )
+        ServiceStateBus.updateWebRtcDiagnostics(hasTurn = WebRtcCapabilityHelper.hasTurnInSpecs(merged))
+    }
+
+    fun getEffectiveIceServersJson(): JSONArray {
+        val merged = WebRtcCapabilityHelper.mergeIceServerSpecs(
+            custom = customTurnSpecs,
+            external = cachedExternalIceSpecs
+        )
+        return WebRtcCapabilityHelper.specsToJsonArray(merged)
     }
 
     private data class PeerSession(
@@ -169,9 +309,13 @@ class WebRtcHostManager(private val context: Context) {
         val localIceQueue: ConcurrentLinkedQueue<IceCandidate> = ConcurrentLinkedQueue(),
         val pendingRemoteIce: ConcurrentLinkedQueue<IceCandidate> = ConcurrentLinkedQueue(),
         val iceGatheringComplete: CompletableDeferred<Unit> = CompletableDeferred(),
+        val nonHostIceSeen: CompletableDeferred<Unit> = CompletableDeferred(),
         @Volatile var remoteDescSet: Boolean = false,
         @Volatile var dataChannel: DataChannel? = null,
-        @Volatile var closedExplicitlyByServer: Boolean = false
+        @Volatile var closedExplicitlyByServer: Boolean = false,
+        @Volatile var bestGatheredPath: String? = null,
+        @Volatile var selectedPath: String? = null,
+        @Volatile var disconnectJob: Job? = null
     )
 
     private val sessionsByChannel = ConcurrentHashMap<String, PeerSession>()
@@ -378,20 +522,31 @@ class WebRtcHostManager(private val context: Context) {
 
         val sessionId = UUID.randomUUID().toString()
         RemoteSessionWatchdog.onWebRtcOfferStarted(channel, sessionId)
-        val offerIceServers = WebRtcCapabilityHelper.parseIceServersJson(iceServersJson)
-        if (offerIceServers.isNotEmpty()) {
-            cachedExternalIceServers = offerIceServers
+        val offerSpecs = WebRtcCapabilityHelper.parseIceServerSpecsJson(iceServersJson)
+        if (offerSpecs.isNotEmpty()) {
+            cachedExternalIceSpecs = offerSpecs
         }
-        val iceServers = buildList {
-            addAll(offerIceServers.ifEmpty { cachedExternalIceServers })
-            addAll(WebRtcCapabilityHelper.defaultStunIceServers())
-        }
+        val mergedSpecs = WebRtcCapabilityHelper.mergeIceServerSpecs(
+            custom = customTurnSpecs,
+            external = offerSpecs.ifEmpty { cachedExternalIceSpecs }
+        )
+        val hasTurn = WebRtcCapabilityHelper.hasTurnInSpecs(mergedSpecs)
+        ServiceStateBus.updateWebRtcDiagnostics(hasTurn = hasTurn)
+        val useRelayOnly = (customForceTurnRelay || cloudForceTurnRelay) && hasTurn
+        val iceServers = mergedSpecs.mapNotNull { it.toPeerIceServer() }
+            .ifEmpty { WebRtcCapabilityHelper.defaultStunIceServers() }
         val rtcConfig = PeerConnection.RTCConfiguration(iceServers).apply {
             sdpSemantics = PeerConnection.SdpSemantics.UNIFIED_PLAN
             continualGatheringPolicy = PeerConnection.ContinualGatheringPolicy.GATHER_CONTINUALLY
             bundlePolicy = PeerConnection.BundlePolicy.MAXBUNDLE
             tcpCandidatePolicy = PeerConnection.TcpCandidatePolicy.ENABLED
-            iceTransportsType = PeerConnection.IceTransportsType.ALL
+            keyType = PeerConnection.KeyType.ECDSA
+            iceCandidatePoolSize = 4
+            iceTransportsType = if (useRelayOnly) {
+                PeerConnection.IceTransportsType.RELAY
+            } else {
+                PeerConnection.IceTransportsType.ALL
+            }
         }
 
         lateinit var session: PeerSession
@@ -402,17 +557,21 @@ class WebRtcHostManager(private val context: Context) {
                 if (session.closedExplicitlyByServer) return
                 val connected = newState == PeerConnection.IceConnectionState.CONNECTED ||
                     newState == PeerConnection.IceConnectionState.COMPLETED
-                ServiceStateBus.updateWebRtcChannelState(channel, connected)
                 if (connected) {
+                    session.disconnectJob?.cancel()
+                    session.disconnectJob = null
+                    ServiceStateBus.updateWebRtcChannelState(channel, true)
                     RemoteSessionWatchdog.onWebRtcChannelConnected(appContext, channel, sessionId)
+                    refreshSessionStats(session)
                 } else if (newState == PeerConnection.IceConnectionState.FAILED ||
-                    newState == PeerConnection.IceConnectionState.CLOSED ||
-                    newState == PeerConnection.IceConnectionState.DISCONNECTED
+                    newState == PeerConnection.IceConnectionState.CLOSED
                 ) {
+                    session.disconnectJob?.cancel()
+                    session.disconnectJob = null
                     ServiceStateBus.updateWebRtcChannelState(channel, false)
-                    val permanent = newState == PeerConnection.IceConnectionState.FAILED ||
-                        newState == PeerConnection.IceConnectionState.CLOSED
-                    RemoteSessionWatchdog.onWebRtcChannelDisconnected(appContext, channel, sessionId, permanent)
+                    RemoteSessionWatchdog.onWebRtcChannelDisconnected(appContext, channel, sessionId, permanent = true)
+                } else if (newState == PeerConnection.IceConnectionState.DISCONNECTED) {
+                    scheduleTransientDisconnectCheck(session)
                 }
             }
 
@@ -420,16 +579,20 @@ class WebRtcHostManager(private val context: Context) {
                 if (session.closedExplicitlyByServer) return
                 val connected = newState == PeerConnection.PeerConnectionState.CONNECTED
                 if (connected) {
+                    session.disconnectJob?.cancel()
+                    session.disconnectJob = null
                     ServiceStateBus.updateWebRtcChannelState(channel, true)
                     RemoteSessionWatchdog.onWebRtcChannelConnected(appContext, channel, sessionId)
+                    refreshSessionStats(session)
                 } else if (newState == PeerConnection.PeerConnectionState.FAILED ||
-                    newState == PeerConnection.PeerConnectionState.CLOSED ||
-                    newState == PeerConnection.PeerConnectionState.DISCONNECTED
+                    newState == PeerConnection.PeerConnectionState.CLOSED
                 ) {
+                    session.disconnectJob?.cancel()
+                    session.disconnectJob = null
                     ServiceStateBus.updateWebRtcChannelState(channel, false)
-                    val permanent = newState == PeerConnection.PeerConnectionState.FAILED ||
-                        newState == PeerConnection.PeerConnectionState.CLOSED
-                    RemoteSessionWatchdog.onWebRtcChannelDisconnected(appContext, channel, sessionId, permanent)
+                    RemoteSessionWatchdog.onWebRtcChannelDisconnected(appContext, channel, sessionId, permanent = true)
+                } else if (newState == PeerConnection.PeerConnectionState.DISCONNECTED) {
+                    scheduleTransientDisconnectCheck(session)
                 }
             }
 
@@ -444,6 +607,16 @@ class WebRtcHostManager(private val context: Context) {
             override fun onIceCandidate(candidate: IceCandidate?) {
                 if (candidate != null) {
                     session.localIceQueue.add(candidate)
+                    val path = WebRtcCapabilityHelper.classifyIceCandidatePath(candidate.sdp)
+                    if (path != null) {
+                        val rank = pathRank(path)
+                        if (rank > pathRank(session.bestGatheredPath)) {
+                            session.bestGatheredPath = path
+                        }
+                        if (path == "TURN Relay" || path == "STUN NAT") {
+                            session.nonHostIceSeen.complete(Unit)
+                        }
+                    }
                 }
             }
 
@@ -574,9 +747,18 @@ class WebRtcHostManager(private val context: Context) {
         }, answerDesc)
         setLocalDeferred.await()
 
-        // Wait briefly for host/srflx/relay ICE candidates to pack straight into the answer SDP
-        withTimeoutOrNull(1400L) {
-            session.iceGatheringComplete.await()
+        // Wait briefly for host + srflx/relay ICE candidates so cross-network answers already carry NAT/TURN paths
+        withTimeoutOrNull(2400L) {
+            if (!session.iceGatheringComplete.isCompleted) {
+                withTimeoutOrNull(1850L) {
+                    session.nonHostIceSeen.await()
+                }
+                if (!session.iceGatheringComplete.isCompleted) {
+                    withTimeoutOrNull(450L) {
+                        session.iceGatheringComplete.await()
+                    }
+                }
+            }
         }
 
         val finalSdp = pc.localDescription?.description ?: answerDesc.description
@@ -585,6 +767,69 @@ class WebRtcHostManager(private val context: Context) {
             type = "answer",
             sdp = finalSdp
         )
+        }
+    }
+
+    private fun pathRank(path: String?): Int = when (path) {
+        "TURN Relay" -> 3
+        "STUN NAT" -> 2
+        "Direct P2P" -> 1
+        else -> 0
+    }
+
+    private fun scheduleTransientDisconnectCheck(session: PeerSession) {
+        if (session.disconnectJob?.isActive == true) return
+        session.disconnectJob = scope.launch {
+            delay(5000L)
+            if (session.closedExplicitlyByServer) return@launch
+            val pcState = runCatching { session.peerConnection.connectionState() }.getOrNull()
+            val iceState = runCatching { session.peerConnection.iceConnectionState() }.getOrNull()
+            val stillDisconnected = pcState != PeerConnection.PeerConnectionState.CONNECTED &&
+                iceState != PeerConnection.IceConnectionState.CONNECTED &&
+                iceState != PeerConnection.IceConnectionState.COMPLETED
+            if (stillDisconnected) {
+                ServiceStateBus.updateWebRtcChannelState(session.channel, false)
+                val permanent = pcState == PeerConnection.PeerConnectionState.FAILED ||
+                    pcState == PeerConnection.PeerConnectionState.CLOSED ||
+                    iceState == PeerConnection.IceConnectionState.FAILED ||
+                    iceState == PeerConnection.IceConnectionState.CLOSED
+                RemoteSessionWatchdog.onWebRtcChannelDisconnected(
+                    appContext,
+                    session.channel,
+                    session.sessionId,
+                    permanent = permanent
+                )
+            }
+        }
+    }
+
+    private fun refreshSessionStats(session: PeerSession) {
+        runCatching {
+            session.peerConnection.getStats { report ->
+                val statsMap = report.statsMap
+                val selectedPair = statsMap.values.firstOrNull { st ->
+                    st.type == "candidate-pair" && (
+                        st.members["nominated"] == true ||
+                            st.members["selected"] == true ||
+                            st.members["state"]?.toString() == "succeeded"
+                        )
+                }
+                val localCandId = selectedPair?.members?.get("localCandidateId")?.toString()
+                val remoteCandId = selectedPair?.members?.get("remoteCandidateId")?.toString()
+                val localType = localCandId?.let { statsMap[it]?.members?.get("candidateType")?.toString() }
+                val remoteType = remoteCandId?.let { statsMap[it]?.members?.get("candidateType")?.toString() }
+                val resolvedPath = when {
+                    localType == "relay" || remoteType == "relay" -> "TURN Relay"
+                    localType == "srflx" || remoteType == "srflx" ||
+                        localType == "prflx" || remoteType == "prflx" -> "STUN NAT"
+                    localType == "host" || remoteType == "host" -> "Direct P2P"
+                    else -> session.bestGatheredPath
+                }
+                if (resolvedPath != null) {
+                    session.selectedPath = resolvedPath
+                    ServiceStateBus.updateWebRtcDiagnostics(icePath = resolvedPath)
+                }
+            }
         }
     }
 
@@ -633,6 +878,21 @@ class WebRtcHostManager(private val context: Context) {
         return true
     }
 
+    fun addRemoteIceCandidatesBatch(sessionId: String, candidatesJson: JSONArray?): Int {
+        if (candidatesJson == null || candidatesJson.length() == 0) return 0
+        var addedCount = 0
+        for (i in 0 until candidatesJson.length()) {
+            val c = candidatesJson.optJSONObject(i) ?: continue
+            val cand = c.optString("candidate", "")
+            val mid = c.optString("sdpMid", "")
+            val idx = c.optInt("sdpMLineIndex", 0)
+            if (cand.isNotBlank() && addRemoteIceCandidate(sessionId, cand, mid, idx)) {
+                addedCount++
+            }
+        }
+        return addedCount
+    }
+
     fun drainLocalIceCandidates(sessionId: String): JSONArray {
         val arr = JSONArray()
         val session = sessionsById[sessionId] ?: return arr
@@ -657,6 +917,18 @@ class WebRtcHostManager(private val context: Context) {
             pcState == PeerConnection.PeerConnectionState.NEW
     }
 
+    fun hasConnectingSession(): Boolean {
+        return sessionsByChannel.values.any { session ->
+            if (session.closedExplicitlyByServer) return@any false
+            val pcState = runCatching { session.peerConnection.connectionState() }.getOrNull()
+            val iceState = runCatching { session.peerConnection.iceConnectionState() }.getOrNull()
+            pcState == PeerConnection.PeerConnectionState.CONNECTING ||
+                pcState == PeerConnection.PeerConnectionState.NEW ||
+                iceState == PeerConnection.IceConnectionState.CHECKING ||
+                iceState == PeerConnection.IceConnectionState.NEW
+        }
+    }
+
     fun hasAnyConnectedSession(): Boolean {
         return sessionsByChannel.values.any { session ->
             if (session.closedExplicitlyByServer) return@any false
@@ -668,17 +940,24 @@ class WebRtcHostManager(private val context: Context) {
     fun closeSessionById(sessionId: String): String? {
         val session = sessionsById.remove(sessionId) ?: return null
         session.closedExplicitlyByServer = true
+        session.disconnectJob?.cancel()
+        session.disconnectJob = null
         sessionsByChannel.remove(session.channel, session)
         runCatching { session.dataChannel?.close() }
         runCatching { session.peerConnection.close() }
         runCatching { session.peerConnection.dispose() }
         ServiceStateBus.updateWebRtcChannelState(session.channel, false)
+        if (!hasAnyConnectedSession() && !hasConnectingSession()) {
+            ServiceStateBus.updateWebRtcDiagnostics(icePath = "Standby")
+        }
         return session.channel
     }
 
     fun closeChannel(channel: String) {
         val session = sessionsByChannel.remove(channel) ?: return
         session.closedExplicitlyByServer = true
+        session.disconnectJob?.cancel()
+        session.disconnectJob = null
         sessionsById.remove(session.sessionId)
         runCatching { session.dataChannel?.close() }
         runCatching { session.peerConnection.close() }
@@ -696,11 +975,15 @@ class WebRtcHostManager(private val context: Context) {
             }
         }
         ServiceStateBus.updateWebRtcChannelState(channel, false)
+        if (!hasAnyConnectedSession() && !hasConnectingSession()) {
+            ServiceStateBus.updateWebRtcDiagnostics(icePath = "Standby")
+        }
     }
 
     fun closeAll() {
         sessionsByChannel.keys.toList().forEach { closeChannel(it) }
         ServiceStateBus.updateWebRtcRtt(null)
+        ServiceStateBus.updateWebRtcDiagnostics(icePath = "Standby")
     }
 
     fun onNetworkHandover() {

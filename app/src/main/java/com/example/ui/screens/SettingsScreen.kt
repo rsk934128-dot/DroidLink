@@ -25,6 +25,7 @@ import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.LightMode
+import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Translate
 import androidx.compose.material3.Button
@@ -52,6 +53,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.prefs.AppSettings
@@ -85,6 +87,10 @@ fun SettingsScreen(
     onUpdateLowBatteryAlert: (Boolean, Int) -> Unit = { _, _ -> },
     onToggleMuteAudioAlerts: (Boolean) -> Unit = {},
     onToggleEcoBatteryOpt: (Boolean) -> Unit = {},
+    webrtcIcePath: String = "Standby",
+    webrtcHasTurn: Boolean = false,
+    onSaveTurnConfig: (urls: String, username: String, credential: String, forceRelay: Boolean) -> Unit = { _, _, _, _ -> },
+    onReconnectWebRtc: () -> Unit = {},
     onRequestPermissions: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -94,6 +100,10 @@ fun SettingsScreen(
     var deviceNameInput by remember { mutableStateOf(settings.deviceName) }
     var portInput by remember { mutableStateOf(settings.portalPort.toString()) }
     var pinInput by remember { mutableStateOf(settings.pairingPin) }
+    var turnUrlsInput by remember { mutableStateOf(settings.customTurnUrls) }
+    var turnUsernameInput by remember { mutableStateOf(settings.customTurnUsername) }
+    var turnCredentialInput by remember { mutableStateOf(settings.customTurnCredential) }
+    var forceTurnRelayInput by remember { mutableStateOf(settings.forceTurnRelay) }
 
     LaunchedEffect(settings) {
         if (urlInput.isEmpty() && settings.websiteUploadUrl.isNotEmpty()) {
@@ -105,6 +115,16 @@ fun SettingsScreen(
         if (deviceNameInput.isEmpty() && settings.deviceName.isNotEmpty()) {
             deviceNameInput = settings.deviceName
         }
+        if (turnUrlsInput.isEmpty() && settings.customTurnUrls.isNotEmpty()) {
+            turnUrlsInput = settings.customTurnUrls
+        }
+        if (turnUsernameInput.isEmpty() && settings.customTurnUsername.isNotEmpty()) {
+            turnUsernameInput = settings.customTurnUsername
+        }
+        if (turnCredentialInput.isEmpty() && settings.customTurnCredential.isNotEmpty()) {
+            turnCredentialInput = settings.customTurnCredential
+        }
+        forceTurnRelayInput = settings.forceTurnRelay
         portInput = settings.portalPort.toString()
         pinInput = settings.pairingPin
     }
@@ -489,6 +509,141 @@ fun SettingsScreen(
                                 .testTag("save_settings_button")
                         ) {
                             Text(strings.saveSettings)
+                        }
+                    }
+                }
+            }
+
+            // Cross-Network WebRTC & TURN Relay Settings
+            item {
+                val turnReady = webrtcHasTurn || turnUrlsInput.isNotBlank()
+                ConsoleCard(
+                    isActive = turnReady,
+                    accentColor = MaterialTheme.colorScheme.primary
+                ) {
+                    CardSectionHeader(
+                        icon = Icons.Filled.Public,
+                        title = strings.turnConfigTitle,
+                        subtitle = strings.turnConfigSub,
+                        isActive = turnReady,
+                        activeLabel = strings.turnActiveBadge,
+                        inactiveLabel = strings.turnStunOnlyBadge,
+                        accentColor = MaterialTheme.colorScheme.primary
+                    )
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = strings.icePathLabel,
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        StatusPill(
+                            text = webrtcIcePath.ifBlank { "Standby" },
+                            active = !webrtcIcePath.equals("Standby", ignoreCase = true),
+                            accentColor = MaterialTheme.colorScheme.secondary
+                        )
+                    }
+
+                    OutlinedTextField(
+                        value = turnUrlsInput,
+                        onValueChange = { turnUrlsInput = it },
+                        label = { Text(strings.turnUrlsLabel) },
+                        placeholder = { Text(strings.turnUrlsHint) },
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("turn_urls_input")
+                    )
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        OutlinedTextField(
+                            value = turnUsernameInput,
+                            onValueChange = { turnUsernameInput = it },
+                            label = { Text(strings.turnUsernameLabel) },
+                            singleLine = true,
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("turn_username_input")
+                        )
+                        OutlinedTextField(
+                            value = turnCredentialInput,
+                            onValueChange = { turnCredentialInput = it },
+                            label = { Text(strings.turnCredentialLabel) },
+                            visualTransformation = PasswordVisualTransformation(),
+                            singleLine = true,
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("turn_credential_input")
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = strings.forceTurnRelayLabel,
+                                style = MaterialTheme.typography.bodyLarge
+                            )
+                            Text(
+                                text = strings.forceTurnRelayDesc,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Switch(
+                            checked = forceTurnRelayInput,
+                            onCheckedChange = { forceTurnRelayInput = it },
+                            modifier = Modifier.testTag("force_turn_relay_switch")
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        FilledTonalButton(
+                            onClick = onReconnectWebRtc,
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .testTag("reconnect_webrtc_button")
+                        ) {
+                            Text(
+                                text = strings.reconnectWebRtcBtn,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        Button(
+                            onClick = {
+                                onSaveTurnConfig(
+                                    turnUrlsInput,
+                                    turnUsernameInput,
+                                    turnCredentialInput,
+                                    forceTurnRelayInput
+                                )
+                            },
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .testTag("save_turn_config_button")
+                        ) {
+                            Text(
+                                text = strings.saveTurnConfigBtn,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
                         }
                     }
                 }

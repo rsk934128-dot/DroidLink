@@ -1460,6 +1460,12 @@ private fun DroidLinkAuthenticatedShell(
                             },
                             onToggleMuteAudioAlerts = { viewModel.setAudioAlertsMuted(it) },
                             onToggleEcoBatteryOpt = { viewModel.setEcoBatteryOptimization(it) },
+                            webrtcIcePath = liveState.webrtcIcePath,
+                            webrtcHasTurn = liveState.webrtcHasTurn,
+                            onSaveTurnConfig = { urls, user, cred, forceRelay ->
+                                viewModel.saveTurnConfig(urls, user, cred, forceRelay)
+                            },
+                            onReconnectWebRtc = { viewModel.reconnectWebRtcNow() },
                             onRequestPermissions = requestAllPermissions
                         )
                     }

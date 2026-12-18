@@ -80,16 +80,142 @@ function appendBatterySample(history, pct, charging, nowMs = Date.now()) {
   return list.length > BATTERY_MAX_POINTS ? list.slice(-BATTERY_MAX_POINTS) : list;
 }
 
+const DEFAULT_STUN_SERVERS = [
+  { urls: 'stun:stun.l.google.com:19302' },
+  { urls: 'stun:stun1.l.google.com:19302' },
+  { urls: 'stun:stun2.l.google.com:19302' },
+  { urls: 'stun:stun.cloudflare.com:3478' },
+  { urls: 'stun:stun.nextcloud.com:443' }
+];
+
+const dynamicTurnCache = globalThis.__droidlinkDynamicTurnCache || (globalThis.__droidlinkDynamicTurnCache = {
+  key: '',
+  expiresAt: 0,
+  servers: []
+});
+
+function normalizeIceEntry(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  const rawUrls = raw.urls ?? raw.url;
+  let urls = [];
+  if (typeof rawUrls === 'string') {
+    urls = rawUrls.split(',').map((s) => s.trim()).filter(Boolean);
+  } else if (Array.isArray(rawUrls)) {
+    urls = rawUrls.map((s) => String(s || '').trim()).filter(Boolean);
+  }
+  urls = [...new Set(urls)];
+  if (!urls.length) return null;
+  const entry = {
+    urls: urls.length === 1 ? urls[0] : urls
+  };
+  const username = String(raw.username || '').trim();
+  const credential = String(raw.credential || '').trim();
+  if (username) entry.username = username;
+  if (credential) entry.credential = credential;
+  return entry;
+}
+
+function appendIceServersDeduped(target, seenKeys, list) {
+  if (!Array.isArray(list)) return;
+  for (const raw of list) {
+    const entry = normalizeIceEntry(raw);
+    if (!entry) continue;
+    const urlsArr = Array.isArray(entry.urls) ? entry.urls : [entry.urls];
+    const key = `${urlsArr.join('|')}|${entry.username || ''}|${entry.credential || ''}`;
+    if (seenKeys.has(key)) continue;
+    seenKeys.add(key);
+    target.push(entry);
+  }
+}
+
+function hasTurnEntry(servers) {
+  if (!Array.isArray(servers)) return false;
+  return servers.some((s) => {
+    const u = Array.isArray(s?.urls) ? s.urls.join(',') : String(s?.urls || '');
+    return /(^|,)turns?:/i.test(u);
+  });
+}
+
+async function fetchDynamicProviderIceServers() {
+  const cfTokenId = String(process.env.CLOUDFLARE_TURN_TOKEN_ID || '').trim();
+  const cfApiToken = String(process.env.CLOUDFLARE_TURN_API_TOKEN || '').trim();
+  const meteredDomain = String(process.env.METERED_TURN_DOMAIN || '').trim();
+  const meteredKey = String(process.env.METERED_TURN_API_KEY || '').trim();
+
+  if (!cfTokenId && !meteredDomain) {
+    return [];
+  }
+  const cacheKey = `${cfTokenId}:${meteredDomain}`;
+  const now = Date.now();
+  if (dynamicTurnCache.key === cacheKey && dynamicTurnCache.expiresAt > now && dynamicTurnCache.servers.length) {
+    return dynamicTurnCache.servers;
+  }
+
+  const fetched = [];
+  if (cfTokenId && cfApiToken) {
+    try {
+      const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+      const timer = controller ? setTimeout(() => controller.abort(), 2500) : null;
+      const resp = await fetch(`https://rtc.live.cloudflare.com/v1/turn/keys/${encodeURIComponent(cfTokenId)}/credentials/generate-ice-servers`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${cfApiToken}`,
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({ ttl: 3600 }),
+        signal: controller ? controller.signal : undefined
+      });
+      if (timer) clearTimeout(timer);
+      if (resp.ok) {
+        const data = await resp.json().catch(() => null);
+        if (data && Array.isArray(data.iceServers)) {
+          fetched.push(...data.iceServers);
+        } else if (data && data.iceServers && typeof data.iceServers === 'object') {
+          fetched.push(data.iceServers);
+        }
+      }
+    } catch {}
+  }
+
+  if (meteredDomain && meteredKey) {
+    try {
+      const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+      const timer = controller ? setTimeout(() => controller.abort(), 2500) : null;
+      const cleanHost = meteredDomain.replace(/^https?:\/\//i, '').replace(/\/+$/, '');
+      const resp = await fetch(`https://${cleanHost}/api/v1/turn/credentials?apiKey=${encodeURIComponent(meteredKey)}`, {
+        method: 'GET',
+        signal: controller ? controller.signal : undefined
+      });
+      if (timer) clearTimeout(timer);
+      if (resp.ok) {
+        const data = await resp.json().catch(() => null);
+        if (Array.isArray(data)) {
+          fetched.push(...data);
+        } else if (data && Array.isArray(data.iceServers)) {
+          fetched.push(...data.iceServers);
+        }
+      }
+    } catch {}
+  }
+
+  if (fetched.length) {
+    dynamicTurnCache.key = cacheKey;
+    dynamicTurnCache.expiresAt = now + 10 * 60 * 1000;
+    dynamicTurnCache.servers = fetched;
+  }
+  return fetched;
+}
+
 function getConfiguredIceServers() {
   const servers = [];
+  const seen = new Set();
+
   const rawJson = String(process.env.ICE_SERVERS_JSON || '').trim();
   if (rawJson) {
     try {
       const parsed = JSON.parse(rawJson);
       if (Array.isArray(parsed)) {
-        for (const item of parsed) {
-          if (item && (item.urls || item.url)) servers.push(item);
-        }
+        appendIceServersDeduped(servers, seen, parsed);
       }
     } catch {}
   }
@@ -104,17 +230,74 @@ function getConfiguredIceServers() {
       const entry = { urls: turnUrls };
       if (process.env.TURN_USERNAME) entry.username = String(process.env.TURN_USERNAME).trim();
       if (process.env.TURN_CREDENTIAL) entry.credential = String(process.env.TURN_CREDENTIAL).trim();
-      servers.push(entry);
+      appendIceServersDeduped(servers, seen, [entry]);
     }
   }
 
-  servers.push(
-    { urls: 'stun:stun.l.google.com:19302' },
-    { urls: 'stun:stun1.l.google.com:19302' },
-    { urls: 'stun:stun2.l.google.com:19302' },
-    { urls: 'stun:stun.cloudflare.com:3478' }
-  );
+  appendIceServersDeduped(servers, seen, DEFAULT_STUN_SERVERS);
   return servers;
+}
+
+async function resolveIceServersForAccount(email) {
+  const servers = [];
+  const seen = new Set();
+  let forceTurnRelay = false;
+  let customTurnConfigured = false;
+  let customTurnUrls = '';
+  let customTurnUsername = '';
+
+  if (email) {
+    const customCfg = await getJson(`turncfg:${normalizeEmail(email)}`);
+    if (customCfg && typeof customCfg === 'object') {
+      forceTurnRelay = Boolean(customCfg.forceTurnRelay);
+      customTurnUrls = String(customCfg.turnUrls || '').trim();
+      customTurnUsername = String(customCfg.turnUsername || '').trim();
+      const customCred = String(customCfg.turnCredential || '').trim();
+      if (customTurnUrls) {
+        const urls = customTurnUrls.split(',').map((s) => s.trim()).filter(Boolean);
+        if (urls.length) {
+          const entry = { urls: urls.length === 1 ? urls[0] : urls };
+          if (customTurnUsername) entry.username = customTurnUsername;
+          if (customCred) entry.credential = customCred;
+          appendIceServersDeduped(servers, seen, [entry]);
+          customTurnConfigured = true;
+        }
+      }
+      if (Array.isArray(customCfg.iceServers) && customCfg.iceServers.length) {
+        appendIceServersDeduped(servers, seen, customCfg.iceServers);
+        customTurnConfigured = true;
+      }
+    }
+  }
+
+  const envConfigured = getConfiguredIceServers();
+  const envTurnOnly = envConfigured.filter((s) => hasTurnEntry([s]));
+  const envStunOnly = envConfigured.filter((s) => !hasTurnEntry([s]));
+  appendIceServersDeduped(servers, seen, envTurnOnly);
+
+  const dynamicTurn = await fetchDynamicProviderIceServers();
+  if (dynamicTurn.length) {
+    appendIceServersDeduped(servers, seen, dynamicTurn);
+  }
+
+  appendIceServersDeduped(servers, seen, envStunOnly);
+  appendIceServersDeduped(servers, seen, DEFAULT_STUN_SERVERS);
+
+  const hasTurn = hasTurnEntry(servers);
+  const turnSource = customTurnConfigured
+    ? 'custom-account'
+    : (envTurnOnly.length ? 'vercel-env' : (hasTurn ? 'dynamic-provider' : 'stun-only'));
+
+  return {
+    iceServers: servers,
+    hasTurn,
+    forceTurnRelay: forceTurnRelay && hasTurn,
+    rawForceTurnRelay: forceTurnRelay,
+    turnSource,
+    customTurnConfigured,
+    customTurnUrls,
+    customTurnUsername
+  };
 }
 
 async function verifyDeviceAuth(email, pin, accountProofToken = '') {
@@ -201,6 +384,7 @@ module.exports = async function handler(req, res) {
       : false;
 
     const user = await getJson(`user:${session.email}`);
+    const iceResolved = await resolveIceServersForAccount(session.email);
 
     return res.status(200).json({
       online,
@@ -209,12 +393,88 @@ module.exports = async function handler(req, res) {
       pairCode: user?.pairCode || session.pairCode || '482910',
       storageMode: getStorageMode(),
       serverTime: now,
-      iceServers: getConfiguredIceServers(),
+      iceServers: iceResolved.iceServers,
+      hasTurn: iceResolved.hasTurn,
+      forceTurnRelay: iceResolved.forceTurnRelay,
+      turnSource: iceResolved.turnSource,
+      customTurnConfigured: iceResolved.customTurnConfigured,
+      customTurnUrls: iceResolved.customTurnUrls,
+      customTurnUsername: iceResolved.customTurnUsername,
       device: activeStatus,
       batteryHistory,
       devices,
       signals
     });
+  }
+
+  if (action === 'ice-config') {
+    const session = requireUser(req);
+    if (!session) {
+      return res.status(401).json({ error: 'Authentication required' });
+    }
+    const key = `turncfg:${normalizeEmail(session.email)}`;
+    if (req.method === 'GET') {
+      const iceResolved = await resolveIceServersForAccount(session.email);
+      return res.status(200).json({
+        ok: true,
+        ...iceResolved
+      });
+    }
+    if (req.method === 'POST') {
+      const body = await readJsonBody(req);
+      if (body.clear) {
+        await deleteJson(key);
+      } else {
+        const existing = (await getJson(key)) || {};
+        const turnUrls = typeof body.turnUrls === 'string'
+          ? body.turnUrls.trim().slice(0, 600)
+          : String(existing.turnUrls || '').trim();
+        const turnUsername = typeof body.turnUsername === 'string'
+          ? body.turnUsername.trim().slice(0, 128)
+          : String(existing.turnUsername || '').trim();
+        const existingUrls = String(existing.turnUrls || '').trim();
+        const incomingCred = typeof body.turnCredential === 'string' ? body.turnCredential.trim() : undefined;
+        const turnCredential = !turnUrls
+          ? ''
+          : (incomingCred !== undefined && (incomingCred.length > 0 || body.clearCredential || turnUrls !== existingUrls)
+            ? incomingCred.slice(0, 256)
+            : String(existing.turnCredential || '').trim());
+        const forceTurnRelay = typeof body.forceTurnRelay === 'boolean'
+          ? body.forceTurnRelay
+          : Boolean(existing.forceTurnRelay);
+        let iceServers = existing.iceServers || [];
+        if (typeof body.iceServersJson === 'string') {
+          const trimmedJson = body.iceServersJson.trim();
+          if (!trimmedJson) {
+            iceServers = [];
+          } else {
+            try {
+              const parsed = JSON.parse(trimmedJson);
+              if (!Array.isArray(parsed)) {
+                return res.status(400).json({ error: 'ICE_SERVERS_JSON must be a JSON array' });
+              }
+              iceServers = parsed.map(normalizeIceEntry).filter(Boolean).slice(0, 16);
+            } catch {
+              return res.status(400).json({ error: 'Invalid ICE_SERVERS_JSON syntax' });
+            }
+          }
+        }
+        await setJson(key, {
+          turnUrls,
+          turnUsername,
+          turnCredential,
+          forceTurnRelay,
+          iceServers,
+          updatedAt: Date.now()
+        }, 60 * 60 * 24 * 180);
+      }
+      const iceResolved = await resolveIceServersForAccount(session.email);
+      return res.status(200).json({
+        ok: true,
+        ...iceResolved
+      });
+    }
+    return res.status(405).json({ error: 'Method not allowed' });
   }
 
   if (req.method === 'GET' && action === 'camframe') {
@@ -427,6 +687,11 @@ module.exports = async function handler(req, res) {
       masterVolumePercent: Number(body.masterVolumePercent ?? 50),
       mediaVolumePercent: Number(body.mediaVolumePercent ?? 50),
       notificationVolumePercent: Number(body.notificationVolumePercent ?? 50),
+      webrtcControlConnected: Boolean(body.webrtcControlConnected),
+      webrtcScreenConnected: Boolean(body.webrtcScreenConnected),
+      webrtcCameraConnected: Boolean(body.webrtcCameraConnected),
+      webrtcMicConnected: Boolean(body.webrtcMicConnected),
+      webrtcIcePath: String(body.webrtcIcePath || ''),
       updatedAt: now
     };
     const existing = (await getJson(`devices:${email}`)) || [];
@@ -434,11 +699,15 @@ module.exports = async function handler(req, res) {
     await setJson(`devices:${email}`, updatedList, REGISTRY_TTL_SEC);
 
     const commands = await drainQueue(`cmd:${email}:${deviceId}`);
+    const iceResolved = await resolveIceServersForAccount(email);
     return res.status(200).json({
       ok: true,
       deviceId,
       commands,
-      iceServers: getConfiguredIceServers()
+      iceServers: iceResolved.iceServers,
+      hasTurn: iceResolved.hasTurn,
+      forceTurnRelay: iceResolved.forceTurnRelay,
+      turnSource: iceResolved.turnSource
     });
   }
 
@@ -461,7 +730,7 @@ module.exports = async function handler(req, res) {
       ...body,
       deviceId,
       ts: Date.now()
-    }, 90);
+    }, 90, 120);
     return res.status(200).json({ ok: true });
   }
 

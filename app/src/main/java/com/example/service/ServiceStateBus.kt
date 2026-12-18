@@ -40,6 +40,8 @@ data class LiveSessionState(
     val webrtcScreenConnected: Boolean = false,
     val webrtcCameraConnected: Boolean = false,
     val webrtcRttMs: Long? = null,
+    val webrtcIcePath: String = "Standby",
+    val webrtcHasTurn: Boolean = false,
     val vercelConnected: Boolean = false,
     val vercelRelayHost: String? = null,
     val vercelStatusMessage: String? = null,
@@ -262,6 +264,15 @@ object ServiceStateBus {
 
     fun updateWebRtcRtt(rttMs: Long?) {
         _state.update { it.copy(webrtcRttMs = rttMs) }
+    }
+
+    fun updateWebRtcDiagnostics(icePath: String? = null, hasTurn: Boolean? = null) {
+        _state.update {
+            it.copy(
+                webrtcIcePath = icePath?.takeIf { p -> p.isNotBlank() } ?: it.webrtcIcePath,
+                webrtcHasTurn = hasTurn ?: it.webrtcHasTurn
+            )
+        }
     }
 
     fun updateVercelRelayState(connected: Boolean, host: String?, statusMessage: String? = null) {

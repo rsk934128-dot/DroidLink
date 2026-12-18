@@ -70,7 +70,11 @@ data class AppSettings(
     val audioAlertsMuted: Boolean = false,
     val ecoBatteryOptimizationEnabled: Boolean = false,
     val remoteControlEnabled: Boolean = true,
-    val cloudAccountProof: String = ""
+    val cloudAccountProof: String = "",
+    val customTurnUrls: String = "",
+    val customTurnUsername: String = "",
+    val customTurnCredential: String = "",
+    val forceTurnRelay: Boolean = false
 )
 
 class SettingsPreferences(private val context: Context) {
@@ -118,6 +122,10 @@ class SettingsPreferences(private val context: Context) {
         val ECO_BATTERY_OPTIMIZATION_ENABLED = booleanPreferencesKey("eco_battery_optimization_enabled")
         val REMOTE_CONTROL_ENABLED = booleanPreferencesKey("remote_control_enabled")
         val CLOUD_ACCOUNT_PROOF = stringPreferencesKey("cloud_account_proof")
+        val CUSTOM_TURN_URLS = stringPreferencesKey("custom_turn_urls")
+        val CUSTOM_TURN_USERNAME = stringPreferencesKey("custom_turn_username")
+        val CUSTOM_TURN_CREDENTIAL = stringPreferencesKey("custom_turn_credential")
+        val FORCE_TURN_RELAY = booleanPreferencesKey("force_turn_relay")
     }
 
     private fun defaultDeviceName(): String =
@@ -187,7 +195,11 @@ class SettingsPreferences(private val context: Context) {
             audioAlertsMuted = prefs[Keys.AUDIO_ALERTS_MUTED] ?: false,
             ecoBatteryOptimizationEnabled = prefs[Keys.ECO_BATTERY_OPTIMIZATION_ENABLED] ?: false,
             remoteControlEnabled = prefs[Keys.REMOTE_CONTROL_ENABLED] ?: true,
-            cloudAccountProof = prefs[Keys.CLOUD_ACCOUNT_PROOF] ?: ""
+            cloudAccountProof = prefs[Keys.CLOUD_ACCOUNT_PROOF] ?: "",
+            customTurnUrls = prefs[Keys.CUSTOM_TURN_URLS] ?: "",
+            customTurnUsername = prefs[Keys.CUSTOM_TURN_USERNAME] ?: "",
+            customTurnCredential = prefs[Keys.CUSTOM_TURN_CREDENTIAL] ?: "",
+            forceTurnRelay = prefs[Keys.FORCE_TURN_RELAY] ?: false
         )
     }
 
@@ -404,6 +416,20 @@ class SettingsPreferences(private val context: Context) {
     suspend fun setRemoteControlEnabled(enabled: Boolean) {
         context.dataStore.edit { prefs ->
             prefs[Keys.REMOTE_CONTROL_ENABLED] = enabled
+        }
+    }
+
+    suspend fun saveTurnConfig(
+        urls: String,
+        username: String,
+        credential: String,
+        forceRelay: Boolean
+    ) {
+        context.dataStore.edit { prefs ->
+            prefs[Keys.CUSTOM_TURN_URLS] = urls.trim().take(1024)
+            prefs[Keys.CUSTOM_TURN_USERNAME] = username.trim().take(256)
+            prefs[Keys.CUSTOM_TURN_CREDENTIAL] = credential.trim().take(512)
+            prefs[Keys.FORCE_TURN_RELAY] = forceRelay
         }
     }
 }
