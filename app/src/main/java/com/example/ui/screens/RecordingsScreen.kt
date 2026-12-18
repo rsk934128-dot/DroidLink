@@ -35,6 +35,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
@@ -54,6 +55,7 @@ import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Map
 import androidx.compose.material.icons.filled.MicNone
 import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.Phone
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Search
@@ -63,6 +65,9 @@ import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
+import androidx.compose.material3.DatePicker
+import androidx.compose.material3.DatePickerDialog
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.FilterChip
@@ -75,6 +80,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -94,6 +100,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.model.CallMode
@@ -108,9 +115,12 @@ import com.example.ui.RecordingSortOrder
 import java.io.OutputStreamWriter
 import java.nio.charset.StandardCharsets
 import java.text.SimpleDateFormat
+import java.util.Calendar
 import java.util.Date
 import java.util.Locale
+import java.util.TimeZone
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun RecordingsScreen(
     strings: LocalizedText,
@@ -133,6 +143,10 @@ fun RecordingsScreen(
     onTogglePhoneSearchOnly: (Boolean) -> Unit = {},
     searchQuery: String = "",
     onSearchQueryChange: (String) -> Unit = {},
+    specificDateFilter: String = "",
+    onSpecificDateFilterChange: (String) -> Unit = {},
+    phoneNumberFilter: String = "",
+    onPhoneNumberFilterChange: (String) -> Unit = {},
     onAddTag: (Long, String) -> Unit = { _, _ -> },
     onRemoveTag: (Long, String) -> Unit = { _, _ -> },
     onSaveNotes: (Long, String) -> Unit = { _, _ -> },
@@ -143,6 +157,9 @@ fun RecordingsScreen(
     }
 
     var localSearchQuery by remember(searchQuery) { mutableStateOf(searchQuery) }
+    var localPhoneFilter by remember(phoneNumberFilter) { mutableStateOf(phoneNumberFilter) }
+    var localDateFilter by remember(specificDateFilter) { mutableStateOf(specificDateFilter) }
+    var showDatePicker by remember { mutableStateOf(false) }
     var showAdvancedFilters by rememberSaveable { mutableStateOf(true) }
     var tagTargetRecording by remember { mutableStateOf<CallRecordingEntity?>(null) }
     var mapTargetRecording by remember { mutableStateOf<CallRecordingEntity?>(null) }
@@ -150,6 +167,8 @@ fun RecordingsScreen(
     var newTagInput by remember { mutableStateOf("") }
 
     val activeQuery = localSearchQuery.trim()
+    val activePhoneFilter = localPhoneFilter.trim()
+    val activeDateIso = localDateFilter.trim()
     val filtered = remember(
         recordings,
         selectedFilter,
@@ -157,7 +176,9 @@ fun RecordingsScreen(
         selectedDateFilter,
         selectedSortOrder,
         activeQuery,
-        phoneSearchOnly
+        phoneSearchOnly,
+        activeDateIso,
+        activePhoneFilter
     ) {
         RecordingFilterEngine.filterAndSort(
             recordings = recordings,
@@ -166,7 +187,9 @@ fun RecordingsScreen(
             selectedDateFilter = selectedDateFilter,
             sortOrder = selectedSortOrder,
             searchQuery = activeQuery,
-            phoneNumberOnly = phoneSearchOnly
+            phoneNumberOnly = phoneSearchOnly,
+            specificDateIso = activeDateIso,
+            phoneNumberFilter = activePhoneFilter
         )
     }
 
@@ -174,6 +197,8 @@ fun RecordingsScreen(
         it.syncStatus == SyncStatus.PENDING.name || it.syncStatus == SyncStatus.FAILED.name
     }
     val hasActiveFilter = activeQuery.isNotEmpty() ||
+        activePhoneFilter.isNotEmpty() ||
+        activeDateIso.isNotEmpty() ||
         selectedFilter != RecordingFilter.ALL ||
         selectedMinDuration != MinDurationFilter.ALL ||
         selectedDateFilter != RecordingDateFilter.ALL ||
@@ -183,6 +208,10 @@ fun RecordingsScreen(
     val resetAllFilters = {
         localSearchQuery = ""
         onSearchQueryChange("")
+        localPhoneFilter = ""
+        onPhoneNumberFilterChange("")
+        localDateFilter = ""
+        onSpecificDateFilterChange("")
         onSelectFilter(RecordingFilter.ALL)
         onSelectMinDuration(MinDurationFilter.ALL)
         onSelectDateFilter(RecordingDateFilter.ALL)
@@ -355,6 +384,132 @@ fun RecordingsScreen(
                             .padding(horizontal = 16.dp)
                             .testTag("recordings_search_input")
                     )
+
+                    Spacer(modifier = Modifier.height(8.dp))
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        OutlinedTextField(
+                            value = localPhoneFilter,
+                            onValueChange = { next ->
+                                localPhoneFilter = next
+                                onPhoneNumberFilterChange(next)
+                            },
+                            placeholder = {
+                                Text(
+                                    text = strings.recPhoneFilterPlaceholder,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.Filled.Phone,
+                                    contentDescription = strings.recPhoneFilterPlaceholder,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            },
+                            trailingIcon = {
+                                if (localPhoneFilter.isNotEmpty()) {
+                                    IconButton(
+                                        onClick = {
+                                            localPhoneFilter = ""
+                                            onPhoneNumberFilterChange("")
+                                        },
+                                        modifier = Modifier
+                                            .size(48.dp)
+                                            .testTag("recordings_phone_filter_clear_button")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Filled.Close,
+                                            contentDescription = strings.recClearPhoneBtn
+                                        )
+                                    }
+                                }
+                            },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                            singleLine = true,
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .weight(1.15f)
+                                .testTag("recordings_phone_filter_input")
+                        )
+
+                        Surface(
+                            onClick = { showDatePicker = true },
+                            shape = RoundedCornerShape(14.dp),
+                            color = if (activeDateIso.isNotEmpty()) {
+                                MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f)
+                            } else {
+                                MaterialTheme.colorScheme.surface
+                            },
+                            border = BorderStroke(
+                                1.dp,
+                                if (activeDateIso.isNotEmpty()) {
+                                    MaterialTheme.colorScheme.secondary
+                                } else {
+                                    MaterialTheme.colorScheme.outline
+                                }
+                            ),
+                            modifier = Modifier
+                                .weight(0.95f)
+                                .height(56.dp)
+                                .testTag("recordings_date_filter_input")
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(start = 12.dp, end = if (activeDateIso.isNotEmpty()) 0.dp else 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.DateRange,
+                                    contentDescription = strings.recSpecificDatePlaceholder,
+                                    tint = if (activeDateIso.isNotEmpty()) {
+                                        MaterialTheme.colorScheme.secondary
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Text(
+                                    text = activeDateIso.ifEmpty { strings.recSpecificDatePlaceholder },
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = if (activeDateIso.isNotEmpty()) {
+                                        MaterialTheme.colorScheme.onSurface
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                if (activeDateIso.isNotEmpty()) {
+                                    IconButton(
+                                        onClick = {
+                                            localDateFilter = ""
+                                            onSpecificDateFilterChange("")
+                                        },
+                                        modifier = Modifier
+                                            .size(48.dp)
+                                            .testTag("recordings_date_filter_clear_button")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Filled.Close,
+                                            contentDescription = strings.recClearDateBtn,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
 
                     Spacer(modifier = Modifier.height(8.dp))
 
@@ -589,6 +744,54 @@ fun RecordingsScreen(
                                 }
                             }
                         }
+                    }
+                }
+            }
+
+            if (showDatePicker) {
+                item(key = "recordings_date_picker_anchor") {
+                    val datePickerState = rememberDatePickerState()
+                    DatePickerDialog(
+                        onDismissRequest = { showDatePicker = false },
+                        confirmButton = {
+                            TextButton(
+                                onClick = {
+                                    val selectedMillis = datePickerState.selectedDateMillis
+                                    if (selectedMillis != null) {
+                                        val cal = Calendar.getInstance(TimeZone.getTimeZone("UTC")).apply {
+                                            timeInMillis = selectedMillis
+                                        }
+                                        val iso = String.format(
+                                            Locale.US,
+                                            "%04d-%02d-%02d",
+                                            cal.get(Calendar.YEAR),
+                                            cal.get(Calendar.MONTH) + 1,
+                                            cal.get(Calendar.DAY_OF_MONTH)
+                                        )
+                                        localDateFilter = iso
+                                        onSpecificDateFilterChange(iso)
+                                        if (selectedDateFilter != RecordingDateFilter.ALL) {
+                                            onSelectDateFilter(RecordingDateFilter.ALL)
+                                        }
+                                    }
+                                    showDatePicker = false
+                                },
+                                modifier = Modifier.testTag("recordings_date_picker_confirm")
+                            ) {
+                                Text("OK")
+                            }
+                        },
+                        dismissButton = {
+                            TextButton(
+                                onClick = { showDatePicker = false },
+                                modifier = Modifier.testTag("recordings_date_picker_cancel")
+                            ) {
+                                Text("Cancel")
+                            }
+                        },
+                        modifier = Modifier.testTag("recordings_date_picker_dialog")
+                    ) {
+                        DatePicker(state = datePickerState)
                     }
                 }
             }

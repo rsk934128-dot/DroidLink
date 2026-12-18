@@ -81,6 +81,19 @@ object RecordingFilterEngine {
         }
     }
 
+    fun matchesSpecificDate(createdAtMs: Long, rawDateIso: String): Boolean {
+        val clean = rawDateIso.trim()
+        if (clean.isEmpty()) return true
+        val match = Regex("^(\\d{4})-(\\d{2})-(\\d{2})$").matchEntire(clean) ?: return true
+        val year = match.groupValues[1].toIntOrNull() ?: return true
+        val month = (match.groupValues[2].toIntOrNull() ?: return true) - 1
+        val day = match.groupValues[3].toIntOrNull() ?: return true
+        val cal = Calendar.getInstance().apply { timeInMillis = createdAtMs }
+        return cal.get(Calendar.YEAR) == year &&
+            cal.get(Calendar.MONTH) == month &&
+            cal.get(Calendar.DAY_OF_MONTH) == day
+    }
+
     fun filterAndSort(
         recordings: List<CallRecordingEntity>,
         selectedFilter: RecordingFilter = RecordingFilter.ALL,
@@ -89,6 +102,8 @@ object RecordingFilterEngine {
         sortOrder: RecordingSortOrder = RecordingSortOrder.DATE_DESC,
         searchQuery: String = "",
         phoneNumberOnly: Boolean = false,
+        specificDateIso: String = "",
+        phoneNumberFilter: String = "",
         nowMs: Long = System.currentTimeMillis()
     ): List<CallRecordingEntity> {
         val byMode = when (selectedFilter) {
@@ -101,10 +116,11 @@ object RecordingFilterEngine {
             RecordingFilter.SYNCED -> recordings.filter { it.syncStatus == SyncStatus.SYNCED.name }
         }
 
-        val byDate = if (selectedDateFilter == RecordingDateFilter.ALL) {
-            byMode
-        } else {
-            byMode.filter { matchesDateRange(it.createdAt, selectedDateFilter, nowMs) }
+        val cleanSpecificDate = specificDateIso.trim()
+        val byDate = when {
+            cleanSpecificDate.isNotEmpty() -> byMode.filter { matchesSpecificDate(it.createdAt, cleanSpecificDate) }
+            selectedDateFilter == RecordingDateFilter.ALL -> byMode
+            else -> byMode.filter { matchesDateRange(it.createdAt, selectedDateFilter, nowMs) }
         }
 
         val minMs = selectedMinDuration.minDurationMs
@@ -114,11 +130,18 @@ object RecordingFilterEngine {
             byDate
         }
 
-        val query = searchQuery.trim().lowercase(Locale.ROOT)
-        val byQuery = if (query.isEmpty()) {
+        val cleanPhoneFilter = phoneNumberFilter.trim()
+        val byPhone = if (cleanPhoneFilter.isEmpty()) {
             byDuration
         } else {
-            byDuration.filter { rec ->
+            byDuration.filter { rec -> phoneMatchScore(rec, cleanPhoneFilter) > 0 }
+        }
+
+        val query = searchQuery.trim().lowercase(Locale.ROOT)
+        val byQuery = if (query.isEmpty()) {
+            byPhone
+        } else {
+            byPhone.filter { rec ->
                 val phoneScore = phoneMatchScore(rec, query)
                 if (phoneNumberOnly) {
                     phoneScore > 0
@@ -133,6 +156,7 @@ object RecordingFilterEngine {
             }
         }
 
+        val phoneSortQuery = cleanPhoneFilter.ifEmpty { query }
         return when (sortOrder) {
             RecordingSortOrder.DATE_DESC -> byQuery.sortedWith(
                 compareByDescending<CallRecordingEntity> { it.createdAt }.thenByDescending { it.id }
@@ -148,7 +172,7 @@ object RecordingFilterEngine {
             )
             RecordingSortOrder.PHONE_MATCH -> byQuery.sortedWith(
                 compareByDescending<CallRecordingEntity> {
-                    if (query.isNotEmpty()) phoneMatchScore(it, query) else 0
+                    if (phoneSortQuery.isNotEmpty()) phoneMatchScore(it, phoneSortQuery) else 0
                 }.thenBy { rec ->
                     val primary = rec.phoneNumber.trim().ifBlank { rec.localPhoneNumber.trim() }
                     if (primary.isEmpty()) 1 else 0

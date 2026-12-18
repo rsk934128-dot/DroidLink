@@ -1614,4 +1614,83 @@ class ExampleRobolectricTest {
         com.example.service.WebPortalService.stop(app)
         mainShadow.idle()
     }
+
+    @Test
+    fun `call recordings exact date and dedicated phone number filters work across engine and web consoles`() {
+        val app = ApplicationProvider.getApplicationContext<DroidLinkApp>()
+        val cal1 = java.util.Calendar.getInstance().apply {
+            set(2026, java.util.Calendar.DECEMBER, 10, 14, 30, 0)
+            set(java.util.Calendar.MILLISECOND, 0)
+        }
+        val cal2 = java.util.Calendar.getInstance().apply {
+            set(2026, java.util.Calendar.DECEMBER, 15, 9, 15, 0)
+            set(java.util.Calendar.MILLISECOND, 0)
+        }
+        val r1 = com.example.data.model.CallRecordingEntity(
+            id = 101L,
+            title = "Call A",
+            phoneNumber = "+8801711223344",
+            callMode = com.example.data.model.CallMode.OFFLINE_GSM.name,
+            filePath = "/tmp/a.m4a",
+            fileSizeBytes = 1000L,
+            durationMs = 90_000L,
+            createdAt = cal1.timeInMillis,
+            syncStatus = com.example.data.model.SyncStatus.SYNCED.name
+        )
+        val r2 = com.example.data.model.CallRecordingEntity(
+            id = 102L,
+            title = "Call B",
+            phoneNumber = "+8801855667788",
+            callMode = com.example.data.model.CallMode.OFFLINE_GSM.name,
+            filePath = "/tmp/b.m4a",
+            fileSizeBytes = 1000L,
+            durationMs = 45_000L,
+            createdAt = cal2.timeInMillis,
+            syncStatus = com.example.data.model.SyncStatus.SYNCED.name
+        )
+        val r3 = com.example.data.model.CallRecordingEntity(
+            id = 103L,
+            title = "Call C",
+            phoneNumber = "01711223344",
+            callMode = com.example.data.model.CallMode.ONLINE_VOIP.name,
+            filePath = "/tmp/c.m4a",
+            fileSizeBytes = 1000L,
+            durationMs = 120_000L,
+            createdAt = cal2.timeInMillis + 60_000L,
+            syncStatus = com.example.data.model.SyncStatus.PENDING.name
+        )
+        val list = listOf(r1, r2, r3)
+
+        val byExactDate = com.example.ui.RecordingFilterEngine.filterAndSort(
+            recordings = list,
+            specificDateIso = "2026-12-15"
+        )
+        assertEquals(listOf(103L, 102L), byExactDate.map { it.id })
+
+        val byPhone = com.example.ui.RecordingFilterEngine.filterAndSort(
+            recordings = list,
+            phoneNumberFilter = "01711223344",
+            sortOrder = com.example.ui.RecordingSortOrder.PHONE_MATCH
+        )
+        assertEquals(listOf(103L, 101L), byPhone.map { it.id })
+
+        val byDateAndPhone = com.example.ui.RecordingFilterEngine.filterAndSort(
+            recordings = list,
+            specificDateIso = "2026-12-15",
+            phoneNumberFilter = "01711"
+        )
+        assertEquals(listOf(103L), byDateAndPhone.map { it.id })
+
+        val localHtml = app.assets.open("web_console.html").bufferedReader().use { it.readText() }
+        listOf("id=\"recPhoneFilter\"", "id=\"recSpecificDate\"", "matchesRecSpecificDate").forEach { token ->
+            assertTrue("Local web console missing filter token: $token", localHtml.contains(token))
+        }
+        val vercelRoot = listOf(File("vercel-web/public"), File("../vercel-web/public")).firstOrNull { it.exists() }
+        if (vercelRoot != null) {
+            val cloudHtml = File(vercelRoot, "index.html").readText()
+            listOf("id=\"recPhoneFilter\"", "id=\"recSpecificDate\"", "matchesRecSpecificDate").forEach { token ->
+                assertTrue("Vercel web console missing filter token: $token", cloudHtml.contains(token))
+            }
+        }
+    }
 }

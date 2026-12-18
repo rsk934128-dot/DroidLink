@@ -108,7 +108,9 @@ data class UiFeedback(
     val selectedDateFilter: RecordingDateFilter = RecordingDateFilter.ALL,
     val selectedSortOrder: RecordingSortOrder = RecordingSortOrder.DATE_DESC,
     val phoneSearchOnly: Boolean = false,
-    val recordingsSearchQuery: String = ""
+    val recordingsSearchQuery: String = "",
+    val specificDateFilter: String = "",
+    val phoneNumberFilter: String = ""
 )
 
 class AuthFlowException(message: String, val errorCode: String = "") : IllegalStateException(message)
@@ -1257,6 +1259,14 @@ class DroidLinkViewModel(application: Application) : AndroidViewModel(applicatio
         _feedback.update { it.copy(recordingsSearchQuery = query) }
     }
 
+    fun setSpecificDateFilter(dateIso: String) {
+        _feedback.update { it.copy(specificDateFilter = dateIso.trim()) }
+    }
+
+    fun setPhoneNumberFilter(phone: String) {
+        _feedback.update { it.copy(phoneNumberFilter = phone) }
+    }
+
     fun resetRecordingFilters() {
         _feedback.update {
             it.copy(
@@ -1265,7 +1275,9 @@ class DroidLinkViewModel(application: Application) : AndroidViewModel(applicatio
                 selectedDateFilter = RecordingDateFilter.ALL,
                 selectedSortOrder = RecordingSortOrder.DATE_DESC,
                 phoneSearchOnly = false,
-                recordingsSearchQuery = ""
+                recordingsSearchQuery = "",
+                specificDateFilter = "",
+                phoneNumberFilter = ""
             )
         }
     }

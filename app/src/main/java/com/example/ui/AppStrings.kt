@@ -345,6 +345,10 @@ interface LocalizedText {
     val recDate7Days: String
     val recDate30Days: String
     val recPhoneOnlyChip: String
+    val recPhoneFilterPlaceholder: String
+    val recSpecificDatePlaceholder: String
+    val recClearDateBtn: String
+    val recClearPhoneBtn: String
     val recAdvancedFiltersBtn: String
     val permNotifOffActiveNote: String
     val openOsNotifSettingsBtn: String
@@ -707,6 +711,10 @@ object AppStrings {
         override val recDate7Days = "গত ৭ দিন"
         override val recDate30Days = "গত ৩০ দিন"
         override val recPhoneOnlyChip = "শুধু ফোন নাম্বার মিল"
+        override val recPhoneFilterPlaceholder = "ফোন নাম্বার (যেমন 017...)"
+        override val recSpecificDatePlaceholder = "তারিখ নির্বাচন"
+        override val recClearDateBtn = "তারিখ মুছুন"
+        override val recClearPhoneBtn = "নাম্বার মুছুন"
         override val recAdvancedFiltersBtn = "সাজান ও ফিল্টার"
         override val permNotifOffActiveNote = "নোটিফিকেশন বন্ধ থাকলেও হোস্ট, কল রেকর্ড ও ওয়েব সিঙ্ক সবসময় চলবে (ঐচ্ছিক)"
         override val openOsNotifSettingsBtn = "অ্যান্ড্রয়েড নোটিফিকেশন সেটিংস"
@@ -1068,6 +1076,10 @@ object AppStrings {
         override val recDate7Days = "7 Days"
         override val recDate30Days = "30 Days"
         override val recPhoneOnlyChip = "Phone # Only"
+        override val recPhoneFilterPlaceholder = "Phone number (e.g. 017...)"
+        override val recSpecificDatePlaceholder = "Pick date"
+        override val recClearDateBtn = "Clear date"
+        override val recClearPhoneBtn = "Clear phone"
         override val recAdvancedFiltersBtn = "Sort & Filter"
         override val permNotifOffActiveNote = "Host, call recording & web sync keep running continuously even with notifications off (optional)"
         override val openOsNotifSettingsBtn = "System Notification Settings"

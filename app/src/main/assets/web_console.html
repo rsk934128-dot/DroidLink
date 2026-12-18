@@ -1526,12 +1526,20 @@
               <option value="duration_asc" data-i18n="recSortDurAsc">⏱️ ছোট আগে</option>
               <option value="phone_match" data-i18n="recSortPhoneMatch">📞 নাম্বার মিল</option>
             </select>
-            <select id="recDateFilter" class="filter-select" aria-label="Date range filter" onchange="renderRecordings()">
+            <select id="recDateFilter" class="filter-select" aria-label="Date range filter" onchange="onRecPresetDateChange()">
               <option value="all" data-i18n="recDateAll">🗓️ সব তারিখ</option>
               <option value="today" data-i18n="recDateToday">🗓️ আজ</option>
               <option value="7d" data-i18n="recDate7d">🗓️ গত ৭ দিন</option>
               <option value="30d" data-i18n="recDate30d">🗓️ গত ৩০ দিন</option>
             </select>
+            <div class="search-wrap" style="min-width:155px; max-width:210px; flex:0 1 180px;">
+              <input type="tel" id="recPhoneFilter" data-i18n-placeholder="recPhoneFilterPlaceholder" aria-label="Filter recordings by phone number" placeholder="📞 ফোন নাম্বার ফিল্টার..." oninput="onRecPhoneFilterInput()" />
+              <button type="button" id="recPhoneClearBtn" class="search-clear-btn" style="display:none;" aria-label="Clear phone filter" onclick="clearRecPhoneFilter()">✕</button>
+            </div>
+            <div style="display:inline-flex; align-items:center; gap:4px;">
+              <input type="date" id="recSpecificDate" class="filter-select" aria-label="Filter recordings by specific date" onchange="onRecSpecificDateChange()" />
+              <button type="button" id="recSpecificDateClearBtn" style="display:none; padding:6px 8px;" aria-label="Clear specific date" onclick="clearRecSpecificDate()">✕</button>
+            </div>
             <label class="switch-pill" for="recPhoneOnlyChk" title="Match phone numbers only">
               <span class="switch-control">
                 <input id="recPhoneOnlyChk" type="checkbox" onchange="renderRecordings()" />
@@ -2353,6 +2361,7 @@
         recDate7d: '🗓️ গত ৭ দিন',
         recDate30d: '🗓️ গত ৩০ দিন',
         recPhoneOnlyLbl: '📞 শুধু নাম্বার',
+        recPhoneFilterPlaceholder: '📞 ফোন নাম্বার ফিল্টার...',
         mobileQuickProgramsTitle: 'প্রোগ্রামসমূহ (ট্যাপ করে খুলুন)',
         mpPair: 'কানেক্ট',
         mpScreen: 'স্ক্রিন',
@@ -2575,6 +2584,7 @@
         recDate7d: '🗓️ Last 7 Days',
         recDate30d: '🗓️ Last 30 Days',
         recPhoneOnlyLbl: '📞 Phone # Only',
+        recPhoneFilterPlaceholder: '📞 Phone number filter...',
         mobileQuickProgramsTitle: 'Programs (Tap to Open)',
         mpPair: 'Connect',
         mpScreen: 'Screen',
@@ -5006,6 +5016,65 @@
       return true;
     }
 
+    function matchesRecSpecificDate(tsMs, isoDate) {
+      const clean = String(isoDate || '').trim();
+      if (!clean) return true;
+      if (!Number.isFinite(tsMs) || tsMs <= 0) return false;
+      const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(clean);
+      if (!m) return true;
+      const d = new Date(tsMs);
+      if (Number.isNaN(d.getTime())) return false;
+      return d.getFullYear() === Number(m[1]) &&
+        (d.getMonth() + 1) === Number(m[2]) &&
+        d.getDate() === Number(m[3]);
+    }
+
+    function onRecPhoneFilterInput() {
+      const el = document.getElementById('recPhoneFilter');
+      const clr = document.getElementById('recPhoneClearBtn');
+      if (clr) clr.style.display = (el && el.value.trim().length > 0) ? 'inline-flex' : 'none';
+      renderRecordings();
+    }
+
+    function clearRecPhoneFilter() {
+      const el = document.getElementById('recPhoneFilter');
+      const clr = document.getElementById('recPhoneClearBtn');
+      if (el) el.value = '';
+      if (clr) clr.style.display = 'none';
+      renderRecordings();
+    }
+
+    function onRecSpecificDateChange() {
+      const el = document.getElementById('recSpecificDate');
+      const clr = document.getElementById('recSpecificDateClearBtn');
+      const hasVal = Boolean(el && el.value);
+      if (clr) clr.style.display = hasVal ? 'inline-flex' : 'none';
+      if (hasVal) {
+        const preset = document.getElementById('recDateFilter');
+        if (preset && preset.value !== 'all') preset.value = 'all';
+      }
+      renderRecordings();
+    }
+
+    function clearRecSpecificDate() {
+      const el = document.getElementById('recSpecificDate');
+      const clr = document.getElementById('recSpecificDateClearBtn');
+      if (el) el.value = '';
+      if (clr) clr.style.display = 'none';
+      renderRecordings();
+    }
+
+    function onRecPresetDateChange() {
+      const preset = document.getElementById('recDateFilter');
+      if (preset && preset.value !== 'all') {
+        const el = document.getElementById('recSpecificDate');
+        const clr = document.getElementById('recSpecificDateClearBtn');
+        if (el) el.value = '';
+        if (clr) clr.style.display = 'none';
+      }
+      renderRecordings();
+    }
+
     function getRecTimestampMs(item) {
       const raw = Number(item?.createdAt || item?.capturedAtLocationMs || 0);
       return Number.isFinite(raw) ? raw : 0;
@@ -5058,6 +5127,10 @@
       const sortSel = document.getElementById('recSortOrder');
       const dateSel = document.getElementById('recDateFilter');
       const phoneChk = document.getElementById('recPhoneOnlyChk');
+      const phoneInput = document.getElementById('recPhoneFilter');
+      const phoneClr = document.getElementById('recPhoneClearBtn');
+      const specDate = document.getElementById('recSpecificDate');
+      const specDateClr = document.getElementById('recSpecificDateClearBtn');
       if (searchEl) searchEl.value = '';
       if (clearBtn) clearBtn.style.display = 'none';
       if (durSel) durSel.value = '0';
@@ -5066,6 +5139,10 @@
       if (sortSel) sortSel.value = 'date_desc';
       if (dateSel) dateSel.value = 'all';
       if (phoneChk) phoneChk.checked = false;
+      if (phoneInput) phoneInput.value = '';
+      if (phoneClr) phoneClr.style.display = 'none';
+      if (specDate) specDate.value = '';
+      if (specDateClr) specDateClr.style.display = 'none';
       selectedRecTag = '';
       renderRecordings();
     }
@@ -5528,6 +5605,9 @@
     function getFilteredRecordings() {
       const q = (document.getElementById('recSearch')?.value || '').trim().toLowerCase();
       const qDigits = normalizeRecDigits(q);
+      const phoneFilter = (document.getElementById('recPhoneFilter')?.value || '').trim().toLowerCase();
+      const pfDigits = normalizeRecDigits(phoneFilter);
+      const specificDate = (document.getElementById('recSpecificDate')?.value || '').trim();
       const clearBtn = document.getElementById('recSearchClearBtn');
       if (clearBtn) {
         clearBtn.style.display = q.length > 0 ? 'inline-flex' : 'none';
@@ -5540,6 +5620,9 @@
       const filteredRaw = allRecordings.filter(item => {
         const itemTags = Array.isArray(item.tags) ? item.tags : [];
         const locStr = String(item.locationLabel || '').toLowerCase();
+        if (phoneFilter && getRecPhoneMatchScore(item, phoneFilter, pfDigits) <= 0) {
+          return false;
+        }
         const phoneScore = getRecPhoneMatchScore(item, q, qDigits);
         const matchesQuery = !q || (phoneOnly
           ? phoneScore > 0
@@ -5550,7 +5633,11 @@
             (item.notes || '').toLowerCase().includes(q) ||
             itemTags.some(tag => String(tag).toLowerCase().includes(q))));
         if (!matchesQuery) return false;
-        if (!matchesRecDateRange(getRecTimestampMs(item), dateFilter)) return false;
+        if (specificDate) {
+          if (!matchesRecSpecificDate(getRecTimestampMs(item), specificDate)) return false;
+        } else if (!matchesRecDateRange(getRecTimestampMs(item), dateFilter)) {
+          return false;
+        }
         if (tagFilterLower && !itemTags.some(tag => String(tag).toLowerCase() === tagFilterLower)) {
           return false;
         }
@@ -5560,10 +5647,12 @@
         }
         return true;
       });
-      const filtered = sortRecordingsList(filteredRaw, sortOrder, q, qDigits);
+      const sortQ = phoneFilter || q;
+      const sortDigits = phoneFilter ? pfDigits : qDigits;
+      const filtered = sortRecordingsList(filteredRaw, sortOrder, sortQ, sortDigits);
       return {
         filtered,
-        hasActiveFilter: Boolean(q || minSec > 0 || tagFilterLower || dateFilter !== 'all' || sortOrder !== 'date_desc' || phoneOnly)
+        hasActiveFilter: Boolean(q || phoneFilter || specificDate || minSec > 0 || tagFilterLower || dateFilter !== 'all' || sortOrder !== 'date_desc' || phoneOnly)
       };
     }
 
