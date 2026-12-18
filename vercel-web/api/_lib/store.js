@@ -3,8 +3,21 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 
-const KV_URL = process.env.KV_REST_API_URL || process.env.UPSTASH_REDIS_REST_URL || '';
-const KV_TOKEN = process.env.KV_REST_API_TOKEN || process.env.UPSTASH_REDIS_REST_TOKEN || '';
+function getKvUrl() {
+  return String(
+    process.env.KV_REST_API_URL ||
+    process.env.UPSTASH_REDIS_REST_URL ||
+    ''
+  ).trim().replace(/\/+$/, '');
+}
+
+function getKvToken() {
+  return String(
+    process.env.KV_REST_API_TOKEN ||
+    process.env.UPSTASH_REDIS_REST_TOKEN ||
+    ''
+  ).trim();
+}
 
 const ONLINE_WINDOW_MS = Math.max(
   35000,
@@ -108,7 +121,7 @@ function getSessionSecret() {
   const projectSeed =
     process.env.VERCEL_PROJECT_ID ||
     process.env.VERCEL_PROJECT_PRODUCTION_URL ||
-    process.env.KV_REST_API_URL ||
+    getKvUrl() ||
     process.env.GOOGLE_CLIENT_SECRET ||
     process.env.GOOGLE_CLIENT_ID;
   if (projectSeed && String(projectSeed).trim()) {
@@ -121,7 +134,7 @@ function getSessionSecret() {
 }
 
 function isKvEnabled() {
-  return Boolean(KV_URL && KV_TOKEN);
+  return Boolean(getKvUrl() && getKvToken());
 }
 
 function getStorageMode() {
@@ -129,10 +142,12 @@ function getStorageMode() {
 }
 
 async function kvCmd(args) {
-  const res = await fetch(KV_URL, {
+  const url = getKvUrl();
+  const token = getKvToken();
+  const res = await fetch(url, {
     method: 'POST',
     headers: {
-      Authorization: `Bearer ${KV_TOKEN}`,
+      Authorization: `Bearer ${token}`,
       'Content-Type': 'application/json'
     },
     body: JSON.stringify(args)
@@ -142,6 +157,24 @@ async function kvCmd(args) {
   }
   const data = await res.json();
   return data.result;
+}
+
+async function kvPipeline(commands) {
+  const url = getKvUrl();
+  const token = getKvToken();
+  const res = await fetch(`${url}/pipeline`, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${token}`,
+      'Content-Type': 'application/json'
+    },
+    body: JSON.stringify(commands)
+  });
+  if (!res.ok) {
+    throw new Error(`KV pipeline error ${res.status}`);
+  }
+  const results = await res.json();
+  return Array.isArray(results) ? results : [];
 }
 
 async function getJson(key) {
@@ -199,9 +232,12 @@ async function deleteJson(key) {
 
 async function pushQueue(key, item, ttlSeconds = 120, maxItems = 120) {
   if (isKvEnabled()) {
-    await kvCmd(['RPUSH', key, JSON.stringify(item)]);
-    await kvCmd(['LTRIM', key, String(-Math.max(20, maxItems)), '-1']);
-    await kvCmd(['EXPIRE', key, String(ttlSeconds)]);
+    const keep = String(-Math.max(20, maxItems));
+    await kvPipeline([
+      ['RPUSH', key, JSON.stringify(item)],
+      ['LTRIM', key, keep, '-1'],
+      ['EXPIRE', key, String(ttlSeconds)]
+    ]);
     return;
   }
   const list = (await getJson(key)) || [];
@@ -211,10 +247,14 @@ async function pushQueue(key, item, ttlSeconds = 120, maxItems = 120) {
 
 async function drainQueue(key) {
   if (isKvEnabled()) {
+    const results = await kvPipeline([
+      ['LRANGE', key, '0', '-1'],
+      ['DEL', key]
+    ]);
+    const rawList = results[0] && Array.isArray(results[0].result) ? results[0].result : [];
     const items = [];
-    for (let i = 0; i < 120; i++) {
-      const raw = await kvCmd(['LPOP', key]);
-      if (!raw) break;
+    for (const raw of rawList) {
+      if (!raw) continue;
       try {
         items.push(typeof raw === 'string' ? JSON.parse(raw) : raw);
       } catch {}

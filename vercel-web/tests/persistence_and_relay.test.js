@@ -38,6 +38,8 @@ function setupTempEnv() {
   process.env.SESSION_SECRET = '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef';
   delete process.env.KV_REST_API_URL;
   delete process.env.KV_REST_API_TOKEN;
+  delete process.env.UPSTASH_REDIS_REST_URL;
+  delete process.env.UPSTASH_REDIS_REST_TOKEN;
   delete process.env.TURN_URLS;
   delete process.env.TURN_USERNAME;
   delete process.env.TURN_CREDENTIAL;
@@ -920,4 +922,70 @@ test('status auto-switches away from stale offline deviceId to online device unl
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('Upstash Redis env vars switch storageMode to vercel-kv and pipeline queues in one request', async () => {
+  const { dir } = setupTempEnv();
+  const prevFetch = globalThis.fetch;
+  const calls = [];
+  const fakeLists = new Map();
+  try {
+    process.env.UPSTASH_REDIS_REST_URL = 'https://demo-upstash.upstash.io/';
+    process.env.UPSTASH_REDIS_REST_TOKEN = 'demo-token-xyz';
+    globalThis.fetch = async (url, init) => {
+      calls.push({ url, auth: init?.headers?.Authorization, body: JSON.parse(init?.body || '[]') });
+      if (String(url).endsWith('/pipeline')) {
+        const cmds = JSON.parse(init.body);
+        const out = cmds.map((cmd) => {
+          const op = cmd[0];
+          const key = cmd[1];
+          if (op === 'RPUSH') {
+            const arr = fakeLists.get(key) || [];
+            arr.push(cmd[2]);
+            fakeLists.set(key, arr);
+            return { result: arr.length };
+          }
+          if (op === 'LTRIM') {
+            const arr = fakeLists.get(key) || [];
+            const start = Number(cmd[2]);
+            fakeLists.set(key, arr.slice(start));
+            return { result: 'OK' };
+          }
+          if (op === 'EXPIRE') {
+            return { result: 1 };
+          }
+          if (op === 'LRANGE') {
+            return { result: (fakeLists.get(key) || []).slice() };
+          }
+          if (op === 'DEL') {
+            fakeLists.delete(key);
+            return { result: 1 };
+          }
+          return { result: null };
+        });
+        return { ok: true, status: 200, json: async () => out };
+      }
+      return { ok: true, status: 200, json: async () => ({ result: 'OK' }) };
+    };
+
+    const store = require('../api/_lib/store');
+    assert.equal(store.isKvEnabled(), true);
+    assert.equal(store.getStorageMode(), 'vercel-kv');
+
+    await store.pushQueue('cmd:u@gmail.com:d1', { type: 'ping', n: 1 }, 90, 60);
+    await store.pushQueue('cmd:u@gmail.com:d1', { type: 'ping', n: 2 }, 90, 60);
+    const drained = await store.drainQueue('cmd:u@gmail.com:d1');
+    assert.equal(drained.length, 2);
+    assert.equal(drained[0].n, 1);
+    assert.equal(drained[1].n, 2);
+    assert.equal(calls.length, 3);
+    assert.ok(calls.every((c) => c.url === 'https://demo-upstash.upstash.io/pipeline'));
+    assert.ok(calls.every((c) => c.auth === 'Bearer demo-token-xyz'));
+  } finally {
+    globalThis.fetch = prevFetch;
+    delete process.env.UPSTASH_REDIS_REST_URL;
+    delete process.env.UPSTASH_REDIS_REST_TOKEN;
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 

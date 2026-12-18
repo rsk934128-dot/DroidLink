@@ -2140,6 +2140,7 @@
         </div>
         <button type="submit" class="primary" id="authSubmitBtn" data-i18n="authBtnLogin">লগইন করুন</button>
       </form>
+      <button type="button" id="authInstallAppBtn" class="cyan-btn" style="width:100%;" onclick="installPwaApp()" data-i18n="btnInstallAppFull">📲 মোবাইল ও পিসিতে অ্যাপ ইনস্টল</button>
     </div>
   </div>
 
@@ -2183,7 +2184,7 @@
   </div>
 
   <!-- Install on Mobile & Computer Guide Modal -->
-  <div id="installGuideModal" class="auth-overlay" role="dialog" aria-modal="true" aria-labelledby="installGuideTitle" onclick="if (event.target === this) closeInstallGuideModal()">
+  <div id="installGuideModal" class="auth-overlay" style="z-index:58;" role="dialog" aria-modal="true" aria-labelledby="installGuideTitle" onclick="if (event.target === this) closeInstallGuideModal()">
     <div class="auth-card" style="max-width:470px; gap:14px;">
       <div style="display:flex; align-items:center; justify-content:space-between; gap:10px;">
         <div style="display:flex; align-items:center; gap:10px;">
@@ -2200,8 +2201,19 @@
         <button type="button" class="auth-tab active" id="installTabMobile" onclick="setInstallGuideTab('mobile')" data-i18n="installTabMobile">📱 মোবাইল (Android / iPhone)</button>
       </div>
       <div id="installGuideBody" style="background:var(--card); border:1px solid var(--border); border-radius:12px; padding:12px 14px; font-size:0.86rem; line-height:1.58; color:var(--text); white-space:pre-line;"></div>
+      <div id="installQrWrap" style="display:none; background:var(--card); border:1px solid var(--border); border-radius:12px; padding:10px 12px; align-items:center; gap:12px;">
+        <img id="installQrImg" alt="Scan to open DroidLink on mobile" style="width:88px; height:88px; border-radius:8px; background:#fff; padding:4px; flex-shrink:0;" />
+        <div style="min-width:0; flex:1;">
+          <div style="font-size:0.84rem; font-weight:700; color:var(--emerald);" data-i18n="installQrTitle">📷 ফোনের ক্যামেরায় স্ক্যান করুন</div>
+          <div id="installQrHint" class="card-sub" style="margin-top:2px;" data-i18n="installQrHint">পিসি থেকে সরাসরি মোবাইলে লিংক খুলে ইনস্টল করুন</div>
+          <div id="installQrUrl" style="font-family:monospace; font-size:0.74rem; color:var(--muted); margin-top:4px; word-break:break-all;"></div>
+        </div>
+      </div>
       <div class="btn-row" style="justify-content:space-between; align-items:center; gap:8px;">
-        <button type="button" class="cyan-btn" onclick="copyInstallAppUrl()" data-i18n="installCopyUrl">📋 অ্যাপ লিংক কপি</button>
+        <div style="display:flex; gap:8px; flex-wrap:wrap;">
+          <button type="button" class="cyan-btn" onclick="copyInstallAppUrl()" data-i18n="installCopyUrl">📋 অ্যাপ লিংক কপি</button>
+          <button type="button" id="installShareBtn" style="display:none;" onclick="shareInstallAppUrl()" data-i18n="installShareBtn">🔗 শেয়ার</button>
+        </div>
         <div style="display:flex; gap:8px; flex-wrap:wrap;">
           <button type="button" id="modalDirectInstallBtn" class="primary" style="display:none;" onclick="triggerDeferredInstallPrompt()" data-i18n="installNowBtn">⬇️ এখনই ইনস্টল</button>
           <button type="button" class="primary" onclick="closeInstallGuideModal()" data-i18n="installModalOk">বুঝেছি</button>
@@ -2306,6 +2318,9 @@
         installTabDesktop: '🖥️ কম্পিউটার (PC / Mac)',
         installTabMobile: '📱 মোবাইল (Android / iPhone)',
         installCopyUrl: '📋 অ্যাপ লিংক কপি',
+        installShareBtn: '🔗 শেয়ার',
+        installQrTitle: '📷 ফোনের ক্যামেরায় স্ক্যান করুন',
+        installQrHint: 'পিসি থেকে সরাসরি মোবাইলে লিংক খুলে ইনস্টল করুন',
         installNowBtn: '⬇️ এখনই ইনস্টল',
         installModalOk: 'বুঝেছি',
         admTitle: 'ড্রয়েডলিংক এডমিন প্যানেল ও আন-ইনস্টল সুরক্ষা',
@@ -2555,6 +2570,9 @@
         installTabDesktop: '🖥️ Computer (PC / Mac)',
         installTabMobile: '📱 Mobile (Android / iPhone)',
         installCopyUrl: '📋 Copy App Link',
+        installShareBtn: '🔗 Share',
+        installQrTitle: '📷 Scan with Phone Camera',
+        installQrHint: 'Open this link on your phone to install DroidLink',
         installNowBtn: '⬇️ Install Now',
         installModalOk: 'Got it',
         admTitle: 'DroidLink Admin Panel & Uninstall Guard',
@@ -7479,7 +7497,7 @@
 
     function updateInstallButtonsState() {
       const installed = isAppInstalledMode();
-      ['pwaInstallBtn', 'sidebarInstallAppBtn', 'heroInstallAppBtn'].forEach((id) => {
+      ['pwaInstallBtn', 'sidebarInstallAppBtn', 'heroInstallAppBtn', 'authInstallAppBtn'].forEach((id) => {
         const el = document.getElementById(id);
         if (el) el.style.display = installed ? 'none' : '';
       });
@@ -7487,6 +7505,30 @@
       if (modalDirect) {
         modalDirect.style.display = (!installed && deferredInstallPrompt) ? '' : 'none';
       }
+      const shareBtn = document.getElementById('installShareBtn');
+      if (shareBtn) {
+        shareBtn.style.display = (typeof navigator.share === 'function') ? '' : 'none';
+      }
+    }
+
+    function renderInstallGuideQr() {
+      const wrap = document.getElementById('installQrWrap');
+      const img = document.getElementById('installQrImg');
+      const urlEl = document.getElementById('installQrUrl');
+      if (!wrap || !img) return;
+      const appUrl = window.location.origin + '/';
+      if (urlEl) urlEl.textContent = appUrl;
+      if (typeof qrcode === 'function') {
+        try {
+          const qr = qrcode(0, 'M');
+          qr.addData(appUrl);
+          qr.make();
+          img.src = qr.createDataURL(4, 2);
+          wrap.style.display = 'flex';
+          return;
+        } catch (_e) {}
+      }
+      wrap.style.display = 'none';
     }
 
     function renderInstallGuideContent() {
@@ -7555,6 +7597,7 @@
       if (!modal) return;
       activeInstallGuideTab = /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent || '') ? 'mobile' : 'desktop';
       renderInstallGuideContent();
+      renderInstallGuideQr();
       updateInstallButtonsState();
       modal.classList.add('visible');
     }
@@ -7572,6 +7615,19 @@
       } catch (_e) {
         showToast(url);
       }
+    }
+
+    async function shareInstallAppUrl() {
+      const url = window.location.origin + '/';
+      if (typeof navigator.share === 'function') {
+        try {
+          await navigator.share({ title: 'DroidLink', text: 'DroidLink Cloud Console', url });
+          return;
+        } catch (_e) {
+          return;
+        }
+      }
+      await copyInstallAppUrl();
     }
 
     async function triggerDeferredInstallPrompt() {
