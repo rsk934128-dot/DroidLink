@@ -1533,6 +1533,7 @@ class ExampleRobolectricTest {
             "function detectPeerIcePath(",
             "function isLocalPeerNegotiating(",
             "function onWebRtcPillClick(",
+            "lastPongAt",
             "WebRTC: Connecting...",
             "pc.oniceconnectionstatechange"
         ).forEach { token ->
@@ -1553,6 +1554,9 @@ class ExampleRobolectricTest {
                 "webrtc_ice_batch",
                 "webrtc_error",
                 "entry.offerId",
+                "function isControlP2pAlive(",
+                "Host Online (P2P)",
+                "lastPongAt",
                 "WebRTC: Connecting...",
                 "WebRTC: Needs TURN",
                 "function onWebRtcPillClick(",

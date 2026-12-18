@@ -2,11 +2,15 @@ package com.example.webrtc
 
 import android.Manifest
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.media.Image
+import android.os.BatteryManager
 import android.os.Build
 import androidx.core.content.ContextCompat
 import android.util.Log
+import com.example.data.remote.VercelRelayClient
 import com.example.service.RemoteControlAccessibilityService
 import com.example.service.RemoteSessionWatchdog
 import com.example.service.ServiceStateBus
@@ -262,6 +266,9 @@ class WebRtcHostManager(private val context: Context) {
 
     @Volatile
     private var cloudForceTurnRelay: Boolean = false
+
+    @Volatile
+    private var lastRelayWakeMs: Long = 0L
 
     fun updateExternalIceServers(iceServersJson: JSONArray?) {
         val parsed = WebRtcCapabilityHelper.parseIceServerSpecsJson(iceServersJson)
@@ -654,7 +661,10 @@ class WebRtcHostManager(private val context: Context) {
                         if (open) {
                             sendDataChannelJson(
                                 dc,
-                                JSONObject().put("type", "ready").put("channel", channel)
+                                JSONObject()
+                                    .put("type", "ready")
+                                    .put("channel", channel)
+                                    .put("telemetry", buildP2pTelemetryJson())
                             )
                         }
                     }
@@ -1026,7 +1036,19 @@ class WebRtcHostManager(private val context: Context) {
                 if (rtt >= 0L) {
                     ServiceStateBus.updateWebRtcRtt(rtt)
                 }
-                sendDataChannelJson(dc, JSONObject().put("type", "pong").put("ts", clientTs))
+                val st = ServiceStateBus.state.value
+                val nowMs = System.currentTimeMillis()
+                if (!st.vercelConnected && st.vercelRelayHost?.startsWith("http") == true && nowMs - lastRelayWakeMs >= 10_000L) {
+                    lastRelayWakeMs = nowMs
+                    VercelRelayClient.wakeActiveRelay()
+                }
+                sendDataChannelJson(
+                    dc,
+                    JSONObject()
+                        .put("type", "pong")
+                        .put("ts", clientTs)
+                        .put("telemetry", buildP2pTelemetryJson())
+                )
             }
             "tap" -> {
                 val service = RemoteControlAccessibilityService.instance
@@ -1091,6 +1113,53 @@ class WebRtcHostManager(private val context: Context) {
                     )
                 }
             }
+        }
+    }
+
+    private fun readBatteryPctAndCharging(): Pair<Int, Boolean> {
+        val intent = runCatching {
+            appContext.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+        }.getOrNull() ?: return 0 to false
+        val level = intent.getIntExtra(BatteryManager.EXTRA_LEVEL, -1)
+        val scale = intent.getIntExtra(BatteryManager.EXTRA_SCALE, -1)
+        val status = intent.getIntExtra(BatteryManager.EXTRA_STATUS, -1)
+        val pct = if (level >= 0 && scale > 0) ((level * 100f) / scale).toInt().coerceIn(0, 100) else 0
+        val charging = status == BatteryManager.BATTERY_STATUS_CHARGING ||
+            status == BatteryManager.BATTERY_STATUS_FULL
+        return pct to charging
+    }
+
+    private fun buildP2pTelemetryJson(): JSONObject {
+        val st = ServiceStateBus.state.value
+        val (batPct, isCharging) = readBatteryPctAndCharging()
+        val a11yReady = st.isAccessibilityEnabled || RemoteControlAccessibilityService.isServiceBound()
+        return JSONObject().apply {
+            put("deviceModel", "${Build.MANUFACTURER} ${Build.MODEL}")
+            put("androidVersion", "Android ${Build.VERSION.RELEASE}")
+            put("batteryPercent", batPct)
+            put("isCharging", isCharging)
+            put("networkTransport", st.networkTransport)
+            put("screenMonitoring", st.isScreenMonitoring)
+            put("screenWidth", st.screenWidth)
+            put("screenHeight", st.screenHeight)
+            put("cameraStreaming", st.isCameraStreaming)
+            put("cameraLens", if (st.cameraLensFacing == 0) "FRONT" else "BACK")
+            put("micActive", st.isMicExchangeActive)
+            put("micMuted", st.isMicMuted)
+            put("speakerphoneOn", st.isSpeakerphoneOn)
+            put("accessibilityReady", a11yReady)
+            put("remoteControlEnabled", st.isRemoteControlEnabled)
+            put("callRecording", st.isCallRecording)
+            put("masterVolumePercent", st.masterVolumePercent)
+            put("mediaVolumePercent", st.mediaVolumePercent)
+            put("notificationVolumePercent", st.notificationVolumePercent)
+            put("webrtcControlConnected", st.webrtcControlConnected)
+            put("webrtcScreenConnected", st.webrtcScreenConnected)
+            put("webrtcCameraConnected", st.webrtcCameraConnected)
+            put("webrtcMicConnected", st.webrtcMicConnected)
+            put("webrtcIcePath", st.webrtcIcePath)
+            put("hideMobileNotifications", st.hideMobileNotifications)
+            put("lastWebEvent", st.lastWebEvent ?: "")
         }
     }
 

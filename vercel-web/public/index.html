@@ -2749,6 +2749,9 @@
     let knownDevices = [];
 
     let lastHostOnline = false;
+    let lastKnownDevice = null;
+    let lastP2pTelemetry = null;
+    let lastCloudStorageMode = '';
     let latestCloudIceServers = null;
     let cloudForceTurnRelay = false;
     let cloudHasTurn = false;
@@ -2759,7 +2762,7 @@
     let pollBurstUntil = 0;
     let pollBurstTimerId = null;
     const rtcPeers = {
-      control: { pc: null, dc: null, sessionId: null, offerId: '', connecting: false, offerStartedAt: 0, lastClosedAt: 0, retryCount: 0, lastError: '', pingTimer: null, disconnectTimer: null, localIceFlushTimer: null, icePath: '', pendingLocalIce: [], pendingRemoteIce: [] },
+      control: { pc: null, dc: null, sessionId: null, offerId: '', connecting: false, offerStartedAt: 0, openedAt: 0, lastPongAt: 0, lastClosedAt: 0, retryCount: 0, lastError: '', pingTimer: null, disconnectTimer: null, localIceFlushTimer: null, icePath: '', pendingLocalIce: [], pendingRemoteIce: [] },
       screen: { pc: null, sessionId: null, offerId: '', connecting: false, offerStartedAt: 0, lastClosedAt: 0, retryCount: 0, lastError: '', disconnectTimer: null, localIceFlushTimer: null, icePath: '', pendingLocalIce: [], pendingRemoteIce: [] },
       camera: { pc: null, sessionId: null, offerId: '', connecting: false, offerStartedAt: 0, lastClosedAt: 0, retryCount: 0, lastError: '', disconnectTimer: null, localIceFlushTimer: null, icePath: '', pendingLocalIce: [], pendingRemoteIce: [] },
       mic: { pc: null, sessionId: null, offerId: '', connecting: false, offerStartedAt: 0, lastClosedAt: 0, retryCount: 0, lastError: '', disconnectTimer: null, localIceFlushTimer: null, icePath: '', audioTransceiver: null, pendingLocalIce: [], pendingRemoteIce: [] }
@@ -3851,10 +3854,21 @@
       return 'Standby';
     }
 
+    function isControlP2pAlive() {
+      const entry = rtcPeers.control;
+      if (!entry || !entry.dc || entry.dc.readyState !== 'open') return false;
+      const now = Date.now();
+      if (entry.lastPongAt > 0) return (now - entry.lastPongAt) <= 10500;
+      return Boolean(entry.openedAt > 0 && (now - entry.openedAt) <= 6000);
+    }
+
     function isCloudPeerConnected(ch) {
       const entry = rtcPeers[ch];
       if (!entry) return false;
-      if (ch === 'control' && entry.dc && entry.dc.readyState === 'open') return true;
+      if (ch === 'control' && entry.dc && entry.dc.readyState === 'open') {
+        const ref = entry.lastPongAt || entry.openedAt || 0;
+        return ref === 0 || (Date.now() - ref <= 10500);
+      }
       const pc = entry.pc;
       if (!pc) return false;
       return pc.connectionState === 'connected' ||
@@ -4144,22 +4158,49 @@
             entry.connecting = false;
             entry.retryCount = 0;
             entry.lastError = '';
+            entry.openedAt = Date.now();
+            entry.lastPongAt = 0;
             if (entry.disconnectTimer) { clearTimeout(entry.disconnectTimer); entry.disconnectTimer = null; }
             detectPeerIcePath(pc, 'control');
             updateWebRtcPill();
-            if (entry.pingTimer) clearInterval(entry.pingTimer);
-            entry.pingTimer = setInterval(() => {
-              if (dc.readyState === 'open') {
-                dc.send(JSON.stringify({ type: 'ping', ts: performance.now(), rtt: lastRttMs ?? -1 }));
+            const sendPing = () => {
+              if (entry.pc !== pc || dc.readyState !== 'open') return;
+              const ref = entry.lastPongAt || entry.openedAt || 0;
+              if (ref > 0 && Date.now() - ref > 10500) {
+                closePeer('control');
+                return;
               }
-            }, 3000);
+              try {
+                dc.send(JSON.stringify({ type: 'ping', ts: performance.now(), rtt: lastRttMs ?? -1 }));
+              } catch (_e) {}
+            };
+            sendPing();
+            if (entry.pingTimer) clearInterval(entry.pingTimer);
+            entry.pingTimer = setInterval(sendPing, 3000);
           };
           dc.onmessage = (ev) => {
             try {
               const msg = JSON.parse(ev.data);
+              entry.lastPongAt = Date.now();
+              if (msg.telemetry && typeof msg.telemetry === 'object') {
+                lastP2pTelemetry = { ...(lastP2pTelemetry || {}), ...msg.telemetry, updatedAt: Date.now() };
+                if (typeof msg.telemetry.accessibilityReady === 'boolean') {
+                  lastAccessibilityReady = msg.telemetry.accessibilityReady;
+                }
+                if (typeof msg.telemetry.remoteControlEnabled === 'boolean') {
+                  lastRemoteControlEnabled = msg.telemetry.remoteControlEnabled;
+                }
+              }
               if (msg.type === 'pong' && typeof msg.ts === 'number') {
                 lastRttMs = Math.max(1, Math.round(performance.now() - msg.ts));
                 updateWebRtcPill();
+                if (!lastHostOnline) {
+                  promoteOnlineViaP2p();
+                } else if (lastP2pTelemetry) {
+                  evaluateLowBatteryAlert({ ...(lastKnownDevice || {}), ...lastP2pTelemetry });
+                }
+              } else if (msg.type === 'ready' && msg.telemetry && !lastHostOnline) {
+                promoteOnlineViaP2p();
               } else if (msg.type === 'error' && msg.error) {
                 showToast(msg.error);
               }
@@ -4315,6 +4356,8 @@
       entry.connecting = false;
       entry.offerStartedAt = 0;
       entry.offerId = '';
+      if ('openedAt' in entry) entry.openedAt = 0;
+      if ('lastPongAt' in entry) entry.lastPongAt = 0;
       entry.lastClosedAt = Date.now();
       entry.icePath = '';
       entry.pendingLocalIce = [];
@@ -4857,7 +4900,13 @@
         }
         syncTurnConfigUi(data);
 
-        knownDevices = data.devices || [];
+        const p2pAliveNow = isControlP2pAlive();
+        knownDevices = (data.devices || []).map((dev) => {
+          if (p2pAliveNow && (dev.deviceId === (selectedDeviceId || data.activeDeviceId))) {
+            return { ...dev, ...(lastP2pTelemetry || {}), online: true };
+          }
+          return dev;
+        });
         if (data.activeDeviceId) {
           selectedDeviceId = data.activeDeviceId;
         }
@@ -4867,7 +4916,7 @@
         renderFleet(knownDevices, selectedDeviceId);
         if (manual) {
           showToast(
-            data.online
+            (data.online || p2pAliveNow)
               ? (lang === 'bn' ? 'মোবাইল ডিভাইস অনলাইন ও সংযুক্ত!' : 'Mobile device is Online & Connected!')
               : (lang === 'bn' ? 'অপেক্ষা করছে: ফোনে Vercel URL ও PIN সেট করুন' : 'Waiting: set Vercel URL & PIN on phone')
           );
@@ -4881,9 +4930,12 @@
         const connLabel = document.getElementById('connLabel');
         const pairedBadge = document.getElementById('pairedBadge');
         const d = data.device;
+        if (data.storageMode) lastCloudStorageMode = data.storageMode;
+        const p2pAlive = isControlP2pAlive();
 
-        lastHostOnline = Boolean(data.online && d);
         if (data.online && d) {
+          lastHostOnline = true;
+          lastKnownDevice = d;
           if (typeof d.networkEpoch === 'number') {
             if (lastDeviceNetworkEpoch !== null && d.networkEpoch !== lastDeviceNetworkEpoch) {
               closeAllPeers();
@@ -5125,8 +5177,21 @@
           lastCallRecordingActive = nextRecActive;
           updateBatteryHistoryFromStatus(d.deviceId || data.activeDeviceId || selectedDeviceId || 'default', data.batteryHistory || d.batteryHistory, d);
           updateWebRtcPill();
+        } else if (p2pAlive) {
+          const p2pDev = {
+            ...(lastKnownDevice || d || {}),
+            ...(lastP2pTelemetry || {}),
+            deviceId: (lastKnownDevice?.deviceId || d?.deviceId || selectedDeviceId || 'p2p'),
+            online: true
+          };
+          lastHostOnline = true;
+          lastKnownDevice = p2pDev;
+          applyLiveP2pFallback(p2pDev, data);
         } else {
           lastHostOnline = false;
+          if (rtcPeers.control.pc || rtcPeers.screen.pc || rtcPeers.camera.pc || rtcPeers.mic.pc) {
+            closeAllPeers();
+          }
           connPill.className = 'pill';
           connLabel.textContent = 'Device Offline';
           pairedBadge.className = 'pill';
@@ -5150,6 +5215,99 @@
         if (timeoutId) clearTimeout(timeoutId);
         pollStatusInFlight = false;
       }
+    }
+
+    function promoteOnlineViaP2p() {
+      if (!isControlP2pAlive()) return;
+      const p2pDev = {
+        ...(lastKnownDevice || {}),
+        ...(lastP2pTelemetry || {}),
+        deviceId: (lastKnownDevice?.deviceId || selectedDeviceId || 'p2p'),
+        online: true
+      };
+      lastHostOnline = true;
+      lastKnownDevice = p2pDev;
+      applyLiveP2pFallback(p2pDev, null);
+    }
+
+    function applyLiveP2pFallback(p2pDev, statusData) {
+      const connPill = document.getElementById('connPill');
+      const connLabel = document.getElementById('connLabel');
+      const pairedBadge = document.getElementById('pairedBadge');
+      const devLabel = p2pDev.deviceName || p2pDev.deviceModel || 'Android Host';
+      if (connPill) connPill.className = 'pill live';
+      if (connLabel) connLabel.textContent = 'Host Online (P2P)';
+      if (pairedBadge) {
+        pairedBadge.className = 'pill live';
+        pairedBadge.textContent = `${devLabel} (Direct P2P)`;
+      }
+      const fleetBadge = document.getElementById('fleetCountBadge');
+      if (fleetBadge) {
+        const total = Math.max(1, knownDevices.length);
+        const liveCount = Math.max(1, knownDevices.filter(x => x.online).length);
+        fleetBadge.textContent = `${liveCount}/${total} Online`;
+        fleetBadge.className = 'pill live';
+      }
+      const sumEl = document.getElementById('deviceSummary');
+      if (sumEl) {
+        sumEl.textContent = `${devLabel} • ${p2pDev.deviceModel || 'Android'} • ${p2pDev.androidVersion || 'Live P2P'}`;
+      }
+      evaluateLowBatteryAlert(p2pDev);
+
+      const ctrlBadge = document.getElementById('controlBadge');
+      lastAccessibilityReady = p2pDev.accessibilityReady !== false;
+      lastRemoteControlEnabled = p2pDev.remoteControlEnabled !== false;
+      if (ctrlBadge) {
+        if (!lastAccessibilityReady) {
+          ctrlBadge.className = 'pill';
+          ctrlBadge.textContent = 'Accessibility: OFF';
+        } else if (!lastRemoteControlEnabled) {
+          ctrlBadge.className = 'pill';
+          ctrlBadge.textContent = 'Remote Control: OFF';
+        } else {
+          ctrlBadge.className = 'pill live';
+          ctrlBadge.textContent = 'WebRTC Touch: READY';
+        }
+      }
+
+      if (typeof p2pDev.masterVolumePercent === 'number' && Date.now() > micVolDragUntil) {
+        updateVolumeDisplay(p2pDev.masterVolumePercent, p2pDev.mediaVolumePercent, p2pDev.notificationVolumePercent);
+      }
+
+      const scrBadge = document.getElementById('screenStatusBadge');
+      const hasLiveScreen = Boolean(screenVideo && screenVideo.srcObject && (screenVideo.videoWidth || 0) > 0 && screenVideo.style.display === 'block');
+      if (scrBadge && p2pDev.screenMonitoring) {
+        scrBadge.className = 'pill live';
+        scrBadge.textContent = hasLiveScreen ? 'WebRTC LIVE' : 'Live Relay';
+      }
+      const camBadge = document.getElementById('camStatusBadge');
+      const hasLiveCam = Boolean(cameraVideo && cameraVideo.srcObject && (cameraVideo.videoWidth || 0) > 0 && cameraVideo.style.display === 'block');
+      if (camBadge && p2pDev.cameraStreaming) {
+        lastCamLensLabel = p2pDev.cameraLens || lastCamLensLabel || 'BACK';
+        camBadge.className = 'pill live';
+        camBadge.textContent = hasLiveCam ? `${lastCamLensLabel} • WebRTC HD` : `${lastCamLensLabel} • Live Relay`;
+      }
+      const micBadge = document.getElementById('micStatusBadge');
+      if (micBadge && p2pDev.micActive) {
+        micBadge.className = 'pill live';
+        micBadge.textContent = p2pDev.webrtcMicConnected ? 'WebRTC LIVE' : 'MIC ACTIVE';
+      }
+
+      const storageModeText = (statusData && statusData.storageMode) || lastCloudStorageMode || 'file-cache';
+      renderDiag([
+        ['Hosting Platform', 'Vercel Serverless + Direct P2P'],
+        ['Storage Mode', storageModeText === 'vercel-kv' ? 'vercel-kv (Persistent)' : `${storageModeText} (Ephemeral — HTTP heartbeat split, P2P active)`],
+        ['P2P Keepalive', `LIVE (${activeIcePath || 'Direct P2P'} • ${lastRttMs !== null ? `${lastRttMs} ms` : 'Active'})`],
+        ['Active Device', `${devLabel} (${p2pDev.deviceId || 'default'})`],
+        ['Network Transport', p2pDev.networkTransport || 'Unknown'],
+        ['Battery', `${p2pDev.batteryPercent ?? '--'}% ${p2pDev.isCharging ? '(Charging)' : ''}`],
+        ['Accessibility', lastAccessibilityReady ? 'ACTIVE' : 'DISABLED'],
+        ['DroidLink Remote Control', lastRemoteControlEnabled ? 'ON' : 'OFF'],
+        ['Remote Volume', `Media ${p2pDev.mediaVolumePercent ?? '--'}% • Notif ${p2pDev.notificationVolumePercent ?? '--'}%`],
+        ['WebRTC Latency', lastRttMs !== null ? `${lastRttMs} ms` : '--'],
+        ['Last Event', p2pDev.lastWebEvent || 'Live over WebRTC P2P']
+      ]);
+      updateWebRtcPill();
     }
 
     async function fetchCameraFallbackFrame() {

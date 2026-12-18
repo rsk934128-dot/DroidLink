@@ -2611,7 +2611,7 @@
     let activeIcePath = 'Standby';
     // WebRTC peer connections per channel: 'control' | 'screen' | 'camera' | 'mic'
     const rtcPeers = {
-      control: { pc: null, dc: null, sessionId: null, connecting: false, offerStartedAt: 0, retryCount: 0, iceTimer: null, pingTimer: null, disconnectTimer: null, localIceFlushTimer: null, icePath: '', pendingLocalIce: [] },
+      control: { pc: null, dc: null, sessionId: null, connecting: false, offerStartedAt: 0, openedAt: 0, lastPongAt: 0, retryCount: 0, iceTimer: null, pingTimer: null, disconnectTimer: null, localIceFlushTimer: null, icePath: '', pendingLocalIce: [] },
       screen: { pc: null, sessionId: null, connecting: false, offerStartedAt: 0, retryCount: 0, iceTimer: null, fallbackTimer: null, disconnectTimer: null, localIceFlushTimer: null, icePath: '', mjpegFallback: false, pendingLocalIce: [] },
       camera: { pc: null, sessionId: null, connecting: false, offerStartedAt: 0, retryCount: 0, iceTimer: null, fallbackTimer: null, disconnectTimer: null, localIceFlushTimer: null, icePath: '', mjpegFallback: false, pendingLocalIce: [] },
       mic: { pc: null, sessionId: null, connecting: false, offerStartedAt: 0, retryCount: 0, iceTimer: null, disconnectTimer: null, localIceFlushTimer: null, icePath: '', audioTransceiver: null, remoteStream: null, pendingLocalIce: [] }
@@ -3619,7 +3619,10 @@
     function isLocalPeerConnected(ch) {
       const entry = rtcPeers[ch];
       if (!entry) return false;
-      if (ch === 'control' && entry.dc && entry.dc.readyState === 'open') return true;
+      if (ch === 'control' && entry.dc && entry.dc.readyState === 'open') {
+        const ref = entry.lastPongAt || entry.openedAt || 0;
+        return ref === 0 || (Date.now() - ref <= 10500);
+      }
       const pc = entry.pc;
       if (!pc) return false;
       return pc.connectionState === 'connected' ||
@@ -3861,24 +3864,35 @@
           if (entry.pc !== pc) return;
           entry.connecting = false;
           entry.retryCount = 0;
+          entry.openedAt = Date.now();
+          entry.lastPongAt = 0;
           if (entry.disconnectTimer) { clearTimeout(entry.disconnectTimer); entry.disconnectTimer = null; }
           detectPeerIcePath(pc, 'control');
           updateWebRtcPill();
-          if (entry.pingTimer) clearInterval(entry.pingTimer);
-          entry.pingTimer = setInterval(() => {
-            if (dc.readyState === 'open') {
+          const sendPing = () => {
+            if (entry.pc !== pc || dc.readyState !== 'open') return;
+            const ref = entry.lastPongAt || entry.openedAt || 0;
+            if (ref > 0 && Date.now() - ref > 10500) {
+              closePeer('control', false);
+              return;
+            }
+            try {
               dc.send(JSON.stringify({
                 type: 'ping',
                 ts: performance.now(),
                 rtt: lastRttMs !== null ? lastRttMs : -1
               }));
-            }
-          }, 3000);
+            } catch (_e) {}
+          };
+          sendPing();
+          if (entry.pingTimer) clearInterval(entry.pingTimer);
+          entry.pingTimer = setInterval(sendPing, 3000);
         };
 
         dc.onmessage = (ev) => {
           try {
             const msg = JSON.parse(ev.data);
+            entry.lastPongAt = Date.now();
             if (msg.type === 'pong' && typeof msg.ts === 'number') {
               lastRttMs = Math.max(1, Math.round(performance.now() - msg.ts));
               updateWebRtcPill();
@@ -4056,6 +4070,8 @@
       if (!entry) return;
       entry.connecting = false;
       entry.offerStartedAt = 0;
+      if ('openedAt' in entry) entry.openedAt = 0;
+      if ('lastPongAt' in entry) entry.lastPongAt = 0;
       entry.icePath = '';
       entry.pendingLocalIce = [];
       if (entry.localIceFlushTimer) { clearTimeout(entry.localIceFlushTimer); entry.localIceFlushTimer = null; }
