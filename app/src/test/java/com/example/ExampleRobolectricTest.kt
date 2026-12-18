@@ -1530,7 +1530,11 @@ class ExampleRobolectricTest {
             "latestLocalIceServers",
             "function waitForInitialIceWarmup(",
             "function flushLocalIceBatch(",
-            "function detectPeerIcePath("
+            "function detectPeerIcePath(",
+            "function isLocalPeerNegotiating(",
+            "function onWebRtcPillClick(",
+            "WebRTC: Connecting...",
+            "pc.oniceconnectionstatechange"
         ).forEach { token ->
             assertTrue("Local console missing cross-network WebRTC token: $token", localHtml.contains(token))
         }
@@ -1547,6 +1551,12 @@ class ExampleRobolectricTest {
                 "function waitForInitialIceWarmup(",
                 "function flushLocalIceBatch(",
                 "webrtc_ice_batch",
+                "webrtc_error",
+                "entry.offerId",
+                "WebRTC: Connecting...",
+                "WebRTC: Needs TURN",
+                "function onWebRtcPillClick(",
+                "pc.oniceconnectionstatechange",
                 "function detectPeerIcePath("
             ).forEach { token ->
                 assertTrue("Vercel console missing cross-network WebRTC token: $token", cloudHtml.contains(token))

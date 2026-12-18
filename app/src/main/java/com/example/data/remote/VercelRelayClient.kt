@@ -669,6 +669,7 @@ class VercelRelayClient(
                 RemoteSessionWatchdog.onCloudViewerActivity()
                 markNegotiationActive()
                 val channel = cmd.optString("channel", "control")
+                val offerId = cmd.optString("offerId", "")
                 val sdp = cmd.optString("sdp", "")
                 val includeAudio = cmd.optBoolean("audio", false)
                 val iceServersJson = cmd.optJSONArray("iceServers")
@@ -676,16 +677,20 @@ class VercelRelayClient(
                     scope.launch {
                         runCatching {
                             val answer = webRtcHost.handleOffer(channel, sdp, includeAudio, iceServersJson)
+                            val answerPayload = JSONObject()
+                                .put("type", "webrtc_answer")
+                                .put("channel", channel)
+                                .put("sessionId", answer.sessionId)
+                                .put("sdp", answer.sdp)
+                                .apply {
+                                    if (offerId.isNotBlank()) put("offerId", offerId)
+                                }
                             postSignal(
                                 baseUrl,
                                 email,
                                 pin,
                                 deviceId,
-                                JSONObject()
-                                    .put("type", "webrtc_answer")
-                                    .put("channel", channel)
-                                    .put("sessionId", answer.sessionId)
-                                    .put("sdp", answer.sdp)
+                                answerPayload
                             )
                             repeat(45) { step ->
                                 if (step > 0) {
@@ -693,16 +698,20 @@ class VercelRelayClient(
                                 }
                                 val candidates = webRtcHost.drainLocalIceCandidates(answer.sessionId)
                                 if (candidates.length() > 0) {
+                                    val icePayload = JSONObject()
+                                        .put("type", "webrtc_ice_batch")
+                                        .put("channel", channel)
+                                        .put("sessionId", answer.sessionId)
+                                        .put("candidates", candidates)
+                                        .apply {
+                                            if (offerId.isNotBlank()) put("offerId", offerId)
+                                        }
                                     postSignal(
                                         baseUrl,
                                         email,
                                         pin,
                                         deviceId,
-                                        JSONObject()
-                                            .put("type", "webrtc_ice_batch")
-                                            .put("channel", channel)
-                                            .put("sessionId", answer.sessionId)
-                                            .put("candidates", candidates)
+                                        icePayload
                                     )
                                 }
                                 if (step >= 12 && !webRtcHost.hasActiveSessionFor(channel)) {
@@ -710,7 +719,18 @@ class VercelRelayClient(
                                 }
                             }
                         }.onFailure { err ->
-                            ServiceStateBus.setLastWebEvent("WebRTC $channel error: ${err.localizedMessage ?: "failed"}")
+                            val msg = err.localizedMessage ?: "failed"
+                            ServiceStateBus.setLastWebEvent("WebRTC $channel error: $msg")
+                            val errPayload = JSONObject()
+                                .put("type", "webrtc_error")
+                                .put("channel", channel)
+                                .put("error", msg)
+                                .apply {
+                                    if (offerId.isNotBlank()) put("offerId", offerId)
+                                }
+                            runCatching {
+                                postSignal(baseUrl, email, pin, deviceId, errPayload)
+                            }
                         }
                     }
                 }

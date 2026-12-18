@@ -781,6 +781,42 @@ test('control and signal queues retain >60 items for cross-network WebRTC ICE bu
     assert.equal(hbRes.body.commands.length, 76);
     assert.equal(hbRes.body.commands[0].type, 'webrtc_offer');
     assert.equal(hbRes.body.commands[75].payload.candidate, 'cand-74');
+
+    // Device can push correlated webrtc_error signal with offerId and status drains it
+    const sigRes = createMockRes();
+    await deviceHandler(
+      {
+        method: 'POST',
+        query: { action: 'signal' },
+        headers: {
+          authorization: 'Bearer 889900',
+          'x-droidlink-email': 'iceburst@gmail.com',
+          'x-droidlink-device-id': 'dev_ice_1'
+        },
+        body: {
+          type: 'webrtc_error',
+          channel: 'control',
+          offerId: 'control-123-abc',
+          error: 'STUN timed out'
+        }
+      },
+      sigRes
+    );
+    assert.equal(sigRes.statusCode, 200);
+
+    const statusRes = createMockRes();
+    await deviceHandler(
+      {
+        method: 'GET',
+        query: { action: 'status', deviceId: 'dev_ice_1' },
+        headers: { authorization: `Bearer ${token}` }
+      },
+      statusRes
+    );
+    assert.equal(statusRes.statusCode, 200);
+    assert.equal(statusRes.body.signals.length, 1);
+    assert.equal(statusRes.body.signals[0].type, 'webrtc_error');
+    assert.equal(statusRes.body.signals[0].offerId, 'control-123-abc');
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

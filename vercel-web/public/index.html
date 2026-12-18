@@ -1048,7 +1048,7 @@
         <option value="">No Devices Paired</option>
       </select>
       <span id="connPill" class="pill"><span class="dot"></span><span id="connLabel">Device Offline</span></span>
-      <span id="webrtcPill" class="pill" title="WebRTC Signal Strength"><span class="signal-bars" id="webrtcSignalBars" data-bars="0" aria-hidden="true"><span class="sig-bar s1"></span><span class="sig-bar s2"></span><span class="sig-bar s3"></span><span class="sig-bar s4"></span></span><span id="webrtcLabel">WebRTC: Standby</span></span>
+      <span id="webrtcPill" class="pill" role="button" tabindex="0" onclick="onWebRtcPillClick()" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();onWebRtcPillClick();}" style="cursor:pointer;" title="WebRTC Signal Strength (Click to Reconnect)"><span class="signal-bars" id="webrtcSignalBars" data-bars="0" aria-hidden="true"><span class="sig-bar s1"></span><span class="sig-bar s2"></span><span class="sig-bar s3"></span><span class="sig-bar s4"></span></span><span id="webrtcLabel">WebRTC: Standby</span></span>
       <span id="accountPill" class="pill cyan">Not Signed In</span>
       <span id="batPill" class="pill">--%</span>
     </div>
@@ -2748,6 +2748,7 @@
     let selectedDeviceId = '';
     let knownDevices = [];
 
+    let lastHostOnline = false;
     let latestCloudIceServers = null;
     let cloudForceTurnRelay = false;
     let cloudHasTurn = false;
@@ -2758,10 +2759,10 @@
     let pollBurstUntil = 0;
     let pollBurstTimerId = null;
     const rtcPeers = {
-      control: { pc: null, dc: null, sessionId: null, connecting: false, offerStartedAt: 0, pingTimer: null, disconnectTimer: null, localIceFlushTimer: null, icePath: '', pendingLocalIce: [], pendingRemoteIce: [] },
-      screen: { pc: null, sessionId: null, connecting: false, offerStartedAt: 0, disconnectTimer: null, localIceFlushTimer: null, icePath: '', pendingLocalIce: [], pendingRemoteIce: [] },
-      camera: { pc: null, sessionId: null, connecting: false, offerStartedAt: 0, disconnectTimer: null, localIceFlushTimer: null, icePath: '', pendingLocalIce: [], pendingRemoteIce: [] },
-      mic: { pc: null, sessionId: null, connecting: false, offerStartedAt: 0, disconnectTimer: null, localIceFlushTimer: null, icePath: '', audioTransceiver: null, pendingLocalIce: [], pendingRemoteIce: [] }
+      control: { pc: null, dc: null, sessionId: null, offerId: '', connecting: false, offerStartedAt: 0, lastClosedAt: 0, retryCount: 0, lastError: '', pingTimer: null, disconnectTimer: null, localIceFlushTimer: null, icePath: '', pendingLocalIce: [], pendingRemoteIce: [] },
+      screen: { pc: null, sessionId: null, offerId: '', connecting: false, offerStartedAt: 0, lastClosedAt: 0, retryCount: 0, lastError: '', disconnectTimer: null, localIceFlushTimer: null, icePath: '', pendingLocalIce: [], pendingRemoteIce: [] },
+      camera: { pc: null, sessionId: null, offerId: '', connecting: false, offerStartedAt: 0, lastClosedAt: 0, retryCount: 0, lastError: '', disconnectTimer: null, localIceFlushTimer: null, icePath: '', pendingLocalIce: [], pendingRemoteIce: [] },
+      mic: { pc: null, sessionId: null, offerId: '', connecting: false, offerStartedAt: 0, lastClosedAt: 0, retryCount: 0, lastError: '', disconnectTimer: null, localIceFlushTimer: null, icePath: '', audioTransceiver: null, pendingLocalIce: [], pendingRemoteIce: [] }
     };
 
     let intercomStream = null;
@@ -3258,8 +3259,8 @@
         return;
       }
       const data = await res.json().catch(() => ({}));
-      if (data.message) showToast(data.message);
       const t = String(cmd?.type || '');
+      if (data.message && !/^webrtc_/.test(t)) showToast(data.message);
       if (/^(start_|stop_|camera_|screen_|mic_|rec_|webrtc_offer|admin_restart_host|toggle_)/.test(t)) {
         schedulePollBurst(16000);
         setTimeout(() => pollStatus(false), 220);
@@ -3850,15 +3851,62 @@
       return 'Standby';
     }
 
+    function isCloudPeerConnected(ch) {
+      const entry = rtcPeers[ch];
+      if (!entry) return false;
+      if (ch === 'control' && entry.dc && entry.dc.readyState === 'open') return true;
+      const pc = entry.pc;
+      if (!pc) return false;
+      return pc.connectionState === 'connected' ||
+        pc.iceConnectionState === 'connected' ||
+        pc.iceConnectionState === 'completed';
+    }
+
+    function isCloudPeerNegotiating(ch) {
+      const entry = rtcPeers[ch];
+      if (!entry) return false;
+      if (entry.connecting) return true;
+      const pc = entry.pc;
+      if (!pc) return false;
+      const st = pc.connectionState;
+      const iceSt = pc.iceConnectionState;
+      if (st === 'failed' || st === 'closed' || iceSt === 'failed' || iceSt === 'closed') return false;
+      return st === 'connecting' || iceSt === 'checking' ||
+        (st === 'new' && Date.now() - (entry.offerStartedAt || 0) < 16000);
+    }
+
+    function onWebRtcPillClick() {
+      const needsTurn =
+        lastHostOnline &&
+        !cloudHasTurn &&
+        !['control', 'screen', 'camera', 'mic'].some(isCloudPeerConnected) &&
+        ((rtcPeers.control.retryCount || 0) >= 1 || Boolean(rtcPeers.control.lastError));
+      if (needsTurn) {
+        switchTab('device');
+        const card = document.getElementById('turnConfigCard');
+        if (card && typeof card.scrollIntoView === 'function') {
+          setTimeout(() => card.scrollIntoView({ behavior: 'smooth', block: 'center' }), 80);
+        }
+        showToast(lang === 'bn'
+          ? 'ভিন্ন নেটওয়ার্কে (CGNAT) সংযোগের জন্য নিচে TURN সার্ভার কনফিগার করুন'
+          : 'Configure a TURN relay below for cross-network CGNAT WebRTC');
+        return;
+      }
+      reconnectAllWebRtc();
+      showToast(lang === 'bn' ? 'WebRTC পুনরায় সংযোগ চেষ্টা করা হচ্ছে...' : 'Reconnecting WebRTC...');
+    }
+
     function updateWebRtcPill() {
       const pill = document.getElementById('webrtcPill');
       const lbl = document.getElementById('webrtcLabel');
       const barsEl = document.getElementById('webrtcSignalBars');
       const pathBadge = document.getElementById('turnIcePathBadge');
-      const dcOpen = rtcPeers.control.dc && rtcPeers.control.dc.readyState === 'open';
-      const scr = rtcPeers.screen.pc && rtcPeers.screen.pc.connectionState === 'connected';
-      const cam = rtcPeers.camera.pc && rtcPeers.camera.pc.connectionState === 'connected';
-      const mic = rtcPeers.mic.pc && rtcPeers.mic.pc.connectionState === 'connected';
+      const dcOpen = isCloudPeerConnected('control');
+      const scr = isCloudPeerConnected('screen');
+      const cam = isCloudPeerConnected('camera');
+      const mic = isCloudPeerConnected('mic');
+      const anyNegotiating = lastHostOnline && ['control', 'screen', 'camera', 'mic'].some(isCloudPeerNegotiating);
+      const needsTurnHint = lastHostOnline && !cloudHasTurn && ((rtcPeers.control.retryCount || 0) >= 1 || Boolean(rtcPeers.control.lastError));
       activeIcePath = computeActiveIcePath();
       if (pathBadge) {
         pathBadge.textContent = `Path: ${activeIcePath}`;
@@ -3896,11 +3944,27 @@
         pill.title = lastRttMs !== null
           ? `WebRTC Signal: ${qualityText} (${lastRttMs} ms RTT • ${activeIcePath})`
           : `WebRTC Signal: ${qualityText} (${activeIcePath})`;
+      } else if (anyNegotiating) {
+        pill.className = 'pill warn';
+        if (barsEl) barsEl.setAttribute('data-bars', '1');
+        lbl.textContent = 'WebRTC: Connecting...';
+        pill.title = lang === 'bn'
+          ? 'WebRTC পিয়ার সংযোগ স্থাপন করা হচ্ছে (রিকানেক্ট করতে ক্লিক করুন)'
+          : 'Establishing WebRTC peer connection (click to reconnect)';
+      } else if (needsTurnHint) {
+        pill.className = 'pill warn';
+        if (barsEl) barsEl.setAttribute('data-bars', '1');
+        lbl.textContent = 'WebRTC: Needs TURN';
+        pill.title = lang === 'bn'
+          ? 'ভিন্ন নেটওয়ার্কে CGNAT/STUN ব্লক হয়েছে — TURN সেট করতে ক্লিক করুন'
+          : 'Cross-network CGNAT blocked STUN — click to configure TURN relay';
       } else {
         pill.className = 'pill';
         if (barsEl) barsEl.setAttribute('data-bars', '0');
         lbl.textContent = 'WebRTC: Standby';
-        pill.title = 'WebRTC Signal: Standby';
+        pill.title = lang === 'bn'
+          ? 'WebRTC স্ট্যান্ডবাই (পুনরায় সংযোগ করতে ক্লিক করুন)'
+          : 'WebRTC Standby (click to reconnect)';
       }
     }
 
@@ -4037,24 +4101,30 @@
     function shouldRetryPeer(channel) {
       const entry = rtcPeers[channel];
       if (!entry) return false;
+      if (isCloudPeerConnected(channel)) return false;
       const elapsed = Date.now() - (entry.offerStartedAt || 0);
-      if (entry.connecting && elapsed < 16000) return false;
-      if (!entry.pc) return true;
+      if (!entry.pc) {
+        return !entry.lastClosedAt || (Date.now() - entry.lastClosedAt >= 2200);
+      }
+      if (entry.connecting && elapsed < 15000) return false;
       const st = entry.pc.connectionState;
       const iceSt = entry.pc.iceConnectionState;
       if (st === 'failed' || st === 'closed' || iceSt === 'failed' || iceSt === 'closed') return true;
-      if (!entry.sessionId && elapsed >= 16000) return true;
+      if (!entry.sessionId && elapsed >= 15000) return true;
+      if (entry.sessionId && elapsed >= 22000) return true;
       return false;
     }
 
     async function startWebRtcOffer(channel) {
       const entry = rtcPeers[channel];
       if (!entry || typeof RTCPeerConnection === 'undefined') return;
-      if (entry.connecting && Date.now() - (entry.offerStartedAt || 0) < 16000) return;
+      if (entry.connecting && Date.now() - (entry.offerStartedAt || 0) < 15000) return;
 
       closePeer(channel, channel === 'mic');
+      const offerId = `${channel}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
       entry.connecting = true;
       entry.offerStartedAt = Date.now();
+      entry.offerId = offerId;
       entry.pendingLocalIce = [];
       entry.pendingRemoteIce = [];
       entry.icePath = '';
@@ -4063,6 +4133,7 @@
       const pc = new RTCPeerConnection(peerCfg);
       entry.pc = pc;
       schedulePollBurst(16000);
+      updateWebRtcPill();
 
       try {
         if (channel === 'control') {
@@ -4071,6 +4142,8 @@
           dc.onopen = () => {
             if (entry.pc !== pc) return;
             entry.connecting = false;
+            entry.retryCount = 0;
+            entry.lastError = '';
             if (entry.disconnectTimer) { clearTimeout(entry.disconnectTimer); entry.disconnectTimer = null; }
             detectPeerIcePath(pc, 'control');
             updateWebRtcPill();
@@ -4174,23 +4247,33 @@
           }
         };
 
-        pc.onconnectionstatechange = () => {
+        const handleCloudPeerState = () => {
           if (entry.pc !== pc) return;
           const st = pc.connectionState;
-          if (st === 'connected') {
+          const iceSt = pc.iceConnectionState;
+          if (st === 'connected' || iceSt === 'connected' || iceSt === 'completed') {
             entry.connecting = false;
+            entry.retryCount = 0;
+            entry.lastError = '';
             if (entry.disconnectTimer) {
               clearTimeout(entry.disconnectTimer);
               entry.disconnectTimer = null;
             }
             detectPeerIcePath(pc, channel);
-          } else if (st === 'failed' || st === 'closed') {
+          } else if (st === 'failed' || st === 'closed' || iceSt === 'failed' || iceSt === 'closed') {
+            entry.retryCount = (entry.retryCount || 0) + 1;
             closePeer(channel, channel === 'mic');
-          } else if (st === 'disconnected') {
+          } else if (st === 'disconnected' || iceSt === 'disconnected') {
             if (!entry.disconnectTimer) {
               entry.disconnectTimer = setTimeout(() => {
                 entry.disconnectTimer = null;
-                if (entry.pc === pc && (pc.connectionState === 'disconnected' || pc.connectionState === 'failed')) {
+                if (entry.pc === pc && (
+                  pc.connectionState === 'disconnected' ||
+                  pc.connectionState === 'failed' ||
+                  pc.iceConnectionState === 'disconnected' ||
+                  pc.iceConnectionState === 'failed'
+                )) {
+                  entry.retryCount = (entry.retryCount || 0) + 1;
                   closePeer(channel, channel === 'mic');
                 }
               }, 5500);
@@ -4198,6 +4281,8 @@
           }
           updateWebRtcPill();
         };
+        pc.onconnectionstatechange = handleCloudPeerState;
+        pc.oniceconnectionstatechange = handleCloudPeerState;
 
         const offer = await pc.createOffer();
         await pc.setLocalDescription(offer);
@@ -4208,12 +4293,15 @@
         await sendCloudCommand({
           type: 'webrtc_offer',
           channel,
+          offerId,
           sdp: sdpToSend,
           audio: includeAudio,
           iceServers: peerCfg.iceServers
         });
-      } catch (_err) {
+      } catch (err) {
         if (entry.pc === pc) {
+          entry.lastError = err?.message || 'offer failed';
+          entry.retryCount = (entry.retryCount || 0) + 1;
           closePeer(channel, channel === 'mic');
         } else {
           entry.connecting = false;
@@ -4226,6 +4314,8 @@
       if (!entry) return;
       entry.connecting = false;
       entry.offerStartedAt = 0;
+      entry.offerId = '';
+      entry.lastClosedAt = Date.now();
       entry.icePath = '';
       entry.pendingLocalIce = [];
       entry.pendingRemoteIce = [];
@@ -4475,18 +4565,32 @@
       for (const sig of signals) {
         const entry = rtcPeers[sig.channel];
         if (!entry || !entry.pc) continue;
+        if (sig.offerId && entry.offerId && sig.offerId !== entry.offerId) continue;
+        if (sig.type === 'webrtc_error') {
+          entry.lastError = sig.error || 'WebRTC host error';
+          entry.retryCount = (entry.retryCount || 0) + 1;
+          closePeer(sig.channel, sig.channel === 'mic');
+          continue;
+        }
         if (sig.type === 'webrtc_answer' && sig.sdp) {
-          entry.sessionId = sig.sessionId;
-          entry.connecting = false;
-          flushLocalIceBatch(sig.channel);
-          const remoteSet = await entry.pc.setRemoteDescription({ type: 'answer', sdp: sig.sdp })
+          const targetPc = entry.pc;
+          if (targetPc.signalingState !== 'have-local-offer') continue;
+          const remoteSet = await targetPc.setRemoteDescription({ type: 'answer', sdp: sig.sdp })
             .then(() => true)
             .catch(() => false);
+          if (entry.pc !== targetPc) continue;
           if (remoteSet) {
+            entry.sessionId = sig.sessionId;
+            entry.connecting = false;
+            flushLocalIceBatch(sig.channel);
             while (entry.pendingRemoteIce && entry.pendingRemoteIce.length) {
               const ice = entry.pendingRemoteIce.shift();
-              await entry.pc.addIceCandidate(ice).catch(() => {});
+              await targetPc.addIceCandidate(ice).catch(() => {});
             }
+            updateWebRtcPill();
+          } else {
+            entry.retryCount = (entry.retryCount || 0) + 1;
+            closePeer(sig.channel, sig.channel === 'mic');
           }
         } else if (sig.type === 'webrtc_ice_batch' && Array.isArray(sig.candidates)) {
           if (entry.sessionId && sig.sessionId && sig.sessionId !== entry.sessionId) continue;
@@ -4778,6 +4882,7 @@
         const pairedBadge = document.getElementById('pairedBadge');
         const d = data.device;
 
+        lastHostOnline = Boolean(data.online && d);
         if (data.online && d) {
           if (typeof d.networkEpoch === 'number') {
             if (lastDeviceNetworkEpoch !== null && d.networkEpoch !== lastDeviceNetworkEpoch) {
@@ -5019,7 +5124,9 @@
           lastPendingRecCount = nextPendingRec;
           lastCallRecordingActive = nextRecActive;
           updateBatteryHistoryFromStatus(d.deviceId || data.activeDeviceId || selectedDeviceId || 'default', data.batteryHistory || d.batteryHistory, d);
+          updateWebRtcPill();
         } else {
+          lastHostOnline = false;
           connPill.className = 'pill';
           connLabel.textContent = 'Device Offline';
           pairedBadge.className = 'pill';
@@ -5036,6 +5143,7 @@
           ]);
           renderAdminPanel({});
           if (d) updateMapDeviceTelemetry(d);
+          updateWebRtcPill();
         }
       } catch (_e) {
       } finally {
@@ -5288,6 +5396,14 @@
 
     function reconnectAllWebRtc() {
       closeAllPeers();
+      ['control', 'screen', 'camera', 'mic'].forEach((ch) => {
+        if (rtcPeers[ch]) {
+          rtcPeers[ch].lastClosedAt = 0;
+          rtcPeers[ch].retryCount = 0;
+          rtcPeers[ch].lastError = '';
+        }
+      });
+      updateWebRtcPill();
       schedulePollBurst(16000);
       setTimeout(() => {
         if (sessionVerified) pollStatus(false);

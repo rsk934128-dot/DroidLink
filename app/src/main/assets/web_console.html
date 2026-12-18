@@ -1105,7 +1105,7 @@
 
     <div class="telemetry-strip">
       <span id="connPill" class="pill"><span class="dot"></span><span id="connLabel">Standby</span></span>
-      <span id="webrtcPill" class="pill" title="WebRTC Signal Strength"><span class="signal-bars" id="webrtcSignalBars" data-bars="0" aria-hidden="true"><span class="sig-bar s1"></span><span class="sig-bar s2"></span><span class="sig-bar s3"></span><span class="sig-bar s4"></span></span><span id="webrtcLabel">WebRTC: Standby</span></span>
+      <span id="webrtcPill" class="pill" role="button" tabindex="0" onclick="onWebRtcPillClick()" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();onWebRtcPillClick();}" style="cursor:pointer;" title="WebRTC Signal Strength (Click to Reconnect)"><span class="signal-bars" id="webrtcSignalBars" data-bars="0" aria-hidden="true"><span class="sig-bar s1"></span><span class="sig-bar s2"></span><span class="sig-bar s3"></span><span class="sig-bar s4"></span></span><span id="webrtcLabel">WebRTC: Standby</span></span>
       <span id="accountPill" class="pill cyan">Not Signed In</span>
       <span id="batPill" class="pill">--%</span>
     </div>
@@ -2611,10 +2611,10 @@
     let activeIcePath = 'Standby';
     // WebRTC peer connections per channel: 'control' | 'screen' | 'camera' | 'mic'
     const rtcPeers = {
-      control: { pc: null, dc: null, sessionId: null, connecting: false, iceTimer: null, pingTimer: null, disconnectTimer: null, localIceFlushTimer: null, icePath: '', pendingLocalIce: [] },
-      screen: { pc: null, sessionId: null, connecting: false, iceTimer: null, fallbackTimer: null, disconnectTimer: null, localIceFlushTimer: null, icePath: '', mjpegFallback: false, pendingLocalIce: [] },
-      camera: { pc: null, sessionId: null, connecting: false, iceTimer: null, fallbackTimer: null, disconnectTimer: null, localIceFlushTimer: null, icePath: '', mjpegFallback: false, pendingLocalIce: [] },
-      mic: { pc: null, sessionId: null, connecting: false, iceTimer: null, disconnectTimer: null, localIceFlushTimer: null, icePath: '', audioTransceiver: null, remoteStream: null, pendingLocalIce: [] }
+      control: { pc: null, dc: null, sessionId: null, connecting: false, offerStartedAt: 0, retryCount: 0, iceTimer: null, pingTimer: null, disconnectTimer: null, localIceFlushTimer: null, icePath: '', pendingLocalIce: [] },
+      screen: { pc: null, sessionId: null, connecting: false, offerStartedAt: 0, retryCount: 0, iceTimer: null, fallbackTimer: null, disconnectTimer: null, localIceFlushTimer: null, icePath: '', mjpegFallback: false, pendingLocalIce: [] },
+      camera: { pc: null, sessionId: null, connecting: false, offerStartedAt: 0, retryCount: 0, iceTimer: null, fallbackTimer: null, disconnectTimer: null, localIceFlushTimer: null, icePath: '', mjpegFallback: false, pendingLocalIce: [] },
+      mic: { pc: null, sessionId: null, connecting: false, offerStartedAt: 0, retryCount: 0, iceTimer: null, disconnectTimer: null, localIceFlushTimer: null, icePath: '', audioTransceiver: null, remoteStream: null, pendingLocalIce: [] }
     };
 
     let intercomStream = null;
@@ -3616,14 +3616,45 @@
       return 'Standby';
     }
 
+    function isLocalPeerConnected(ch) {
+      const entry = rtcPeers[ch];
+      if (!entry) return false;
+      if (ch === 'control' && entry.dc && entry.dc.readyState === 'open') return true;
+      const pc = entry.pc;
+      if (!pc) return false;
+      return pc.connectionState === 'connected' ||
+        pc.iceConnectionState === 'connected' ||
+        pc.iceConnectionState === 'completed';
+    }
+
+    function isLocalPeerNegotiating(ch) {
+      const entry = rtcPeers[ch];
+      if (!entry) return false;
+      if (entry.connecting) return true;
+      const pc = entry.pc;
+      if (!pc) return false;
+      const st = pc.connectionState;
+      const iceSt = pc.iceConnectionState;
+      if (st === 'failed' || st === 'closed' || iceSt === 'failed' || iceSt === 'closed') return false;
+      return st === 'connecting' || iceSt === 'checking' ||
+        (st === 'new' && Date.now() - (entry.offerStartedAt || 0) < 15000);
+    }
+
+    function onWebRtcPillClick() {
+      closeAllWebRtc(true);
+      ensureControlWebRtc();
+      showToast(lang === 'bn' ? 'WebRTC পুনরায় সংযোগ চেষ্টা করা হচ্ছে...' : 'Reconnecting WebRTC...');
+    }
+
     function updateWebRtcPill() {
       const pill = document.getElementById('webrtcPill');
       const lbl = document.getElementById('webrtcLabel');
       const barsEl = document.getElementById('webrtcSignalBars');
-      const dcOpen = rtcPeers.control.dc && rtcPeers.control.dc.readyState === 'open';
-      const screenUp = rtcPeers.screen.pc && rtcPeers.screen.pc.connectionState === 'connected';
-      const camUp = rtcPeers.camera.pc && rtcPeers.camera.pc.connectionState === 'connected';
-      const micUp = rtcPeers.mic.pc && rtcPeers.mic.pc.connectionState === 'connected';
+      const dcOpen = isLocalPeerConnected('control');
+      const screenUp = isLocalPeerConnected('screen');
+      const camUp = isLocalPeerConnected('camera');
+      const micUp = isLocalPeerConnected('mic');
+      const anyNegotiating = ['control', 'screen', 'camera', 'mic'].some(isLocalPeerNegotiating);
       activeIcePath = computeActiveIcePath();
 
       if (dcOpen || screenUp || camUp || micUp) {
@@ -3658,11 +3689,16 @@
         pill.title = lastRttMs !== null
           ? `WebRTC Signal: ${qualityText} (${lastRttMs} ms RTT • ${activeIcePath})`
           : `WebRTC Signal: ${qualityText} (${activeIcePath})`;
+      } else if (anyNegotiating) {
+        pill.className = 'pill warn';
+        if (barsEl) barsEl.setAttribute('data-bars', '1');
+        lbl.textContent = 'WebRTC: Connecting...';
+        pill.title = lang === 'bn' ? 'WebRTC সংযোগ স্থাপন করা হচ্ছে (ক্লিক করে রিট্রাই)' : 'Establishing WebRTC connection (click to retry)';
       } else {
         pill.className = 'pill';
         if (barsEl) barsEl.setAttribute('data-bars', '0');
         lbl.textContent = 'WebRTC: Standby';
-        pill.title = 'WebRTC Signal: Standby';
+        pill.title = lang === 'bn' ? 'WebRTC স্ট্যান্ডবাই (পুনরায় সংযোগ করতে ক্লিক করুন)' : 'WebRTC Standby (click to reconnect)';
       }
     }
 
@@ -3758,11 +3794,24 @@
 
     async function ensureControlWebRtc() {
       const entry = rtcPeers.control;
-      if (entry.connecting || (entry.dc && entry.dc.readyState === 'open')) return;
       if (typeof RTCPeerConnection === 'undefined') return;
+      if (entry.dc && entry.dc.readyState === 'open') return;
+      if (entry.connecting && Date.now() - (entry.offerStartedAt || 0) < 15000) return;
+      if (entry.pc) {
+        const pcSt = entry.pc.connectionState;
+        const iceSt = entry.pc.iceConnectionState;
+        const healthyOrChecking =
+          pcSt === 'connected' ||
+          ((pcSt === 'new' || pcSt === 'connecting' || iceSt === 'new' || iceSt === 'checking') &&
+            pcSt !== 'failed' && pcSt !== 'closed' && iceSt !== 'failed' && iceSt !== 'closed' &&
+            Date.now() - (entry.offerStartedAt || 0) < 15000);
+        if (healthyOrChecking) return;
+      }
 
       closePeer('control', false);
       entry.connecting = true;
+      entry.offerStartedAt = Date.now();
+      updateWebRtcPill();
       try {
         const pc = new RTCPeerConnection(createPeerConfig());
         entry.pc = pc;
@@ -3775,29 +3824,45 @@
           }
         };
 
-        pc.onconnectionstatechange = () => {
+        const handleControlState = () => {
           if (entry.pc !== pc) return;
           updateWebRtcPill();
           const st = pc.connectionState;
-          if (st === 'connected') {
+          const iceSt = pc.iceConnectionState;
+          if (st === 'connected' || iceSt === 'connected' || iceSt === 'completed') {
+            entry.connecting = false;
+            entry.retryCount = 0;
             if (entry.disconnectTimer) { clearTimeout(entry.disconnectTimer); entry.disconnectTimer = null; }
-          } else if (st === 'failed' || st === 'closed') {
+            detectPeerIcePath(pc, 'control');
+          } else if (st === 'failed' || st === 'closed' || iceSt === 'failed' || iceSt === 'closed') {
+            entry.retryCount = (entry.retryCount || 0) + 1;
             closePeer('control', false);
-          } else if (st === 'disconnected') {
+          } else if (st === 'disconnected' || iceSt === 'disconnected') {
             if (!entry.disconnectTimer) {
               entry.disconnectTimer = setTimeout(() => {
                 entry.disconnectTimer = null;
-                if (entry.pc === pc && (pc.connectionState === 'disconnected' || pc.connectionState === 'failed')) {
+                if (entry.pc === pc && (
+                  pc.connectionState === 'disconnected' ||
+                  pc.connectionState === 'failed' ||
+                  pc.iceConnectionState === 'disconnected' ||
+                  pc.iceConnectionState === 'failed'
+                )) {
+                  entry.retryCount = (entry.retryCount || 0) + 1;
                   closePeer('control', false);
                 }
-              }, 4000);
+              }, 4500);
             }
           }
         };
+        pc.onconnectionstatechange = handleControlState;
+        pc.oniceconnectionstatechange = handleControlState;
 
         dc.onopen = () => {
           if (entry.pc !== pc) return;
+          entry.connecting = false;
+          entry.retryCount = 0;
           if (entry.disconnectTimer) { clearTimeout(entry.disconnectTimer); entry.disconnectTimer = null; }
+          detectPeerIcePath(pc, 'control');
           updateWebRtcPill();
           if (entry.pingTimer) clearInterval(entry.pingTimer);
           entry.pingTimer = setInterval(() => {
@@ -3833,6 +3898,7 @@
 
         await negotiatePeer('control', pc, false);
       } catch (_e) {
+        entry.retryCount = (entry.retryCount || 0) + 1;
         closePeer('control', false);
       } finally {
         entry.connecting = false;
@@ -3853,7 +3919,9 @@
 
       closePeer(channel, false);
       entry.connecting = true;
+      entry.offerStartedAt = Date.now();
       entry.mjpegFallback = false;
+      updateWebRtcPill();
 
       const videoEl = channel === 'screen' ? screenVideo : cameraVideo;
       const fallbackImg = channel === 'screen' ? screenImg : cameraImg;
@@ -3908,26 +3976,35 @@
           }
         };
 
-        pc.onconnectionstatechange = () => {
+        const handleMediaState = () => {
           if (entry.pc !== pc) return;
           updateWebRtcPill();
           const st = pc.connectionState;
-          if (st === 'connected') {
+          const iceSt = pc.iceConnectionState;
+          if (st === 'connected' || iceSt === 'connected' || iceSt === 'completed') {
             if (entry.disconnectTimer) { clearTimeout(entry.disconnectTimer); entry.disconnectTimer = null; }
             if (entry.fallbackTimer) { clearTimeout(entry.fallbackTimer); entry.fallbackTimer = null; }
-          } else if (st === 'failed' || st === 'closed') {
+            detectPeerIcePath(pc, channel);
+          } else if (st === 'failed' || st === 'closed' || iceSt === 'failed' || iceSt === 'closed') {
             enableMjpegFallback(channel);
-          } else if (st === 'disconnected') {
+          } else if (st === 'disconnected' || iceSt === 'disconnected') {
             if (!entry.disconnectTimer) {
               entry.disconnectTimer = setTimeout(() => {
                 entry.disconnectTimer = null;
-                if (entry.pc === pc && (pc.connectionState === 'disconnected' || pc.connectionState === 'failed')) {
+                if (entry.pc === pc && (
+                  pc.connectionState === 'disconnected' ||
+                  pc.connectionState === 'failed' ||
+                  pc.iceConnectionState === 'disconnected' ||
+                  pc.iceConnectionState === 'failed'
+                )) {
                   enableMjpegFallback(channel);
                 }
               }, 3500);
             }
           }
         };
+        pc.onconnectionstatechange = handleMediaState;
+        pc.oniceconnectionstatechange = handleMediaState;
 
         await negotiatePeer(channel, pc, includeAudio);
       } catch (_e) {
@@ -3978,6 +4055,7 @@
       const entry = rtcPeers[channel];
       if (!entry) return;
       entry.connecting = false;
+      entry.offerStartedAt = 0;
       entry.icePath = '';
       entry.pendingLocalIce = [];
       if (entry.localIceFlushTimer) { clearTimeout(entry.localIceFlushTimer); entry.localIceFlushTimer = null; }
@@ -4042,6 +4120,8 @@
 
       closePeer('mic', false, true);
       entry.connecting = true;
+      entry.offerStartedAt = Date.now();
+      updateWebRtcPill();
       try {
         const pc = new RTCPeerConnection(createPeerConfig());
         entry.pc = pc;
@@ -4063,6 +4143,7 @@
           }
           remoteMicAudio.play().catch(() => {});
           startMicVisualizer(remoteMicAudio.srcObject);
+          detectPeerIcePath(pc, 'mic');
           updateWebRtcPill();
         };
 
@@ -4072,25 +4153,34 @@
           }
         };
 
-        pc.onconnectionstatechange = () => {
+        const handleMicState = () => {
           if (entry.pc !== pc) return;
           updateWebRtcPill();
           const st = pc.connectionState;
-          if (st === 'connected') {
+          const iceSt = pc.iceConnectionState;
+          if (st === 'connected' || iceSt === 'connected' || iceSt === 'completed') {
             if (entry.disconnectTimer) { clearTimeout(entry.disconnectTimer); entry.disconnectTimer = null; }
-          } else if (st === 'failed' || st === 'closed') {
+            detectPeerIcePath(pc, 'mic');
+          } else if (st === 'failed' || st === 'closed' || iceSt === 'failed' || iceSt === 'closed') {
             closePeer('mic', false, true);
-          } else if (st === 'disconnected') {
+          } else if (st === 'disconnected' || iceSt === 'disconnected') {
             if (!entry.disconnectTimer) {
               entry.disconnectTimer = setTimeout(() => {
                 entry.disconnectTimer = null;
-                if (entry.pc === pc && (pc.connectionState === 'disconnected' || pc.connectionState === 'failed')) {
+                if (entry.pc === pc && (
+                  pc.connectionState === 'disconnected' ||
+                  pc.connectionState === 'failed' ||
+                  pc.iceConnectionState === 'disconnected' ||
+                  pc.iceConnectionState === 'failed'
+                )) {
                   closePeer('mic', false, true);
                 }
               }, 4500);
             }
           }
         };
+        pc.onconnectionstatechange = handleMicState;
+        pc.oniceconnectionstatechange = handleMicState;
         await negotiatePeer('mic', pc, true);
       } catch (_e) {
         closePeer('mic', false, true);
