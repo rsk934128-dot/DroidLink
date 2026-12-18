@@ -40,6 +40,16 @@ function setupTempEnv() {
   delete process.env.KV_REST_API_TOKEN;
   delete process.env.UPSTASH_REDIS_REST_URL;
   delete process.env.UPSTASH_REDIS_REST_TOKEN;
+  delete process.env.DATABASE_URL;
+  delete process.env.POSTGRES_URL;
+  delete process.env.PRISMA_DATABASE_URL;
+  delete globalThis.__droidlinkPgPool;
+  if (globalThis.__droidlinkPgState) {
+    globalThis.__droidlinkPgState.url = '';
+    globalThis.__droidlinkPgState.pool = null;
+    globalThis.__droidlinkPgState.initPromise = null;
+    globalThis.__droidlinkPgState.lastCleanupAt = 0;
+  }
   delete process.env.TURN_URLS;
   delete process.env.TURN_USERNAME;
   delete process.env.TURN_CREDENTIAL;
@@ -984,6 +994,140 @@ test('Upstash Redis env vars switch storageMode to vercel-kv and pipeline queues
     globalThis.fetch = prevFetch;
     delete process.env.UPSTASH_REDIS_REST_URL;
     delete process.env.UPSTASH_REDIS_REST_TOKEN;
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('DATABASE_URL, POSTGRES_URL, and PRISMA_DATABASE_URL enable postgres mode with parameterized queries', async () => {
+  const { dir } = setupTempEnv();
+  const rows = new Map();
+  const queries = [];
+
+  globalThis.__droidlinkPgPool = {
+    async query(sql, params = []) {
+      queries.push({ sql, params });
+      if (/CREATE TABLE IF NOT EXISTS droidlink_kv/i.test(sql) || /CREATE INDEX IF NOT EXISTS/i.test(sql)) {
+        return { rows: [] };
+      }
+      if (/SELECT value, expires_at FROM droidlink_kv WHERE key = \$1/i.test(sql)) {
+        const entry = rows.get(params[0]);
+        return { rows: entry ? [entry] : [] };
+      }
+      if (/INSERT INTO droidlink_kv \(key, value, expires_at, updated_at\)/i.test(sql) && /VALUES \(\$1, \$2::jsonb, \$3, \$4\)/i.test(sql)) {
+        rows.set(params[0], {
+          value: JSON.parse(params[1]),
+          expires_at: Number(params[2]),
+          updated_at: Number(params[3])
+        });
+        return { rows: [] };
+      }
+      if (/INSERT INTO droidlink_kv \(key, value, expires_at, updated_at\)/i.test(sql) && /jsonb_build_array\(\$2::jsonb\)/i.test(sql)) {
+        const key = params[0];
+        const item = JSON.parse(params[1]);
+        const expiresAt = Number(params[2]);
+        const now = Number(params[3]);
+        const cap = Number(params[4]);
+        const prev = rows.get(key);
+        const validPrev = prev && (prev.expires_at === 0 || prev.expires_at > now) && Array.isArray(prev.value)
+          ? prev.value
+          : [];
+        const nextArr = [...validPrev, item].slice(-cap);
+        rows.set(key, { value: nextArr, expires_at: expiresAt, updated_at: now });
+        return { rows: [] };
+      }
+      if (/DELETE FROM droidlink_kv WHERE key = \$1 RETURNING value, expires_at/i.test(sql)) {
+        const entry = rows.get(params[0]);
+        rows.delete(params[0]);
+        return { rows: entry ? [entry] : [] };
+      }
+      if (/DELETE FROM droidlink_kv WHERE key = \$1 AND expires_at > 0 AND expires_at <= \$2/i.test(sql)) {
+        const entry = rows.get(params[0]);
+        if (entry && entry.expires_at > 0 && entry.expires_at <= Number(params[1])) {
+          rows.delete(params[0]);
+        }
+        return { rows: [] };
+      }
+      if (/DELETE FROM droidlink_kv WHERE expires_at > 0 AND expires_at <= \$1/i.test(sql)) {
+        for (const [k, v] of rows.entries()) {
+          if (v.expires_at > 0 && v.expires_at <= Number(params[0])) rows.delete(k);
+        }
+        return { rows: [] };
+      }
+      if (/DELETE FROM droidlink_kv WHERE key = \$1/i.test(sql)) {
+        rows.delete(params[0]);
+        return { rows: [] };
+      }
+      throw new Error(`Unexpected SQL: ${sql}`);
+    }
+  };
+
+  try {
+    const store = require('../api/_lib/store');
+    const health = require('../api/_routes/health');
+
+    // prisma+postgres:// Accelerate URL alone is ignored cleanly
+    process.env.PRISMA_DATABASE_URL = 'prisma+postgres://accelerate.prisma-data.net/?api_key=demo';
+    assert.equal(store.getPostgresUrl(), '');
+    assert.equal(store.getStorageMode(), 'file-cache');
+
+    // Direct postgres:// in PRISMA_DATABASE_URL works
+    process.env.PRISMA_DATABASE_URL = 'postgres://u:p@db.prisma.io:5432/postgres?sslmode=require';
+    assert.equal(store.getPostgresUrl(), process.env.PRISMA_DATABASE_URL);
+    assert.equal(store.isKvEnabled(), false);
+    assert.equal(store.isPostgresEnabled(), true);
+    assert.equal(store.isPersistentStorageEnabled(), true);
+    assert.equal(store.getStorageMode(), 'postgres');
+
+    // POSTGRES_URL takes precedence over PRISMA_DATABASE_URL
+    process.env.POSTGRES_URL = 'postgresql://u:p@ep-demo.neon.tech/neondb?sslmode=require';
+    assert.equal(store.getPostgresUrl(), process.env.POSTGRES_URL);
+
+    // DATABASE_URL takes precedence over POSTGRES_URL
+    process.env.DATABASE_URL = 'postgresql://u:p@primary.db.example/app?sslmode=require';
+    assert.equal(store.getPostgresUrl(), process.env.DATABASE_URL);
+
+    // Health endpoint reports postgres
+    const hRes = createMockRes();
+    await health({}, hRes);
+    assert.equal(hRes.statusCode, 200);
+    assert.equal(hRes.body.storageMode, 'postgres');
+
+    // KV REST takes priority over Postgres when both are configured
+    process.env.KV_REST_API_URL = 'https://kv.example.com';
+    process.env.KV_REST_API_TOKEN = 'secret';
+    assert.equal(store.getStorageMode(), 'vercel-kv');
+    delete process.env.KV_REST_API_URL;
+    delete process.env.KV_REST_API_TOKEN;
+    assert.equal(store.getStorageMode(), 'postgres');
+
+    // CRUD + TTL + atomic queue operations
+    await store.setJson('user:test@gmail.com', { email: 'test@gmail.com', pairCode: '123456' });
+    const loaded = await store.getJson('user:test@gmail.com');
+    assert.equal(loaded.pairCode, '123456');
+
+    await store.setJson('ephemeral:key', { ok: true }, 60);
+    assert.deepEqual(await store.getJson('ephemeral:key'), { ok: true });
+    rows.get('ephemeral:key').expires_at = Date.now() - 1000;
+    assert.equal(await store.getJson('ephemeral:key'), null);
+
+    await store.pushQueue('cmd:test@gmail.com:d1', { type: 'tap', x: 1 }, 90, 25);
+    await store.pushQueue('cmd:test@gmail.com:d1', { type: 'tap', x: 2 }, 90, 25);
+    const drained = await store.drainQueue('cmd:test@gmail.com:d1');
+    assert.deepEqual(drained, [{ type: 'tap', x: 1 }, { type: 'tap', x: 2 }]);
+    assert.deepEqual(await store.drainQueue('cmd:test@gmail.com:d1'), []);
+
+    await store.deleteJson('user:test@gmail.com');
+    assert.equal(await store.getJson('user:test@gmail.com'), null);
+
+    // Ensure table creation ran only once and no raw key was interpolated into SQL
+    const createCount = queries.filter((q) => /CREATE TABLE IF NOT EXISTS droidlink_kv/i.test(q.sql)).length;
+    assert.equal(createCount, 1);
+    assert.ok(queries.every((q) => !q.sql.includes('test@gmail.com')));
+  } finally {
+    delete globalThis.__droidlinkPgPool;
+    delete process.env.DATABASE_URL;
+    delete process.env.POSTGRES_URL;
+    delete process.env.PRISMA_DATABASE_URL;
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });

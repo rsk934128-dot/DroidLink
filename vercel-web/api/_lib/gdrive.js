@@ -1,7 +1,7 @@
 const {
   getJson,
   setJson,
-  isKvEnabled,
+  isPersistentStorageEnabled,
   setSignedCookie,
   readSignedCookie,
   clearNamedCookie
@@ -37,7 +37,7 @@ function getRedirectUri(req) {
 async function getDriveRecord(email, req = null) {
   const stored = await getJson(`gdrive:${email}`);
   if (stored) return stored;
-  if (req && !isKvEnabled()) {
+  if (req && !isPersistentStorageEnabled()) {
     const fromCookie = readSignedCookie(req, DRIVE_COOKIE_NAME);
     if (fromCookie && fromCookie.ownerEmail === email) {
       await setJson(`gdrive:${email}`, fromCookie);
@@ -50,7 +50,7 @@ async function getDriveRecord(email, req = null) {
 async function saveDriveRecord(email, record, req = null, res = null) {
   const fullRecord = { ...record, ownerEmail: email };
   await setJson(`gdrive:${email}`, fullRecord);
-  if (res && !isKvEnabled()) {
+  if (res && !isPersistentStorageEnabled()) {
     const compact = {
       ownerEmail: email,
       connected: Boolean(fullRecord.connected),
@@ -81,7 +81,7 @@ async function clearDriveRecord(email, existing = {}, req = null, res = null) {
   };
   await setJson(`gdrive:${email}`, next);
   if (res) {
-    if (next.publicClientId && !isKvEnabled()) {
+    if (next.publicClientId && !isPersistentStorageEnabled()) {
       setSignedCookie(res, DRIVE_COOKIE_NAME, next, req, 60 * 60 * 24 * 7);
     } else {
       clearNamedCookie(res, DRIVE_COOKIE_NAME);

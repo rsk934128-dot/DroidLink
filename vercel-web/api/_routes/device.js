@@ -9,7 +9,7 @@ const {
   requireUser,
   readJsonBody,
   normalizeEmail,
-  isKvEnabled,
+  isPersistentStorageEnabled,
   getStorageMode
 } = require('../_lib/store');
 
@@ -321,7 +321,7 @@ async function verifyDeviceAuth(email, pin, accountProofToken = '') {
       message: 'Pairing PIN mismatch — match the 6-digit PIN shown on Website'
     };
   }
-  if (!isKvEnabled() && pin.length >= 4) {
+  if (!isPersistentStorageEnabled() && pin.length >= 4) {
     return { ok: true };
   }
   return {

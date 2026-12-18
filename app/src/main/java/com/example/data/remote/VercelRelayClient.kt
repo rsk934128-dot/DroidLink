@@ -377,8 +377,8 @@ class VercelRelayClient(
                     if (resp.isSuccessful) {
                         success = true
                         val storageMode = json?.optString("storageMode").orEmpty()
-                        val relayStatus = if (storageMode.isNotBlank() && storageMode != "vercel-kv") {
-                            "Connected (Relay OK — Website needs Vercel KV: $storageMode)"
+                        val relayStatus = if (storageMode.isNotBlank() && storageMode != "vercel-kv" && storageMode != "postgres") {
+                            "Connected (Relay OK — Website needs Postgres or Vercel KV: $storageMode)"
                         } else {
                             "Connected (Live)"
                         }

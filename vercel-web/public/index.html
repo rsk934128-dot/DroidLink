@@ -5181,7 +5181,7 @@
             : `STUN Only (Configure TURN below for SIM CGNAT) • Path: ${activeIcePath !== 'Standby' ? activeIcePath : (d.webrtcIcePath || 'Standby')}`;
           renderDiag([
             ['Hosting Platform', 'Vercel Serverless'],
-            ['Storage Mode', data.storageMode === 'vercel-kv' ? 'vercel-kv (Persistent)' : `${data.storageMode || 'file-cache'} (Ephemeral — Configure KV_REST_API_URL)`],
+            ['Storage Mode', (data.storageMode === 'vercel-kv' || data.storageMode === 'postgres') ? `${data.storageMode} (Persistent)` : `${data.storageMode || 'file-cache'} (Ephemeral — Configure DATABASE_URL or KV_REST_API_URL)`],
             ['WebRTC NAT / ICE', iceDiagSummary],
             ['Active Device', `${d.deviceName || d.deviceModel} (${d.deviceId || 'default'})`],
             ['Paired Fleet', `${knownDevices.length} device(s)`],
@@ -5244,14 +5244,14 @@
           const bannerTxt = document.getElementById('liveEventText');
           const permStrip = document.getElementById('livePermStrip');
           if (banner && bannerTxt && permStrip) {
-            if (data.storageMode && data.storageMode !== 'vercel-kv') {
+            if (data.storageMode && data.storageMode !== 'vercel-kv' && data.storageMode !== 'postgres') {
               banner.style.display = 'flex';
               banner.style.borderColor = 'rgba(245,158,11,0.65)';
               banner.style.background = 'rgba(245,158,11,0.10)';
               bannerTxt.style.color = 'var(--warn-ink)';
               bannerTxt.textContent = lang === 'bn'
-                ? 'সার্ভারে Vercel KV / Upstash Redis যুক্ত নেই (file-cache মোড) — ফোনে Connected দেখালেও ওয়েবসাইটে Device Offline দেখাতে পারে। Vercel → Storage থেকে KV যুক্ত করুন।'
-                : 'Server is missing Vercel KV / Upstash Redis (ephemeral file-cache) — phone may show Connected while Website shows Device Offline across serverless instances. Link Vercel KV (KV_REST_API_URL & KV_REST_API_TOKEN).';
+                ? 'সার্ভারে স্থায়ী ডাটাবেস (Postgres / Vercel KV / Upstash Redis) যুক্ত নেই (file-cache মোড) — ফোনে Connected দেখালেও ওয়েবসাইটে Device Offline দেখাতে পারে। Vercel → Storage থেকে DATABASE_URL / POSTGRES_URL অথবা KV যুক্ত করুন।'
+                : 'Server is missing persistent storage (Postgres or Vercel KV / Upstash Redis; ephemeral file-cache) — phone may show Connected while Website shows Device Offline across serverless instances. Link DATABASE_URL / POSTGRES_URL / PRISMA_DATABASE_URL or Vercel KV.';
               permStrip.textContent = `Storage: ${data.storageMode}`;
               permStrip.className = 'pill';
               updateActionButtons('', false, false);
@@ -5265,7 +5265,7 @@
           updateBatteryHistoryFromStatus(data.activeDeviceId || selectedDeviceId || 'default', data.batteryHistory || d?.batteryHistory, null);
           renderDiag([
             ['Hosting Platform', 'Vercel Serverless'],
-            ['Storage Mode', data.storageMode === 'vercel-kv' ? 'vercel-kv (Persistent)' : `${data.storageMode || 'file-cache'} (Ephemeral — Configure KV_REST_API_URL)`],
+            ['Storage Mode', (data.storageMode === 'vercel-kv' || data.storageMode === 'postgres') ? `${data.storageMode} (Persistent)` : `${data.storageMode || 'file-cache'} (Ephemeral — Configure DATABASE_URL or KV_REST_API_URL)`],
             ['Paired Fleet', `${knownDevices.length} device(s)`],
             ['Phone Host', 'Offline — Scan QR from DroidLink app']
           ]);
@@ -5359,7 +5359,7 @@
       const storageModeText = (statusData && statusData.storageMode) || lastCloudStorageMode || 'file-cache';
       renderDiag([
         ['Hosting Platform', 'Vercel Serverless + Direct P2P'],
-        ['Storage Mode', storageModeText === 'vercel-kv' ? 'vercel-kv (Persistent)' : `${storageModeText} (Ephemeral — HTTP heartbeat split, P2P active)`],
+        ['Storage Mode', (storageModeText === 'vercel-kv' || storageModeText === 'postgres') ? `${storageModeText} (Persistent)` : `${storageModeText} (Ephemeral — HTTP heartbeat split, P2P active)`],
         ['P2P Keepalive', `LIVE (${activeIcePath || 'Direct P2P'} • ${lastRttMs !== null ? `${lastRttMs} ms` : 'Active'})`],
         ['Active Device', `${devLabel} (${p2pDev.deviceId || 'default'})`],
         ['Network Transport', p2pDev.networkTransport || 'Unknown'],

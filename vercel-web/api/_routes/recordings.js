@@ -8,7 +8,7 @@ const {
   readJsonBody,
   readRawBody,
   normalizeEmail,
-  isKvEnabled
+  isPersistentStorageEnabled
 } = require('../_lib/store');
 const {
   getValidDriveAuth,
@@ -164,7 +164,7 @@ module.exports = async function handler(req, res) {
     if (user && user.pairCode !== token) {
       return res.status(401).json({ error: 'Invalid Pairing PIN' });
     }
-    if (!user && isKvEnabled()) {
+    if (!user && isPersistentStorageEnabled()) {
       return res.status(401).json({ error: 'Account not registered on Vercel' });
     }
 

@@ -9,7 +9,7 @@
    cd vercel-web
    npx vercel --prod
    ```
-3. *(প্রস্তাবিত)* Vercel Project Settings → **Storage / Environment Variables**-এ একটি **Upstash Redis / Vercel KV** ডাটাবেস কানেক্ট করুন (`KV_REST_API_URL` ও `KV_REST_API_TOKEN`) এবং একটি `SESSION_SECRET` সেট করুন, যাতে সব সার্ভারলেস ইনস্ট্যান্সে একাউন্ট ও ডিভাইস সিগন্যালিং স্থায়ীভাবে থাকে।
+3. *(প্রস্তাবিত)* Vercel Project Settings → **Storage / Environment Variables**-এ একটি **PostgreSQL / Prisma Postgres** (`DATABASE_URL`, `POSTGRES_URL`, বা `PRISMA_DATABASE_URL`) **অথবা** **Upstash Redis / Vercel KV** ডাটাবেস (`KV_REST_API_URL` ও `KV_REST_API_TOKEN`) কানেক্ট করুন এবং একটি `SESSION_SECRET` সেট করুন, যাতে সব সার্ভারলেস ইনস্ট্যান্সে একাউন্ট ও ডিভাইস সিগন্যালিং স্থায়ীভাবে থাকে।
 
 ## মোবাইলের সাথে কানেক্ট করার নিয়ম
 1. আপনার Vercel ওয়েবসাইট লিংক (`https://your-app.vercel.app`) ব্রাউজারে খুলুন।

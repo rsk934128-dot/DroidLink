@@ -3,7 +3,7 @@ const {
   getJson,
   setJson,
   deleteJson,
-  isKvEnabled,
+  isPersistentStorageEnabled,
   requireUser,
   readJsonBody,
   signSession,
@@ -44,7 +44,7 @@ function renderCallbackInfoHtml(req) {
   const env = getServerOAuthEnv();
   const hasId = Boolean(env.clientId);
   const hasSecret = Boolean(env.clientSecret);
-  const kvReady = isKvEnabled();
+  const kvReady = isPersistentStorageEnabled();
   const origin = getOriginUrl(req);
   const redirectUri = getRedirectUri(req);
 
@@ -259,7 +259,7 @@ module.exports = async function handler(req, res) {
         res.setHeader('Content-Type', 'text/html; charset=utf-8');
         return res.status(400).send(renderPopupResultHtml(false, { error: 'OAuth state user mismatch.' }));
       }
-    } else if (isKvEnabled()) {
+    } else if (isPersistentStorageEnabled()) {
       res.setHeader('Content-Type', 'text/html; charset=utf-8');
       return res.status(400).send(renderPopupResultHtml(false, {
         error: 'OAuth state already used or expired. Please try logging in again.'
@@ -369,7 +369,7 @@ module.exports = async function handler(req, res) {
       publicClientId: stored.publicClientId || '',
       origin: getOriginUrl(req),
       redirectUri: getRedirectUri(req),
-      kvEnabled: isKvEnabled()
+      kvEnabled: isPersistentStorageEnabled()
     });
   }
 

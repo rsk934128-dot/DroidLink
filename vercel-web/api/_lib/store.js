@@ -19,6 +19,143 @@ function getKvToken() {
   ).trim();
 }
 
+const POSTGRES_URL_RE = /^postgres(?:ql)?:\/\//i;
+const PG_CLEANUP_INTERVAL_MS = 5 * 60 * 1000;
+
+function getPostgresUrl() {
+  const candidates = [
+    process.env.DATABASE_URL,
+    process.env.POSTGRES_URL,
+    process.env.PRISMA_DATABASE_URL
+  ];
+  for (const raw of candidates) {
+    const url = String(raw || '').trim();
+    if (url && POSTGRES_URL_RE.test(url)) {
+      return url;
+    }
+  }
+  return '';
+}
+
+function isKvEnabled() {
+  return Boolean(getKvUrl() && getKvToken());
+}
+
+function isPostgresEnabled() {
+  return Boolean(getPostgresUrl());
+}
+
+function isPersistentStorageEnabled() {
+  return isKvEnabled() || isPostgresEnabled();
+}
+
+function getStorageMode() {
+  if (isKvEnabled()) return 'vercel-kv';
+  if (isPostgresEnabled()) return 'postgres';
+  return 'file-cache';
+}
+
+function resolvePgSslOption(connUrl) {
+  try {
+    const parsed = new URL(connUrl);
+    const host = String(parsed.hostname || '').toLowerCase();
+    const sslMode = String(parsed.searchParams.get('sslmode') || '').toLowerCase();
+    if (sslMode === 'disable' || host === 'localhost' || host === '127.0.0.1' || host === '::1') {
+      return false;
+    }
+    if (sslMode === 'no-verify') {
+      return { rejectUnauthorized: false };
+    }
+    return { rejectUnauthorized: true };
+  } catch {
+    return { rejectUnauthorized: true };
+  }
+}
+
+function getPgState() {
+  if (!globalThis.__droidlinkPgState) {
+    globalThis.__droidlinkPgState = {
+      url: '',
+      pool: null,
+      initPromise: null,
+      lastCleanupAt: 0
+    };
+  }
+  return globalThis.__droidlinkPgState;
+}
+
+function getPgPool() {
+  if (globalThis.__droidlinkPgPool) {
+    return globalThis.__droidlinkPgPool;
+  }
+  const url = getPostgresUrl();
+  if (!url) {
+    throw new Error('PostgreSQL connection URL is not configured');
+  }
+  const state = getPgState();
+  if (state.pool && state.url === url) {
+    return state.pool;
+  }
+  if (state.pool && state.url !== url) {
+    const prevPool = state.pool;
+    state.pool = null;
+    state.initPromise = null;
+    state.lastCleanupAt = 0;
+    if (typeof prevPool.end === 'function') {
+      prevPool.end().catch(() => {});
+    }
+  }
+  const { Pool } = require('pg');
+  const pool = new Pool({
+    connectionString: url,
+    max: 5,
+    idleTimeoutMillis: 10000,
+    connectionTimeoutMillis: 8000,
+    ssl: resolvePgSslOption(url)
+  });
+  state.url = url;
+  state.pool = pool;
+  state.initPromise = null;
+  return pool;
+}
+
+async function ensurePgTable() {
+  const pool = getPgPool();
+  const state = getPgState();
+  if (!state.initPromise) {
+    state.initPromise = (async () => {
+      await pool.query(
+        'CREATE TABLE IF NOT EXISTS droidlink_kv (' +
+          'key TEXT PRIMARY KEY, ' +
+          'value JSONB NOT NULL, ' +
+          'expires_at BIGINT NOT NULL DEFAULT 0, ' +
+          'updated_at BIGINT NOT NULL DEFAULT 0' +
+        ')'
+      );
+      await pool.query(
+        'CREATE INDEX IF NOT EXISTS idx_droidlink_kv_expires_at ' +
+          'ON droidlink_kv (expires_at) WHERE expires_at > 0'
+      );
+    })().catch((err) => {
+      state.initPromise = null;
+      throw err;
+    });
+  }
+  await state.initPromise;
+  return pool;
+}
+
+function maybeCleanupExpiredPgRows(pool) {
+  const state = getPgState();
+  const now = Date.now();
+  if (now - (state.lastCleanupAt || 0) < PG_CLEANUP_INTERVAL_MS) return;
+  state.lastCleanupAt = now;
+  pool.query(
+    'DELETE FROM droidlink_kv WHERE expires_at > 0 AND expires_at <= $1',
+    [now]
+  ).catch(() => {});
+}
+
 const ONLINE_WINDOW_MS = Math.max(
   35000,
   Number(process.env.DROIDLINK_ONLINE_WINDOW_MS || 120000)
@@ -55,7 +192,7 @@ function pruneExpiredFromMap(targetMap) {
 }
 
 function syncFromDiskIfNeeded() {
-  if (isKvEnabled()) return;
+  if (isPersistentStorageEnabled()) return;
   const filePath = getStoreFilePath();
   if (diskState.filePath !== filePath) {
     memStore.clear();
@@ -90,7 +227,7 @@ function syncFromDiskIfNeeded() {
 }
 
 function flushToDisk() {
-  if (isKvEnabled()) return;
+  if (isPersistentStorageEnabled()) return;
   const filePath = getStoreFilePath();
   try {
     pruneExpiredFromMap(memStore);
@@ -122,6 +259,7 @@ function getSessionSecret() {
     process.env.VERCEL_PROJECT_ID ||
     process.env.VERCEL_PROJECT_PRODUCTION_URL ||
     getKvUrl() ||
+    getPostgresUrl() ||
     process.env.GOOGLE_CLIENT_SECRET ||
     process.env.GOOGLE_CLIENT_ID;
   if (projectSeed && String(projectSeed).trim()) {
@@ -131,14 +269,6 @@ function getSessionSecret() {
     globalThis.__droidlinkSessionSecret = crypto.randomBytes(32).toString('hex');
   }
   return globalThis.__droidlinkSessionSecret;
-}
-
-function isKvEnabled() {
-  return Boolean(getKvUrl() && getKvToken());
-}
-
-function getStorageMode() {
-  return isKvEnabled() ? 'vercel-kv' : 'file-cache';
 }
 
 async function kvCmd(args) {
@@ -187,6 +317,24 @@ async function getJson(key) {
       return null;
     }
   }
+  if (isPostgresEnabled()) {
+    const pool = await ensurePgTable();
+    const res = await pool.query(
+      'SELECT value, expires_at FROM droidlink_kv WHERE key = $1',
+      [String(key)]
+    );
+    const row = res && res.rows && res.rows[0];
+    if (!row) return null;
+    const exp = Number(row.expires_at || 0);
+    if (exp > 0 && Date.now() > exp) {
+      pool.query(
+        'DELETE FROM droidlink_kv WHERE key = $1 AND expires_at > 0 AND expires_at <= $2',
+        [String(key), Date.now()]
+      ).catch(() => {});
+      return null;
+    }
+    return row.value === undefined ? null : row.value;
+  }
   syncFromDiskIfNeeded();
   const entry = memStore.get(key);
   if (!entry) return null;
@@ -208,6 +356,20 @@ async function setJson(key, value, ttlSeconds = 0) {
     }
     return;
   }
+  if (isPostgresEnabled()) {
+    const pool = await ensurePgTable();
+    const now = Date.now();
+    const expiresAt = ttlSeconds > 0 ? now + ttlSeconds * 1000 : 0;
+    await pool.query(
+      'INSERT INTO droidlink_kv (key, value, expires_at, updated_at) ' +
+        'VALUES ($1, $2::jsonb, $3, $4) ' +
+        'ON CONFLICT (key) DO UPDATE ' +
+        'SET value = EXCLUDED.value, expires_at = EXCLUDED.expires_at, updated_at = EXCLUDED.updated_at',
+      [String(key), serialized, expiresAt, now]
+    );
+    maybeCleanupExpiredPgRows(pool);
+    return;
+  }
   syncFromDiskIfNeeded();
   memStore.set(key, {
     val: JSON.parse(serialized),
@@ -223,6 +385,11 @@ async function deleteJson(key) {
     await kvCmd(['DEL', key]);
     return;
   }
+  if (isPostgresEnabled()) {
+    const pool = await ensurePgTable();
+    await pool.query('DELETE FROM droidlink_kv WHERE key = $1', [String(key)]);
+    return;
+  }
   syncFromDiskIfNeeded();
   const existed = memStore.delete(key);
   if (existed && !isEphemeralKey(key)) {
@@ -231,8 +398,9 @@ async function deleteJson(key) {
 }
 
 async function pushQueue(key, item, ttlSeconds = 120, maxItems = 120) {
+  const cap = Math.max(20, maxItems);
   if (isKvEnabled()) {
-    const keep = String(-Math.max(20, maxItems));
+    const keep = String(-cap);
     await kvPipeline([
       ['RPUSH', key, JSON.stringify(item)],
       ['LTRIM', key, keep, '-1'],
@@ -240,9 +408,36 @@ async function pushQueue(key, item, ttlSeconds = 120, maxItems = 120) {
     ]);
     return;
   }
+  if (isPostgresEnabled()) {
+    const pool = await ensurePgTable();
+    const now = Date.now();
+    const expiresAt = ttlSeconds > 0 ? now + ttlSeconds * 1000 : 0;
+    const itemJson = JSON.stringify(item);
+    await pool.query(
+      'INSERT INTO droidlink_kv (key, value, expires_at, updated_at) ' +
+        'VALUES ($1, jsonb_build_array($2::jsonb), $3, $4) ' +
+        'ON CONFLICT (key) DO UPDATE SET ' +
+        'value = COALESCE((' +
+          'SELECT jsonb_agg(elem ORDER BY ord) FROM (' +
+            'SELECT elem, ord FROM jsonb_array_elements(' +
+              'CASE ' +
+                "WHEN (droidlink_kv.expires_at = 0 OR droidlink_kv.expires_at > $4) AND jsonb_typeof(droidlink_kv.value) = 'array' " +
+                  'THEN droidlink_kv.value || jsonb_build_array($2::jsonb) ' +
+                'ELSE jsonb_build_array($2::jsonb) ' +
+              'END' +
+            ') WITH ORDINALITY AS t(elem, ord) ' +
+            'ORDER BY ord DESC LIMIT $5' +
+          ') capped' +
+        '), jsonb_build_array($2::jsonb)), ' +
+        'expires_at = $3, updated_at = $4',
+      [String(key), itemJson, expiresAt, now, cap]
+    );
+    maybeCleanupExpiredPgRows(pool);
+    return;
+  }
   const list = (await getJson(key)) || [];
   list.push(item);
-  await setJson(key, list.slice(-Math.max(20, maxItems)), ttlSeconds);
+  await setJson(key, list.slice(-cap), ttlSeconds);
 }
 
 async function drainQueue(key) {
@@ -260,6 +455,18 @@ async function drainQueue(key) {
       } catch {}
     }
     return items;
+  }
+  if (isPostgresEnabled()) {
+    const pool = await ensurePgTable();
+    const res = await pool.query(
+      'DELETE FROM droidlink_kv WHERE key = $1 RETURNING value, expires_at',
+      [String(key)]
+    );
+    const row = res && res.rows && res.rows[0];
+    if (!row) return [];
+    const exp = Number(row.expires_at || 0);
+    if (exp > 0 && Date.now() > exp) return [];
+    return Array.isArray(row.value) ? row.value : [];
   }
   syncFromDiskIfNeeded();
   const list = (await getJson(key)) || [];
@@ -530,7 +737,10 @@ function normalizeEmail(email) {
 module.exports = {
   ONLINE_WINDOW_MS,
   SESSION_TTL_SEC,
+  getPostgresUrl,
   isKvEnabled,
+  isPostgresEnabled,
+  isPersistentStorageEnabled,
   getStorageMode,
   getJson,
   setJson,
