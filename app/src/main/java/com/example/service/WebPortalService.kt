@@ -166,7 +166,7 @@ class WebPortalService : Service(), LifecycleOwner {
             )
         }
 
-        fun scheduleKeepaliveAlarm(context: Context, delayMs: Long = 85_000L) {
+        fun scheduleKeepaliveAlarm(context: Context, delayMs: Long = 60_000L) {
             runCatching {
                 val appCtx = context.applicationContext
                 val alarmManager = appCtx.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return

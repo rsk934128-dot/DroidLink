@@ -19,6 +19,11 @@ import android.telephony.SubscriptionManager
 import android.telephony.TelephonyManager
 import androidx.core.content.ContextCompat
 import com.example.data.remote.CloudHttpClient
+import kotlinx.coroutines.CoroutineExceptionHandler
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import okhttp3.Request
 import org.json.JSONArray
 import org.json.JSONObject
@@ -27,6 +32,7 @@ import java.net.NetworkInterface
 import java.util.Locale
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 
 data class SimCardInfo(
     val slotIndex: Int,
@@ -127,6 +133,11 @@ object DeviceTelemetryHelper {
     @Volatile
     var isEcoBatteryMode: Boolean = false
         private set
+
+    private val geoFetchInFlight = AtomicBoolean(false)
+    private val geoScope = CoroutineScope(
+        SupervisorJob() + Dispatchers.IO + CoroutineExceptionHandler { _, _ -> }
+    )
 
     fun readBatteryOptimizationSnapshot(context: Context): BatteryOptimizationSnapshot {
         val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
@@ -475,10 +486,14 @@ object DeviceTelemetryHelper {
         GeofenceMonitor.evaluateAsync(context, loc.latitude, loc.longitude)
     }
 
-    fun refreshDeviceTelemetry(context: Context, forcePublicIpLookup: Boolean = false) {
-        val simCards = readSimCards(context)
-        val loc = readBestLocation(context)
-        val localIp = getLocalIpAddress()
+    fun refreshDeviceTelemetry(
+        context: Context,
+        forcePublicIpLookup: Boolean = false,
+        allowBlockingNetworkLookup: Boolean = forcePublicIpLookup
+    ) {
+        val simCards = runCatching { readSimCards(context) }.getOrDefault(emptyList())
+        val loc = runCatching { readBestLocation(context) }.getOrNull()
+        val localIp = runCatching { getLocalIpAddress() }.getOrDefault("")
 
         ServiceStateBus.updateSimAndLocation(
             localIp = localIp,
@@ -506,9 +521,22 @@ object DeviceTelemetryHelper {
         val geoRefreshIntervalMs = if (shouldThrottleForBattery(context, isEcoBatteryMode)) 420_000L else 180_000L
         if (forcePublicIpLookup || now - lastPublicGeoFetchMs > geoRefreshIntervalMs || ServiceStateBus.state.value.publicIp.isBlank()) {
             lastPublicGeoFetchMs = now
-            val res = lookupIpInfo("")
-            if (res.success) {
-                ServiceStateBus.updatePublicIpGeo(res)
+            if (allowBlockingNetworkLookup) {
+                val res = lookupIpInfo("")
+                if (res.success) {
+                    ServiceStateBus.updatePublicIpGeo(res)
+                }
+            } else if (geoFetchInFlight.compareAndSet(false, true)) {
+                geoScope.launch {
+                    try {
+                        val res = lookupIpInfo("")
+                        if (res.success) {
+                            ServiceStateBus.updatePublicIpGeo(res)
+                        }
+                    } finally {
+                        geoFetchInFlight.set(false)
+                    }
+                }
             }
         }
     }

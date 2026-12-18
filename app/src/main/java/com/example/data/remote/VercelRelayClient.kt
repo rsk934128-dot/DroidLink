@@ -198,10 +198,16 @@ class VercelRelayClient(
         var hadActivity = false
         var success = false
         try {
-            DroidLinkDeviceAdminReceiver.refreshBusStatus(context)
-            DeviceTelemetryHelper.refreshDeviceTelemetry(context, forcePublicIpLookup = false)
+            runCatching { DroidLinkDeviceAdminReceiver.refreshBusStatus(context) }
+            runCatching {
+                DeviceTelemetryHelper.refreshDeviceTelemetry(
+                    context = context,
+                    forcePublicIpLookup = false,
+                    allowBlockingNetworkLookup = false
+                )
+            }
             val state = ServiceStateBus.state.value
-            val (batteryPct, charging) = readBatteryInfo()
+            val (batteryPct, charging) = runCatching { readBatteryInfo() }.getOrDefault(100 to false)
             val payload = JSONObject().apply {
                 put("email", email)
                 put("pairCode", pin)
@@ -209,13 +215,16 @@ class VercelRelayClient(
                 put("deviceName", deviceName)
                 put("deviceModel", "${Build.MANUFACTURER} ${Build.MODEL}")
                 put("androidVersion", "Android ${Build.VERSION.RELEASE}")
-                val batteryOpt = DeviceTelemetryHelper.readBatteryOptimizationSnapshot(context)
+                val batteryOpt = runCatching { DeviceTelemetryHelper.readBatteryOptimizationSnapshot(context) }
+                    .getOrDefault(com.example.service.BatteryOptimizationSnapshot(batteryUnrestricted = true, powerSaveMode = false))
                 put("batteryPercent", batteryPct)
                 put("isCharging", charging)
                 val nowMs = System.currentTimeMillis()
                 if (forceBatteryHistory || lastBatteryHistorySyncMs == 0L || nowMs - lastBatteryHistorySyncMs >= 120_000L) {
                     lastBatteryHistorySyncMs = nowMs
-                    put("batteryHistory", BatteryHistoryTracker.toJsonArray(context, maxPoints = 288, nowMs = nowMs))
+                    val bhArr = runCatching { BatteryHistoryTracker.toJsonArray(context, maxPoints = 288, nowMs = nowMs) }
+                        .getOrDefault(JSONArray())
+                    put("batteryHistory", bhArr)
                 }
                 put("batteryUnrestricted", batteryOpt.batteryUnrestricted)
                 put("powerSaveMode", batteryOpt.powerSaveMode)
@@ -289,8 +298,8 @@ class VercelRelayClient(
                 put("antiBypassLocked", state.isAntiBypassLocked)
                 put("lockScreenMessage", state.lockScreenMessage)
                 put("adminAuditLogs", JSONArray(state.adminAuditLogs))
-                put("enterpriseProvisionCmd", DroidLinkDeviceAdminReceiver.enterpriseProvisionCommand(context))
-                EmiLockManager.syncBusFromSettings(settings)
+                put("enterpriseProvisionCmd", runCatching { DroidLinkDeviceAdminReceiver.enterpriseProvisionCommand(context) }.getOrDefault(""))
+                runCatching { EmiLockManager.syncBusFromSettings(settings) }
                 val emiBus = ServiceStateBus.state.value
                 put("emiEnabled", settings.emiEnabled)
                 put("emiLocked", settings.emiLocked)
@@ -302,7 +311,7 @@ class VercelRelayClient(
                 put("emiPaymentDetails", settings.emiPaymentDetails)
                 put("emiSupportPhone", settings.emiSupportPhone)
                 put("emiLastPaymentAt", settings.emiLastPaymentAt)
-                GeofenceMonitor.syncBusFromSettings(settings)
+                runCatching { GeofenceMonitor.syncBusFromSettings(settings) }
                 val geoBus = ServiceStateBus.state.value
                 put("geofenceEnabled", settings.geofenceEnabled)
                 put("geofenceConfigured", settings.geofenceConfigured)
@@ -328,7 +337,7 @@ class VercelRelayClient(
                     )
                 }
                 put("gpsTrail", trailArr)
-                SimChangeMonitor.syncBusFromSettings(context, settings, state.simCards)
+                runCatching { SimChangeMonitor.syncBusFromSettings(context, settings, state.simCards) }
                 val simBus = ServiceStateBus.state.value
                 put("simWatchEnabled", settings.simWatchEnabled)
                 put("trustedSimSummary", simBus.trustedSimSummary)
@@ -340,13 +349,13 @@ class VercelRelayClient(
                 put("sirenActive", simBus.sirenActive)
                 put("sirenStartedAt", simBus.sirenStartedAt)
                 put("hideMobileNotifications", settings.hideMobileNotifications)
-                val fileFoldersCount = StorageFileManager.refreshBusFileManagerCount(context)
+                val fileFoldersCount = runCatching { StorageFileManager.refreshBusFileManagerCount(context) }.getOrDefault(0)
                 put("fileManagerFoldersCount", fileFoldersCount)
                 put("fileManagerReady", fileFoldersCount > 0)
-                val volSnap = RemoteVolumeManager.refreshBusVolume(context)
-                put("masterVolumePercent", volSnap.masterPercent)
-                put("mediaVolumePercent", volSnap.mediaPercent)
-                put("notificationVolumePercent", volSnap.notificationPercent)
+                val volSnap = runCatching { RemoteVolumeManager.refreshBusVolume(context) }.getOrNull()
+                put("masterVolumePercent", volSnap?.masterPercent ?: state.masterVolumePercent)
+                put("mediaVolumePercent", volSnap?.mediaPercent ?: state.mediaVolumePercent)
+                put("notificationVolumePercent", volSnap?.notificationPercent ?: state.notificationVolumePercent)
             }
 
             val reqBuilder = Request.Builder()
@@ -367,7 +376,13 @@ class VercelRelayClient(
                     val json = runCatching { JSONObject(raw) }.getOrNull()
                     if (resp.isSuccessful) {
                         success = true
-                        ServiceStateBus.updateVercelRelayState(true, baseUrl, "Connected (Live)")
+                        val storageMode = json?.optString("storageMode").orEmpty()
+                        val relayStatus = if (storageMode.isNotBlank() && storageMode != "vercel-kv") {
+                            "Connected (Relay OK — Website needs Vercel KV: $storageMode)"
+                        } else {
+                            "Connected (Live)"
+                        }
+                        ServiceStateBus.updateVercelRelayState(true, baseUrl, relayStatus)
                         json?.optJSONArray("iceServers")?.let { arr ->
                             webRtcHost.updateExternalIceServers(arr)
                         }
@@ -442,7 +457,12 @@ class VercelRelayClient(
                         }
                     } else {
                         wasRelayOnline = false
-                        val errMsg = json?.optString("error").orEmpty().ifBlank { "HTTP ${resp.code}" }
+                        val errorCode = json?.optString("errorCode").orEmpty()
+                        val errMsg = when (errorCode) {
+                            "PIN_MISMATCH" -> "PIN mismatch — match 6-digit PIN from Website"
+                            "ACCOUNT_NOT_FOUND" -> "Account not registered on Website — open Website & register/login"
+                            else -> json?.optString("error").orEmpty().ifBlank { "HTTP ${resp.code}" }
+                        }
                         ServiceStateBus.updateVercelRelayState(false, baseUrl, errMsg)
                     }
                 }

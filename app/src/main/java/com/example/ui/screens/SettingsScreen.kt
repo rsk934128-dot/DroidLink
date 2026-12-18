@@ -105,6 +105,9 @@ fun SettingsScreen(
     var turnCredentialInput by remember { mutableStateOf(settings.customTurnCredential) }
     var forceTurnRelayInput by remember { mutableStateOf(settings.forceTurnRelay) }
 
+    var lastSyncedPort by remember { mutableStateOf(settings.portalPort.toString()) }
+    var lastSyncedPin by remember { mutableStateOf(settings.pairingPin) }
+
     LaunchedEffect(settings) {
         if (urlInput.isEmpty() && settings.websiteUploadUrl.isNotEmpty()) {
             urlInput = settings.websiteUploadUrl
@@ -125,8 +128,15 @@ fun SettingsScreen(
             turnCredentialInput = settings.customTurnCredential
         }
         forceTurnRelayInput = settings.forceTurnRelay
-        portInput = settings.portalPort.toString()
-        pinInput = settings.pairingPin
+        val nextPort = settings.portalPort.toString()
+        if (nextPort != lastSyncedPort) {
+            portInput = nextPort
+            lastSyncedPort = nextPort
+        }
+        if (settings.pairingPin != lastSyncedPin) {
+            pinInput = settings.pairingPin
+            lastSyncedPin = settings.pairingPin
+        }
     }
 
     Box(

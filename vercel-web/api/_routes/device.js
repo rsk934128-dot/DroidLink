@@ -352,11 +352,13 @@ module.exports = async function handler(req, res) {
     }));
 
     const requestedId = req.query?.deviceId ? cleanDeviceId(req.query.deviceId) : '';
+    const manualSelection = req.query?.manual === '1' || req.query?.manual === 'true';
+    const onlineDev = devices.find((d) => d.online);
+    const requestedDev = requestedId ? devices.find((d) => d.deviceId === requestedId) : null;
     let activeDeviceId = '';
-    if (requestedId && devices.some((d) => d.deviceId === requestedId)) {
-      activeDeviceId = requestedId;
+    if (requestedDev && (requestedDev.online || manualSelection || !onlineDev)) {
+      activeDeviceId = requestedDev.deviceId;
     } else {
-      const onlineDev = devices.find((d) => d.online);
       activeDeviceId = (onlineDev || devices[0])?.deviceId || '';
     }
 
@@ -703,6 +705,8 @@ module.exports = async function handler(req, res) {
     return res.status(200).json({
       ok: true,
       deviceId,
+      storageMode: getStorageMode(),
+      onlineWindowMs: ONLINE_WINDOW_MS,
       commands,
       iceServers: iceResolved.iceServers,
       hasTurn: iceResolved.hasTurn,

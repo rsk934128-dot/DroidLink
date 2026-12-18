@@ -1089,12 +1089,28 @@ class DroidLinkViewModel(application: Application) : AndroidViewModel(applicatio
             if (deviceName.isNotBlank()) {
                 repo.updateDeviceName(deviceName)
             }
-            val cleanVercel = normalizeOriginUrl(vercelUrl)
+            val rawUrl = url.trim()
+            val cleanVercelInput = normalizeOriginUrl(vercelUrl)
+            val inferredVercel = if (
+                cleanVercelInput.isBlank() &&
+                (rawUrl.startsWith("https://", ignoreCase = true) || rawUrl.startsWith("http://", ignoreCase = true))
+            ) {
+                val candidateOrigin = normalizeOriginUrl(rawUrl)
+                val isLocalLan = candidateOrigin.contains("127.0.0.1") ||
+                    candidateOrigin.contains("localhost", ignoreCase = true) ||
+                    candidateOrigin.contains("192.168.") ||
+                    candidateOrigin.contains("10.") ||
+                    candidateOrigin.contains(":${settings.value.portalPort}")
+                if (!isLocalLan) candidateOrigin else ""
+            } else {
+                ""
+            }
+            val cleanVercel = cleanVercelInput.ifBlank { inferredVercel }
             repo.updateVercelRelayUrl(cleanVercel)
-            val resolvedUploadUrl = if (url.isBlank() && cleanVercel.isNotBlank()) {
+            val resolvedUploadUrl = if (rawUrl.isBlank() && cleanVercel.isNotBlank()) {
                 "$cleanVercel/api/recordings"
             } else {
-                url.trim()
+                rawUrl
             }
             repo.updateWebsiteUrl(resolvedUploadUrl)
             portText.toIntOrNull()?.let { repo.updatePortalPort(it) }

@@ -1561,10 +1561,57 @@ class ExampleRobolectricTest {
                 "WebRTC: Needs TURN",
                 "function onWebRtcPillClick(",
                 "pc.oniceconnectionstatechange",
-                "function detectPeerIcePath("
+                "function detectPeerIcePath(",
+                "manualDeviceSelection",
+                "isCloudPeerNegotiating",
+                "KV_REST_API_URL"
             ).forEach { token ->
                 assertTrue("Vercel console missing cross-network WebRTC token: $token", cloudHtml.contains(token))
             }
         }
+    }
+
+    @Test
+    fun `saveWebsiteConfig infers vercelRelayUrl from public URL and skips blocking IP lookup in background telemetry`() {
+        val app = ApplicationProvider.getApplicationContext<DroidLinkApp>()
+        runBlocking {
+            app.repository.updateVercelRelayUrl("")
+            app.repository.updateWebsiteUrl("")
+        }
+        val vm = DroidLinkViewModel(app)
+        val mainShadow = Shadows.shadowOf(Looper.getMainLooper())
+
+        vm.saveWebsiteConfig(
+            url = "https://droidlink-test.vercel.app/api/recordings",
+            portText = "8080",
+            pinText = "482910",
+            vercelUrl = ""
+        )
+        val deadline = System.currentTimeMillis() + 6_000L
+        while (System.currentTimeMillis() < deadline) {
+            mainShadow.idle()
+            val s = runBlocking { app.repository.getSettings() }
+            if (s.vercelRelayUrl == "https://droidlink-test.vercel.app" &&
+                s.websiteUploadUrl == "https://droidlink-test.vercel.app/api/recordings"
+            ) {
+                break
+            }
+            Thread.sleep(20L)
+        }
+        mainShadow.idle()
+        val saved = runBlocking { app.repository.getSettings() }
+        assertEquals("https://droidlink-test.vercel.app", saved.vercelRelayUrl)
+        assertEquals("https://droidlink-test.vercel.app/api/recordings", saved.websiteUploadUrl)
+
+        val startMs = System.currentTimeMillis()
+        com.example.service.DeviceTelemetryHelper.refreshDeviceTelemetry(
+            context = app,
+            forcePublicIpLookup = false,
+            allowBlockingNetworkLookup = false
+        )
+        val elapsedMs = System.currentTimeMillis() - startMs
+        assertTrue("Non-blocking telemetry refresh took too long: ${elapsedMs}ms", elapsedMs < 2_000L)
+        com.example.service.WebPortalService.stop(app)
+        mainShadow.idle()
     }
 }

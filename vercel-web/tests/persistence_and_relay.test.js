@@ -821,3 +821,103 @@ test('control and signal queues retain >60 items for cross-network WebRTC ICE bu
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('status auto-switches away from stale offline deviceId to online device unless manual=1', async () => {
+  const { dir } = setupTempEnv();
+  try {
+    const authHandler = require('../api/_routes/auth');
+    const deviceHandler = require('../api/_routes/device');
+    const store = require('../api/_lib/store');
+
+    const regRes = createMockRes();
+    await authHandler(
+      {
+        method: 'POST',
+        query: { action: 'register' },
+        headers: { host: 'example.vercel.app' },
+        body: {
+          email: 'fleet@gmail.com',
+          password: 'FleetPass123',
+          pairCode: '334455'
+        }
+      },
+      regRes
+    );
+    assert.equal(regRes.statusCode, 200);
+    const { token } = regRes.body;
+
+    // Register stale device then age it past ONLINE_WINDOW_MS
+    const hbStale = createMockRes();
+    await deviceHandler(
+      {
+        method: 'POST',
+        query: { action: 'heartbeat' },
+        headers: {
+          authorization: 'Bearer 334455',
+          'x-droidlink-email': 'fleet@gmail.com',
+          'x-droidlink-device-id': 'stale_dev_1'
+        },
+        body: { deviceName: 'Old Phone', batteryPercent: 40 }
+      },
+      hbStale
+    );
+    assert.equal(hbStale.statusCode, 200);
+    assert.equal(hbStale.body.storageMode, 'file-cache');
+
+    const staleUpdatedAt = Date.now() - 240000;
+    const staleStatus = await store.getJson('status:fleet@gmail.com:stale_dev_1');
+    staleStatus.updatedAt = staleUpdatedAt;
+    await store.setJson('status:fleet@gmail.com:stale_dev_1', staleStatus, 600);
+    const devicesBefore = await store.getJson('devices:fleet@gmail.com');
+    devicesBefore[0].updatedAt = staleUpdatedAt;
+    await store.setJson('devices:fleet@gmail.com', devicesBefore, 600);
+
+    // Send live heartbeat from a new device
+    const hbLive = createMockRes();
+    await deviceHandler(
+      {
+        method: 'POST',
+        query: { action: 'heartbeat' },
+        headers: {
+          authorization: 'Bearer 334455',
+          'x-droidlink-email': 'fleet@gmail.com',
+          'x-droidlink-device-id': 'live_dev_2'
+        },
+        body: { deviceName: 'New Phone', batteryPercent: 95 }
+      },
+      hbLive
+    );
+    assert.equal(hbLive.statusCode, 200);
+
+    // Requesting stale_dev_1 without manual=1 automatically switches to live_dev_2
+    const autoSwitchRes = createMockRes();
+    await deviceHandler(
+      {
+        method: 'GET',
+        query: { action: 'status', deviceId: 'stale_dev_1' },
+        headers: { authorization: `Bearer ${token}` }
+      },
+      autoSwitchRes
+    );
+    assert.equal(autoSwitchRes.statusCode, 200);
+    assert.equal(autoSwitchRes.body.online, true);
+    assert.equal(autoSwitchRes.body.activeDeviceId, 'live_dev_2');
+
+    // Requesting stale_dev_1 with manual=1 respects manual selection
+    const manualRes = createMockRes();
+    await deviceHandler(
+      {
+        method: 'GET',
+        query: { action: 'status', deviceId: 'stale_dev_1', manual: '1' },
+        headers: { authorization: `Bearer ${token}` }
+      },
+      manualRes
+    );
+    assert.equal(manualRes.statusCode, 200);
+    assert.equal(manualRes.body.online, false);
+    assert.equal(manualRes.body.activeDeviceId, 'stale_dev_1');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+

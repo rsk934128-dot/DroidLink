@@ -2746,6 +2746,7 @@
     let allRecordings = [];
     let lastRttMs = null;
     let selectedDeviceId = '';
+    let manualDeviceSelection = false;
     let knownDevices = [];
 
     let lastHostOnline = false;
@@ -3658,6 +3659,8 @@
     function selectDevice(deviceId) {
       if (!deviceId || deviceId === selectedDeviceId) return;
       selectedDeviceId = deviceId;
+      const targetDev = knownDevices.find((x) => x.deviceId === deviceId);
+      manualDeviceSelection = Boolean(targetDev && !targetDev.online);
       hasAutoCenteredMap = false;
       batAlertDismissedKey = '';
       lastBatAlertTriggered = false;
@@ -3692,6 +3695,7 @@
       if (res.ok) {
         if (selectedDeviceId === deviceId) {
           selectedDeviceId = '';
+          manualDeviceSelection = false;
           closeAllPeers();
         }
         showToast('Device removed from fleet');
@@ -4873,7 +4877,9 @@
       pollStatusInFlight = true;
       let timeoutId = null;
       try {
-        const qs = selectedDeviceId ? `&deviceId=${encodeURIComponent(selectedDeviceId)}` : '';
+        const qs = selectedDeviceId
+          ? `&deviceId=${encodeURIComponent(selectedDeviceId)}${manualDeviceSelection ? '&manual=1' : ''}`
+          : '';
         const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
         if (controller) {
           timeoutId = setTimeout(() => controller.abort(), 8000);
@@ -4909,6 +4915,14 @@
         });
         if (data.activeDeviceId) {
           selectedDeviceId = data.activeDeviceId;
+        }
+        if (data.online) {
+          manualDeviceSelection = false;
+        } else if (!p2pAliveNow && !manualDeviceSelection) {
+          const onlineAlt = knownDevices.find((x) => x.online && x.deviceId !== selectedDeviceId);
+          if (onlineAlt) {
+            selectedDeviceId = onlineAlt.deviceId;
+          }
         }
         if (data.pairCode) {
           document.getElementById('qrPairCode').textContent = data.pairCode;
@@ -5189,20 +5203,41 @@
           applyLiveP2pFallback(p2pDev, data);
         } else {
           lastHostOnline = false;
-          if (rtcPeers.control.pc || rtcPeers.screen.pc || rtcPeers.camera.pc || rtcPeers.mic.pc) {
-            closeAllPeers();
-          }
+          ['control', 'screen', 'camera', 'mic'].forEach((ch) => {
+            if (rtcPeers[ch]?.pc && !isCloudPeerNegotiating(ch)) {
+              closePeer(ch);
+            }
+          });
           connPill.className = 'pill';
           connLabel.textContent = 'Device Offline';
           pairedBadge.className = 'pill';
           pairedBadge.textContent = knownDevices.length ? `${knownDevices.length} Paired (Offline)` : 'Waiting Phone Heartbeat';
+          const banner = document.getElementById('liveEventBanner');
+          const bannerTxt = document.getElementById('liveEventText');
+          const permStrip = document.getElementById('livePermStrip');
+          if (banner && bannerTxt && permStrip) {
+            if (data.storageMode && data.storageMode !== 'vercel-kv') {
+              banner.style.display = 'flex';
+              banner.style.borderColor = 'rgba(245,158,11,0.65)';
+              banner.style.background = 'rgba(245,158,11,0.10)';
+              bannerTxt.style.color = 'var(--warn-ink)';
+              bannerTxt.textContent = lang === 'bn'
+                ? 'সার্ভারে Vercel KV / Upstash Redis যুক্ত নেই (file-cache মোড) — ফোনে Connected দেখালেও ওয়েবসাইটে Device Offline দেখাতে পারে। Vercel → Storage থেকে KV যুক্ত করুন।'
+                : 'Server is missing Vercel KV / Upstash Redis (ephemeral file-cache) — phone may show Connected while Website shows Device Offline across serverless instances. Link Vercel KV (KV_REST_API_URL & KV_REST_API_TOKEN).';
+              permStrip.textContent = `Storage: ${data.storageMode}`;
+              permStrip.className = 'pill';
+              updateActionButtons('', false, false);
+            } else {
+              banner.style.display = 'none';
+            }
+          }
           evaluateLowBatteryAlert(null);
           syncBatteryOptimizationUi(null);
           renderOfflineRecordingQueue(d || null);
           updateBatteryHistoryFromStatus(data.activeDeviceId || selectedDeviceId || 'default', data.batteryHistory || d?.batteryHistory, null);
           renderDiag([
             ['Hosting Platform', 'Vercel Serverless'],
-            ['Storage Mode', data.storageMode || 'memory'],
+            ['Storage Mode', data.storageMode === 'vercel-kv' ? 'vercel-kv (Persistent)' : `${data.storageMode || 'file-cache'} (Ephemeral — Configure KV_REST_API_URL)`],
             ['Paired Fleet', `${knownDevices.length} device(s)`],
             ['Phone Host', 'Offline — Scan QR from DroidLink app']
           ]);

@@ -27,10 +27,12 @@ object CloudHttpClient {
     private val dohCache = ConcurrentHashMap<String, CachedDnsEntry>()
     private val ipv4Regex = Regex("^\\d{1,3}(\\.\\d{1,3}){3}$")
 
+    private val ipv6Regex = Regex("^[0-9a-fA-F:]+$")
+
     private val bootstrapClient: OkHttpClient by lazy {
         OkHttpClient.Builder()
-            .connectTimeout(4, TimeUnit.SECONDS)
-            .readTimeout(4, TimeUnit.SECONDS)
+            .connectTimeout(3, TimeUnit.SECONDS)
+            .readTimeout(3, TimeUnit.SECONDS)
             .retryOnConnectionFailure(true)
             .build()
     }
@@ -97,10 +99,10 @@ object CloudHttpClient {
             }
 
             val systemAddrs = runCatching { Dns.SYSTEM.lookup(cleanHost) }.getOrDefault(emptyList())
-            val dohAddrs = resolveViaDoh(cleanHost)
+            val systemHasIpv4 = systemAddrs.any { it is java.net.Inet4Address }
+            val systemHasIpv6 = systemAddrs.any { it is java.net.Inet6Address }
+            val dohAddrs = resolveViaDoh(cleanHost, preferIpv6First = systemHasIpv6 && !systemHasIpv4)
 
-            // Prefer alternate DoH-resolved IPs first if system DNS returned a throttled edge IP,
-            // then keep system addresses as backup without duplicates.
             val merged = LinkedHashMap<String, InetAddress>()
             for (addr in dohAddrs) {
                 addr.hostAddress?.let { merged.putIfAbsent(it, addr) }
@@ -117,13 +119,23 @@ object CloudHttpClient {
             return result
         }
 
-        private fun resolveViaDoh(hostname: String): List<InetAddress> {
-            val endpoints = listOf(
+        private fun resolveViaDoh(hostname: String, preferIpv6First: Boolean): List<InetAddress> {
+            val v6Endpoints = listOf(
+                "https://dns.google/resolve?name=$hostname&type=AAAA",
+                "https://cloudflare-dns.com/dns-query?name=$hostname&type=AAAA"
+            )
+            val v4Endpoints = listOf(
                 "https://1.1.1.1/dns-query?name=$hostname&type=A",
                 "https://8.8.8.8/resolve?name=$hostname&type=A"
             )
+            val endpoints = if (preferIpv6First) {
+                v6Endpoints + v4Endpoints
+            } else {
+                v4Endpoints + v6Endpoints
+            }
             val resolved = mutableListOf<InetAddress>()
             for (url in endpoints) {
+                val expectedType = if (url.endsWith("AAAA")) 28 else 1
                 val batch = runCatching {
                     val req = Request.Builder()
                         .url(url)
@@ -138,9 +150,10 @@ object CloudHttpClient {
                         buildList {
                             for (i in 0 until answers.length()) {
                                 val ans = answers.optJSONObject(i) ?: continue
-                                if (ans.optInt("type", -1) != 1) continue
+                                if (ans.optInt("type", -1) != expectedType) continue
                                 val ip = ans.optString("data", "").trim()
-                                if (ipv4Regex.matches(ip)) {
+                                val valid = if (expectedType == 1) ipv4Regex.matches(ip) else (ip.contains(":") && ipv6Regex.matches(ip))
+                                if (valid) {
                                     runCatching { InetAddress.getByName(ip) }.getOrNull()?.let { add(it) }
                                 }
                             }
@@ -149,7 +162,7 @@ object CloudHttpClient {
                 }.getOrDefault(emptyList())
                 if (batch.isNotEmpty()) {
                     resolved.addAll(batch)
-                    break
+                    if (expectedType == 1 || preferIpv6First) break
                 }
             }
             return resolved
