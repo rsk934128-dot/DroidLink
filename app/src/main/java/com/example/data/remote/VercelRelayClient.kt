@@ -80,6 +80,24 @@ class VercelRelayClient(
             activeInstance?.wakeNow()
         }
 
+        internal fun computeNextHeartbeatDelayMs(
+            negotiating: Boolean,
+            hadActivity: Boolean,
+            mediaOrControlActive: Boolean,
+            ecoThrottle: Boolean,
+            consecutiveFailures: Int
+        ): Long = when {
+            negotiating -> 450L
+            hadActivity -> 750L
+            consecutiveFailures > 0 -> {
+                val shift = (consecutiveFailures - 1).coerceIn(0, 2)
+                (2000L shl shift).coerceAtMost(8000L)
+            }
+            mediaOrControlActive -> 1400L
+            ecoThrottle -> 6000L
+            else -> 2400L
+        }
+
         suspend fun performSingleMaintenanceSync(
             context: Context,
             repository: DroidLinkRepository,
@@ -121,6 +139,12 @@ class VercelRelayClient(
     @Volatile
     private var activeNegotiationUntilMs: Long = 0L
 
+    @Volatile
+    private var consecutiveHeartbeatFailures: Int = 0
+
+    @Volatile
+    private var screenFallbackActiveUntilMs: Long = 0L
+
     private fun markNegotiationActive(durationMs: Long = 18_000L) {
         val target = System.currentTimeMillis() + durationMs
         if (target > activeNegotiationUntilMs) {
@@ -130,6 +154,7 @@ class VercelRelayClient(
     }
 
     fun wakeNow() {
+        consecutiveHeartbeatFailures = 0
         wakeSignal.trySend(Unit)
     }
 
@@ -148,15 +173,25 @@ class VercelRelayClient(
                     withTimeoutOrNull(4000L) { wakeSignal.receive() }
                     continue
                 }
+                if (outcome.success) {
+                    consecutiveHeartbeatFailures = 0
+                } else {
+                    consecutiveHeartbeatFailures = (consecutiveHeartbeatFailures + 1).coerceAtMost(5)
+                }
                 val live = ServiceStateBus.state.value
                 val negotiating = System.currentTimeMillis() < activeNegotiationUntilMs || webRtcHost.hasConnectingSession()
-                val nextDelay = when {
-                    negotiating -> 450L
-                    outcome.hadActivity -> 750L
-                    live.isCameraStreaming || live.isScreenMonitoring || live.isMicExchangeActive || live.webrtcControlConnected -> 1400L
-                    outcome.ecoThrottle -> 6000L
-                    else -> 2400L
-                }
+                val mediaOrControlActive = live.isCameraStreaming ||
+                    live.isScreenMonitoring ||
+                    live.isMicExchangeActive ||
+                    live.webrtcControlConnected ||
+                    System.currentTimeMillis() < screenFallbackActiveUntilMs
+                val nextDelay = computeNextHeartbeatDelayMs(
+                    negotiating = negotiating,
+                    hadActivity = outcome.hadActivity,
+                    mediaOrControlActive = mediaOrControlActive,
+                    ecoThrottle = outcome.ecoThrottle,
+                    consecutiveFailures = consecutiveHeartbeatFailures
+                )
                 withTimeoutOrNull(nextDelay) { wakeSignal.receive() }
             }
         }
@@ -298,6 +333,14 @@ class VercelRelayClient(
                 put("antiBypassLocked", state.isAntiBypassLocked)
                 put("lockScreenMessage", state.lockScreenMessage)
                 put("adminAuditLogs", JSONArray(state.adminAuditLogs))
+                val shizuku = com.example.shizuku.ShizukuManager.refreshStatus(context)
+                put("shizukuInstalled", shizuku.installed)
+                put("shizukuRunning", shizuku.running)
+                put("shizukuGranted", shizuku.granted)
+                put("shizukuServiceBound", shizuku.serviceBound)
+                put("shizukuUid", shizuku.uid)
+                put("shizukuVersion", shizuku.version)
+                put("shizukuMode", shizuku.modeLabel)
                 put("enterpriseProvisionCmd", runCatching { DroidLinkDeviceAdminReceiver.enterpriseProvisionCommand(context) }.getOrDefault(""))
                 runCatching { EmiLockManager.syncBusFromSettings(settings) }
                 val emiBus = ServiceStateBus.state.value
@@ -591,11 +634,17 @@ class VercelRelayClient(
         if (screenRelayJob?.isActive == true) return
         screenRelayJob = scope.launch {
             var lastSentSeq = -1L
+            var lastShizukuShotMs = 0L
             while (isActive) {
                 val st = ServiceStateBus.state.value
-                if (!st.isScreenMonitoring || st.webrtcScreenConnected) {
+                val now = System.currentTimeMillis()
+                val useShizukuFallback = !st.isScreenMonitoring &&
+                    now < screenFallbackActiveUntilMs &&
+                    com.example.shizuku.ShizukuManager.status.value.isPrivilegedActive
+
+                if ((!st.isScreenMonitoring && !useShizukuFallback) || st.webrtcScreenConnected) {
                     if (!st.isScreenMonitoring) lastSentSeq = -1L
-                    delay(900L)
+                    delay(850L)
                     continue
                 }
                 val settings = runCatching { repository.getSettings() }.getOrNull()
@@ -608,16 +657,27 @@ class VercelRelayClient(
                 val proof = settings?.cloudAccountProof?.trim().orEmpty()
                 if (proof.isNotBlank()) latestProof = proof
 
-                val seq = ServiceStateBus.screenFrameSeq.get()
-                val frameBytes = ServiceStateBus.latestScreenFrame
-                if (baseUrl.startsWith("http") &&
-                    email.isNotBlank() &&
-                    deviceId.isNotBlank() &&
-                    frameBytes != null &&
-                    frameBytes.isNotEmpty() &&
-                    seq != lastSentSeq
-                ) {
-                    val compactJpeg = compressScreenFrameForCloudRelay(frameBytes)
+                if (baseUrl.startsWith("http") && email.isNotBlank() && deviceId.isNotBlank()) {
+                    var compactJpeg: ByteArray? = null
+                    var source = "media_projection"
+                    var sentSeq = -1L
+
+                    if (st.isScreenMonitoring) {
+                        val seq = ServiceStateBus.screenFrameSeq.get()
+                        val frameBytes = ServiceStateBus.latestScreenFrame
+                        if (frameBytes != null && frameBytes.isNotEmpty() && seq != lastSentSeq) {
+                            compactJpeg = compressScreenFrameForCloudRelay(frameBytes)
+                            sentSeq = seq
+                        }
+                    } else if (useShizukuFallback && now - lastShizukuShotMs >= 950L) {
+                        lastShizukuShotMs = now
+                        compactJpeg = com.example.shizuku.ShizukuManager.captureScreenshotJpeg(
+                            maxWidth = 540,
+                            quality = 56
+                        )
+                        source = "shizuku"
+                    }
+
                     if (compactJpeg != null && compactJpeg.isNotEmpty()) {
                         val b64 = Base64.encodeToString(compactJpeg, Base64.NO_WRAP)
                         if (b64.length <= 200_000) {
@@ -626,6 +686,7 @@ class VercelRelayClient(
                                 .put("width", st.screenWidth)
                                 .put("height", st.screenHeight)
                                 .put("ts", System.currentTimeMillis())
+                                .put("source", source)
                                 .put("frameBase64", b64)
                             val reqBuilder = Request.Builder()
                                 .url("$baseUrl/api/device?action=screenframe")
@@ -643,13 +704,13 @@ class VercelRelayClient(
                                     httpClient.newCall(req).execute().use { it.isSuccessful }
                                 }
                             }.getOrDefault(false)
-                            if (ok) {
-                                lastSentSeq = seq
+                            if (ok && sentSeq >= 0L) {
+                                lastSentSeq = sentSeq
                             }
                         }
                     }
                 }
-                delay(320L)
+                delay(if (useShizukuFallback) 550L else 320L)
             }
         }
     }
@@ -830,14 +891,33 @@ class VercelRelayClient(
 
             "screen_start" -> {
                 markNegotiationActive()
-                if (!ServiceStateBus.state.value.isScreenMonitoring) {
-                    if (ScreenConsentActivity.launch(context)) {
+                val st = ServiceStateBus.state.value
+                if (!st.isScreenMonitoring) {
+                    val shizukuActive = com.example.shizuku.ShizukuManager.status.value.isPrivilegedActive
+                    if (!st.isScreenProjectionArmed && shizukuActive) {
+                        screenFallbackActiveUntilMs = System.currentTimeMillis() + 60_000L
+                        ServiceStateBus.setLastWebEvent("Screen share falling back to Shizuku relay")
+                        wakeNow()
+                    } else if (ScreenConsentActivity.launch(context)) {
                         ServiceStateBus.setLastWebEvent("Screen share consent requested")
+                    } else if (shizukuActive) {
+                        screenFallbackActiveUntilMs = System.currentTimeMillis() + 60_000L
+                        ServiceStateBus.setLastWebEvent("Screen share falling back to Shizuku relay")
+                        wakeNow()
                     }
                 }
             }
 
-            "screen_stop" -> ScreenMonitorService.stop(context)
+            "shizuku_screen_keepalive" -> {
+                if (com.example.shizuku.ShizukuManager.status.value.isPrivilegedActive) {
+                    screenFallbackActiveUntilMs = System.currentTimeMillis() + 45_000L
+                }
+            }
+
+            "screen_stop" -> {
+                screenFallbackActiveUntilMs = 0L
+                ScreenMonitorService.stop(context)
+            }
 
             "open_accessibility" -> {
                 RemoteBridgeActivity.launchViaBridgeOrDirect(
@@ -931,43 +1011,120 @@ class VercelRelayClient(
 
             "tap" -> {
                 val svc = RemoteControlAccessibilityService.instance
+                val x = cmd.optDouble("x", 0.5).toFloat()
+                val y = cmd.optDouble("y", 0.5).toFloat()
                 if (!ServiceStateBus.state.value.isRemoteControlEnabled) {
                     ServiceStateBus.setLastWebEvent("DroidLink Remote Control is turned OFF")
-                } else if (svc == null) {
-                    ServiceStateBus.setLastWebEvent("Enable DroidLink Accessibility Service on device")
-                } else {
-                    svc.performTap(
-                        cmd.optDouble("x", 0.5).toFloat(),
-                        cmd.optDouble("y", 0.5).toFloat()
-                    )
+                } else if (svc != null) {
+                    if (!svc.performTap(x, y)) {
+                        com.example.shizuku.ShizukuManager.injectNormalizedTap(context, x, y)
+                    }
+                } else if (!com.example.shizuku.ShizukuManager.injectNormalizedTap(context, x, y)) {
+                    ServiceStateBus.setLastWebEvent("Enable Accessibility Service or Shizuku on device")
                 }
             }
 
             "swipe" -> {
                 val svc = RemoteControlAccessibilityService.instance
+                val x1 = cmd.optDouble("x1", 0.5).toFloat()
+                val y1 = cmd.optDouble("y1", 0.7).toFloat()
+                val x2 = cmd.optDouble("x2", 0.5).toFloat()
+                val y2 = cmd.optDouble("y2", 0.3).toFloat()
+                val dur = cmd.optLong("duration", 260L)
                 if (!ServiceStateBus.state.value.isRemoteControlEnabled) {
                     ServiceStateBus.setLastWebEvent("DroidLink Remote Control is turned OFF")
-                } else if (svc == null) {
-                    ServiceStateBus.setLastWebEvent("Enable DroidLink Accessibility Service on device")
-                } else {
-                    svc.performSwipe(
-                        normX1 = cmd.optDouble("x1", 0.5).toFloat(),
-                        normY1 = cmd.optDouble("y1", 0.7).toFloat(),
-                        normX2 = cmd.optDouble("x2", 0.5).toFloat(),
-                        normY2 = cmd.optDouble("y2", 0.3).toFloat(),
-                        durationMs = cmd.optLong("duration", 260L)
-                    )
+                } else if (svc != null) {
+                    if (!svc.performSwipe(x1, y1, x2, y2, dur)) {
+                        com.example.shizuku.ShizukuManager.injectNormalizedSwipe(context, x1, y1, x2, y2, dur)
+                    }
+                } else if (!com.example.shizuku.ShizukuManager.injectNormalizedSwipe(context, x1, y1, x2, y2, dur)) {
+                    ServiceStateBus.setLastWebEvent("Enable Accessibility Service or Shizuku on device")
                 }
             }
 
             "action" -> {
                 val svc = RemoteControlAccessibilityService.instance
+                val action = cmd.optString("action", "HOME")
                 if (!ServiceStateBus.state.value.isRemoteControlEnabled) {
                     ServiceStateBus.setLastWebEvent("DroidLink Remote Control is turned OFF")
-                } else if (svc == null) {
-                    ServiceStateBus.setLastWebEvent("Enable DroidLink Accessibility Service on device")
+                } else if (svc != null) {
+                    if (!svc.performGlobalNav(action)) {
+                        com.example.shizuku.ShizukuManager.injectNav(action)
+                    }
+                } else if (!com.example.shizuku.ShizukuManager.injectNav(action)) {
+                    ServiceStateBus.setLastWebEvent("Enable Accessibility Service or Shizuku on device")
+                }
+            }
+
+            "shizuku_boost" -> {
+                scope.launch {
+                    val res = com.example.shizuku.ShizukuManager.applyKeepAliveBoost(context)
+                    res.onSuccess { summary ->
+                        ServiceStateBus.setLastWebEvent("Shizuku boost: $summary")
+                    }.onFailure { err ->
+                        ServiceStateBus.setLastWebEvent("Shizuku unavailable: ${err.message}")
+                    }
+                    wakeNow()
+                }
+            }
+
+            "shizuku_grant_all" -> {
+                scope.launch {
+                    val res = com.example.shizuku.ShizukuManager.applyMaxPerformanceAndPermissions(context)
+                    res.onSuccess { summary ->
+                        ServiceStateBus.setLastWebEvent("Shizuku auto-setup: $summary")
+                    }.onFailure { err ->
+                        ServiceStateBus.setLastWebEvent("Shizuku unavailable: ${err.message}")
+                    }
+                    wakeNow()
+                }
+            }
+
+            "shizuku_text" -> {
+                val text = cmd.optString("text", "")
+                if (!ServiceStateBus.state.value.isRemoteControlEnabled) {
+                    ServiceStateBus.setLastWebEvent("DroidLink Remote Control is turned OFF")
                 } else {
-                    svc.performGlobalNav(cmd.optString("action", "HOME"))
+                    scope.launch {
+                        val ok = com.example.shizuku.ShizukuManager.injectText(context, text)
+                        ServiceStateBus.setLastWebEvent(
+                            if (ok) "Shizuku typed text (${text.trim().length} chars)"
+                            else "Shizuku text failed (use ASCII text & ensure Shizuku is active)"
+                        )
+                        wakeNow()
+                    }
+                }
+            }
+
+            "shizuku_brightness" -> {
+                val percent = cmd.optInt("percent", 50).coerceIn(0, 100)
+                if (!ServiceStateBus.state.value.isRemoteControlEnabled) {
+                    ServiceStateBus.setLastWebEvent("DroidLink Remote Control is turned OFF")
+                } else {
+                    scope.launch {
+                        val ok = com.example.shizuku.ShizukuManager.setScreenBrightnessPercent(context, percent)
+                        ServiceStateBus.setLastWebEvent(
+                            if (ok) "Shizuku set brightness to $percent%"
+                            else "Shizuku brightness failed (ensure Shizuku is active)"
+                        )
+                        wakeNow()
+                    }
+                }
+            }
+
+            "shizuku_launch_app" -> {
+                val pkg = cmd.optString("packageName", "").trim()
+                if (!ServiceStateBus.state.value.isRemoteControlEnabled) {
+                    ServiceStateBus.setLastWebEvent("DroidLink Remote Control is turned OFF")
+                } else if (pkg.isNotBlank()) {
+                    scope.launch {
+                        val ok = com.example.shizuku.ShizukuManager.launchApp(context, pkg)
+                        ServiceStateBus.setLastWebEvent(
+                            if (ok) "Shizuku launched $pkg"
+                            else "Shizuku could not launch $pkg"
+                        )
+                        wakeNow()
+                    }
                 }
             }
 

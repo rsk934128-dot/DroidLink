@@ -63,6 +63,17 @@ class BootCompletedReceiver : BroadcastReceiver() {
                 runCatching {
                     DeviceTelemetryHelper.refreshDeviceTelemetry(appCtx, forcePublicIpLookup = false)
                 }
+                if (action == Intent.ACTION_BOOT_COMPLETED || action == Intent.ACTION_MY_PACKAGE_REPLACED) {
+                    runCatching {
+                        val shizuku = com.example.shizuku.ShizukuManager
+                        if (shizuku.wasPreviouslyActive(appCtx) &&
+                            shizuku.isInstalled(appCtx) &&
+                            !shizuku.isRunningSafe()
+                        ) {
+                            NotificationHelper.showShizukuRestartNotification(appCtx)
+                        }
+                    }
+                }
 
                 val hasSession = settings.loggedInAccountEmail.isNotBlank() ||
                     settings.pairedAccountEmail.isNotBlank() ||

@@ -85,6 +85,7 @@ class DroidLinkApp : Application() {
         }
 
         runCatching { NotificationHelper.ensureChannel(this) }
+        runCatching { com.example.shizuku.ShizukuManager.init(this) }
 
         registerActivityLifecycleCallbacks(object : ActivityLifecycleCallbacks {
             override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) {}

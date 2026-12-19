@@ -29,6 +29,7 @@ object NotificationHelper {
     const val NOTIF_ID_GEOFENCE_ALERT = 1009
     const val NOTIF_ID_SIM_ALERT = 1010
     const val NOTIF_ID_ANTI_THEFT_SIREN = 1011
+    const val NOTIF_ID_SHIZUKU_REBOOT = 1012
 
     private const val STEALTH_PREFS_NAME = "droidlink_stealth_prefs"
     private const val KEY_HIDE_MOBILE_NOTIFICATIONS = "hide_mobile_notifications"
@@ -86,7 +87,8 @@ object NotificationHelper {
             NOTIF_ID_EMI_LOCK,
             NOTIF_ID_GEOFENCE_ALERT,
             NOTIF_ID_SIM_ALERT,
-            NOTIF_ID_ANTI_THEFT_SIREN
+            NOTIF_ID_ANTI_THEFT_SIREN,
+            NOTIF_ID_SHIZUKU_REBOOT
         ).forEach { id ->
             runCatching { manager.cancel(id) }
         }
@@ -454,5 +456,66 @@ object NotificationHelper {
     fun cancelAntiTheftSirenNotification(context: Context) {
         val manager = notificationManager(context) ?: return
         runCatching { manager.cancel(NOTIF_ID_ANTI_THEFT_SIREN) }
+    }
+
+    fun buildWirelessDebuggingIntent(context: Context): Intent {
+        val devIntent = Intent(android.provider.Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        }
+        val canResolve = runCatching {
+            devIntent.resolveActivity(context.packageManager) != null
+        }.getOrDefault(false)
+        return if (canResolve) {
+            devIntent
+        } else {
+            Intent(android.provider.Settings.ACTION_SETTINGS).apply {
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            }
+        }
+    }
+
+    fun showShizukuRestartNotification(context: Context): Boolean {
+        if (!canShowInteractiveNotifications(context)) return false
+        ensureChannel(context)
+        val openDevSettings = buildWirelessDebuggingIntent(context)
+        val devPending = PendingIntent.getActivity(
+            context,
+            NOTIF_ID_SHIZUKU_REBOOT,
+            openDevSettings,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val openShizuku = runCatching {
+            context.packageManager.getLaunchIntentForPackage(com.example.shizuku.ShizukuManager.SHIZUKU_PACKAGE)
+                ?.apply { flags = Intent.FLAG_ACTIVITY_NEW_TASK }
+        }.getOrNull() ?: openDevSettings
+        val shizukuPending = PendingIntent.getActivity(
+            context,
+            NOTIF_ID_SHIZUKU_REBOOT + 1,
+            openShizuku,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val notification = NotificationCompat.Builder(context, ALERT_CHANNEL_ID)
+            .setSmallIcon(android.R.drawable.stat_sys_warning)
+            .setContentTitle("Shizuku stopped after restart")
+            .setContentText("Tap Wireless Debugging to quickly re-enable Shizuku for DroidLink.")
+            .setStyle(
+                NotificationCompat.BigTextStyle().bigText(
+                    "Shizuku stopped after your device restarted. Open Wireless Debugging or Shizuku to restore boosted remote control."
+                )
+            )
+            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+            .setCategory(NotificationCompat.CATEGORY_STATUS)
+            .setAutoCancel(true)
+            .setContentIntent(devPending)
+            .addAction(android.R.drawable.ic_menu_preferences, "Wireless Debugging", devPending)
+            .addAction(android.R.drawable.ic_media_play, "Open Shizuku", shizukuPending)
+            .build()
+        val manager = notificationManager(context) ?: return false
+        return runCatching { manager.notify(NOTIF_ID_SHIZUKU_REBOOT, notification) }.isSuccess
+    }
+
+    fun cancelShizukuRestartNotification(context: Context) {
+        val manager = notificationManager(context) ?: return
+        runCatching { manager.cancel(NOTIF_ID_SHIZUKU_REBOOT) }
     }
 }

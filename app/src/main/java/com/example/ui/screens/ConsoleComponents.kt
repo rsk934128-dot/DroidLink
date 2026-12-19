@@ -37,6 +37,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.HelpOutline
 import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.Security
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CardDefaults
@@ -360,6 +361,21 @@ fun openBatteryOptimizationSettings(context: Context) {
     }.onFailure {
         openAppInfoSettings(context)
     }
+}
+
+fun openAutoRevokeSettings(context: Context) {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+        runCatching {
+            context.startActivity(
+                Intent(Intent.ACTION_AUTO_REVOKE_PERMISSIONS).apply {
+                    data = Uri.fromParts("package", context.packageName, null)
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+            )
+            return
+        }
+    }
+    openAppInfoSettings(context)
 }
 
 fun openSecuritySettings(context: Context) {
@@ -893,3 +909,299 @@ fun WebRtcSignalDialog(
         }
     )
 }
+
+@Composable
+fun PermissionRestoreCard(
+    plan: com.example.service.PermissionRestorePlan,
+    strings: LocalizedText,
+    autoRestoreActive: Boolean,
+    onStartAutoRestore: () -> Unit,
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val missingItems = buildList {
+        addAll(plan.missingRuntimeLabels)
+        if (plan.needsBatteryUnrestricted) add(strings.permRestoreStepBattery)
+        if (plan.needsAutoRevokeExempt) add(strings.permRestoreStepAutoRevoke)
+        if (plan.needsAccessibility) add(strings.permRestoreStepAccessibility)
+    }
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.55f),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.tertiary.copy(alpha = 0.6f)),
+        modifier = modifier
+            .fillMaxWidth()
+            .testTag("permission_restore_card")
+    ) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Security,
+                    contentDescription = strings.permRestoreTitle,
+                    tint = MaterialTheme.colorScheme.tertiary,
+                    modifier = Modifier.size(22.dp)
+                )
+                Text(
+                    text = strings.permRestoreTitle,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onTertiaryContainer,
+                    modifier = Modifier.weight(1f)
+                )
+                StatusPill(
+                    text = "${plan.totalMissingCount}",
+                    active = false,
+                    accentColor = MaterialTheme.colorScheme.tertiary
+                )
+            }
+            Text(
+                text = strings.permRestoreSubtitle.replace("{count}", plan.totalMissingCount.toString()),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onTertiaryContainer
+            )
+            Text(
+                text = "${strings.permRestoreMissingPrefix}: ${missingItems.joinToString(", ")}",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onTertiaryContainer
+            )
+            Text(
+                text = strings.permRestoreOsNote,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Button(
+                    onClick = onStartAutoRestore,
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(48.dp)
+                        .testTag("permission_restore_start_button")
+                ) {
+                    Text(
+                        text = strings.permRestoreStartBtn,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                OutlinedButton(
+                    onClick = onDismiss,
+                    modifier = Modifier
+                        .height(48.dp)
+                        .testTag("permission_restore_later_button")
+                ) {
+                    Text(
+                        text = strings.permRestoreLaterBtn,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun ShizukuControlCard(
+    status: com.example.shizuku.ShizukuStatus,
+    strings: LocalizedText,
+    onOpenShizuku: () -> Unit,
+    onRequestShizukuPermission: () -> Unit,
+    onAutoGrantAndBoost: () -> Unit,
+    onBoostOnly: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val active = status.isPrivilegedActive
+    val badgeText = when {
+        status.isPrivilegedActive -> "${strings.shizukuActiveBadge} • ${status.modeLabel}"
+        status.running && status.granted -> strings.shizukuActiveBadge
+        status.running -> strings.shizukuPermNeededBadge
+        status.installed -> strings.shizukuNotRunningBadge
+        else -> strings.shizukuNotInstalledBadge
+    }
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = if (active) {
+            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
+        } else {
+            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.85f)
+        },
+        border = BorderStroke(
+            1.dp,
+            if (active) MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)
+            else MaterialTheme.colorScheme.outlineVariant
+        ),
+        modifier = modifier
+            .fillMaxWidth()
+            .testTag("shizuku_control_card")
+    ) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.AdminPanelSettings,
+                    contentDescription = strings.shizukuTitle,
+                    tint = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.secondary,
+                    modifier = Modifier.size(22.dp)
+                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = strings.shizukuTitle,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = strings.shizukuSubtitle,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                StatusPill(
+                    text = badgeText,
+                    active = status.running && status.granted,
+                    accentColor = if (status.running && status.granted) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        MaterialTheme.colorScheme.tertiary
+                    }
+                )
+                if (status.version > 0) {
+                    Text(
+                        text = "API v${status.version}",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontFamily = FontFamily.Monospace,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+            if (status.lastBoostSummary.isNotBlank()) {
+                Text(
+                    text = status.lastBoostSummary,
+                    style = MaterialTheme.typography.labelSmall,
+                    fontFamily = FontFamily.Monospace,
+                    color = MaterialTheme.colorScheme.primary
+                )
+            }
+            when {
+                !status.installed -> {
+                    Button(
+                        onClick = onOpenShizuku,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("shizuku_install_button")
+                    ) {
+                        Text(
+                            text = strings.shizukuInstallBtn,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+                !status.running -> {
+                    val localCtx = androidx.compose.ui.platform.LocalContext.current
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Button(
+                            onClick = onOpenShizuku,
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .testTag("shizuku_open_button")
+                        ) {
+                            Text(
+                                text = strings.shizukuOpenBtn,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        OutlinedButton(
+                            onClick = { com.example.shizuku.ShizukuManager.openWirelessDebuggingSettings(localCtx) },
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .testTag("shizuku_wireless_debug_button")
+                        ) {
+                            Text(
+                                text = strings.shizukuWirelessDebugBtn,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+                !status.granted -> {
+                    Button(
+                        onClick = onRequestShizukuPermission,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("shizuku_grant_button")
+                    ) {
+                        Text(
+                            text = strings.shizukuGrantBtn,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+                else -> {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Button(
+                            onClick = onAutoGrantAndBoost,
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .testTag("shizuku_auto_setup_button")
+                        ) {
+                            Text(
+                                text = strings.shizukuAutoSetupBtn,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        OutlinedButton(
+                            onClick = onBoostOnly,
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .testTag("shizuku_boost_button")
+                        ) {
+                            Text(
+                                text = strings.shizukuBoostBtn,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+

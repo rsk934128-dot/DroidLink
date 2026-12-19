@@ -1177,6 +1177,17 @@
         </div>
       </div>
 
+      <div id="relayDropAlertBanner" class="card" style="display:none; padding:12px 14px; border-color:rgba(248,113,113,0.75); background:rgba(220,38,38,0.14); margin-bottom:12px; gap:10px;">
+        <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;">
+          <span id="relayDropBannerText" style="font-size:0.86rem; font-weight:700; color:var(--danger-ink); line-height:1.4;"></span>
+          <span id="relayDropBannerPill" class="pill offline" style="font-size:0.74rem;">RELAY DROPPED</span>
+        </div>
+        <div class="btn-row">
+          <button type="button" class="primary" onclick="pollStatus(true); reconnectAllWebRtc();" data-i18n="btnRetryConn">↻ আবার সংযোগ চেষ্টা</button>
+          <button type="button" onclick="dismissRelayDropBanner()" data-i18n="btnDismissAlert">✕ ডিসমিস</button>
+        </div>
+      </div>
+
       <div id="liveEventBanner" class="card" style="display:none; padding:12px 14px; border-color:rgba(245,158,11,0.55); background:rgba(245,158,11,0.10); margin-bottom:12px; gap:10px;">
         <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;">
           <span id="liveEventText" style="font-size:0.84rem; font-weight:600; color:var(--warn-ink); line-height:1.4;"></span>
@@ -1298,9 +1309,9 @@
             </div>
             <div class="btn-row">
               <span id="screenStatusBadge" class="pill">Offline</span>
-              <button class="primary" onclick="sendCloudCommand({type:'screen_start'})" data-i18n="btnStartScreen">স্ক্রিন শেয়ার অনুরোধ</button>
+              <button class="primary" onclick="startScreenFromCloud()" data-i18n="btnStartScreen">স্ক্রিন শেয়ার অনুরোধ</button>
               <button class="cyan-btn" onclick="startWebRtcOffer('screen')">↻ WebRTC</button>
-              <button class="danger" onclick="sendCloudCommand({type:'screen_stop'})" data-i18n="btnStopScreen">বন্ধ</button>
+              <button class="danger" onclick="stopScreenFromCloud()" data-i18n="btnStopScreen">বন্ধ</button>
             </div>
           </div>
 
@@ -1661,6 +1672,7 @@
             <div class="btn-row">
               <span id="batChartWindowPill" class="pill">--</span>
               <span id="batChartNowPill" class="pill">--%</span>
+              <button type="button" id="batExportCsvBtn" class="cyan-btn" onclick="exportBatteryHistoryCsv()" data-i18n="batExportCsvBtn" disabled>📥 CSV এক্সপোর্ট</button>
             </div>
           </div>
 
@@ -1755,9 +1767,11 @@
 
           <div class="btn-row">
             <button type="button" class="primary" onclick="saveCloudTurnConfig()" data-i18n="turnBtnSave">💾 সেভ ও রিকানেক্ট</button>
+            <button type="button" class="cyan-btn" id="turnHealthTestBtn" onclick="runTurnAndRelayHealthTest()" data-i18n="turnBtnTestHealth">🩺 TURN ও রিলে টেস্ট</button>
             <button type="button" class="cyan-btn" onclick="reconnectAllWebRtc()" data-i18n="turnBtnReconnect">🔄 সব WebRTC রিকানেক্ট</button>
             <button type="button" class="danger" onclick="clearCloudTurnConfig()" data-i18n="turnBtnClear">রিসেট / মুছুন</button>
           </div>
+          <div id="turnHealthResultBox" style="display:none; flex-direction:column; gap:6px; padding:10px 12px; border:1px solid var(--border); border-radius:10px; background:var(--bg-elevated); font-size:0.82rem;"></div>
         </div>
 
         <div class="card">
@@ -1768,7 +1782,67 @@
             </div>
             <button type="button" class="cyan-btn" onclick="pollStatus(true)" data-i18n="btnCheckConn">↻ সংযোগ দেখুন</button>
           </div>
+          <div id="shizukuWebActionBar" style="display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:10px; padding:12px 14px; border:1px solid var(--border); border-radius:12px; background:var(--bg-elevated); margin-bottom:12px;">
+            <div style="display:flex; flex-direction:column; gap:2px; min-width:190px; flex:1;">
+              <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+                <strong style="font-size:0.9rem;" data-i18n="shizukuBarTitle">⚡ Shizuku পারফরম্যান্স ইঞ্জিন</strong>
+                <span id="shizukuWebStatusPill" class="pill">Offline</span>
+              </div>
+              <div id="shizukuWebHint" class="card-sub" data-i18n="shizukuBarHint">Shizuku সক্রিয় থাকলে এক ক্লিকে পারমিশন গ্র্যান্ট ও ব্যাকগ্রাউন্ড বুস্ট দিন</div>
+            </div>
+            <div class="btn-row">
+              <button type="button" id="shizukuBoostBtn" class="cyan-btn" onclick="triggerShizukuBoost()" data-i18n="btnShizukuBoost" disabled>⚡ বুস্ট</button>
+              <button type="button" id="shizukuGrantAllBtn" class="primary" onclick="triggerShizukuGrantAll()" data-i18n="btnShizukuGrantAll" disabled>🛡️ সব পারমিশন</button>
+            </div>
+          </div>
+          <div id="shizukuPowerPanel" style="display:flex; flex-direction:column; gap:10px; padding:12px 14px; border:1px solid var(--border); border-radius:12px; background:var(--card); margin-bottom:12px;">
+            <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap;">
+              <strong style="font-size:0.86rem;" data-i18n="shizukuPowerTitle">🎛️ Shizuku পাওয়ার কন্ট্রোল</strong>
+              <div class="btn-row" style="gap:6px;">
+                <button type="button" class="shz-pwr-ctrl" onclick="sendShizukuKey('WAKE')" disabled>☀ Wake</button>
+                <button type="button" class="shz-pwr-ctrl" onclick="sendShizukuKey('LOCK')" disabled>🌙 Sleep</button>
+                <button type="button" class="shz-pwr-ctrl" onclick="sendShizukuKey('PLAY_PAUSE')" disabled>⏯</button>
+                <button type="button" class="shz-pwr-ctrl" onclick="sendShizukuKey('MUTE')" disabled>🔇</button>
+              </div>
+            </div>
+            <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(220px, 1fr)); gap:8px; align-items:center;">
+              <div style="display:flex; gap:6px;">
+                <input id="shizukuTextInput" class="shz-pwr-ctrl" type="text" maxlength="240" placeholder="ASCII text to type..." data-i18n-placeholder="shizukuTextPh" style="flex:1; min-width:0;" disabled />
+                <button type="button" class="cyan-btn shz-pwr-ctrl" onclick="sendShizukuText()" data-i18n="btnShizukuType" disabled>টাইপ</button>
+              </div>
+              <div style="display:flex; gap:6px; align-items:center;">
+                <input id="shizukuBrightnessRange" class="shz-pwr-ctrl" type="range" min="0" max="100" value="50" style="flex:1;" oninput="document.getElementById('shizukuBrightnessVal').textContent=this.value+'%'" disabled />
+                <span id="shizukuBrightnessVal" style="font-size:0.78rem; min-width:34px; text-align:right;">50%</span>
+                <button type="button" class="cyan-btn shz-pwr-ctrl" onclick="sendShizukuBrightness()" data-i18n="btnShizukuApply" disabled>সেট</button>
+              </div>
+              <div style="display:flex; gap:6px;">
+                <input id="shizukuLaunchPkgInput" class="shz-pwr-ctrl" type="text" maxlength="120" placeholder="com.android.settings" data-i18n-placeholder="shizukuPkgPh" style="flex:1; min-width:0;" disabled />
+                <button type="button" class="primary shz-pwr-ctrl" onclick="sendShizukuLaunchApp()" data-i18n="btnShizukuLaunch" disabled>অ্যাপ চালু</button>
+              </div>
+            </div>
+            <div style="display:flex; flex-wrap:wrap; align-items:center; gap:6px;">
+              <span class="card-sub" style="font-size:0.76rem;" data-i18n="shizukuPresetsLbl">দ্রুত অ্যাপ:</span>
+              <button type="button" class="shz-pwr-ctrl" style="padding:5px 10px; font-size:0.76rem;" onclick="launchShizukuPreset('com.android.settings')" disabled>⚙️ Settings</button>
+              <button type="button" class="shz-pwr-ctrl" style="padding:5px 10px; font-size:0.76rem;" onclick="launchShizukuPreset('com.android.chrome')" disabled>🌐 Chrome</button>
+              <button type="button" class="shz-pwr-ctrl" style="padding:5px 10px; font-size:0.76rem;" onclick="launchShizukuPreset('com.google.android.dialer')" disabled>📞 Phone</button>
+              <button type="button" class="shz-pwr-ctrl" style="padding:5px 10px; font-size:0.76rem;" onclick="launchShizukuPreset('com.android.vending')" disabled>🛍️ Play Store</button>
+              <button type="button" class="shz-pwr-ctrl" style="padding:5px 10px; font-size:0.76rem;" onclick="launchShizukuPreset('com.google.android.documentsui')" disabled>📁 Files</button>
+            </div>
+          </div>
           <div class="diag-grid" id="diagGrid"></div>
+        </div>
+        <div class="card" id="auditLogCard" style="margin-top:14px;">
+          <div class="card-head">
+            <div>
+              <div class="card-title" data-i18n="auditTitle">📋 কমান্ড অডিট লগ</div>
+              <div class="card-sub" data-i18n="auditSub">অনুমোদিত, ব্লকড এবং রেট-লিমিটেড রিমোট কমান্ডের ইতিহাস</div>
+            </div>
+            <div class="btn-row">
+              <button type="button" class="cyan-btn" onclick="loadAuditLog()" data-i18n="btnAuditRefresh">↻ রিফ্রেশ</button>
+              <button type="button" class="danger" onclick="clearAuditLog()" data-i18n="btnAuditClear">মুছুন</button>
+            </div>
+          </div>
+          <div id="auditLogList" style="display:flex; flex-direction:column; gap:6px; max-height:260px; overflow-y:auto;"></div>
         </div>
       </section>
 
@@ -2173,6 +2247,22 @@
     </div>
   </div>
 
+  <!-- Sensitive Command Confirmation Modal -->
+  <div id="confirmActionModal" class="auth-overlay" role="dialog" aria-modal="true" aria-labelledby="confirmActionTitle" onclick="if (event.target === this) closeConfirmActionModal()">
+    <div class="auth-card" style="max-width:410px; gap:12px;">
+      <div style="display:flex; align-items:center; justify-content:space-between; gap:10px;">
+        <h2 id="confirmActionTitle" style="font-size:1.04rem; font-weight:800; color:var(--warn-ink);" data-i18n="confirmCmdTitle">⚠️ কমান্ড নিশ্চিত করুন</h2>
+        <button type="button" onclick="closeConfirmActionModal()" aria-label="Close dialog" style="padding:6px 10px;">✕</button>
+      </div>
+      <p id="confirmActionDesc" class="card-sub" style="line-height:1.5; color:var(--text);"></p>
+      <div id="confirmActionMeta" style="background:var(--card); border:1px solid var(--border); border-radius:10px; padding:10px 12px; font-family:monospace; font-size:0.82rem; color:var(--muted);"></div>
+      <div class="btn-row" style="justify-content:flex-end; margin-top:4px;">
+        <button type="button" onclick="closeConfirmActionModal()" data-i18n="confirmCmdCancel">বাতিল</button>
+        <button type="button" id="confirmActionOkBtn" class="danger" onclick="confirmPendingAction()" data-i18n="confirmCmdProceed">নিশ্চিত করুন</button>
+      </div>
+    </div>
+  </div>
+
   <!-- Delete File Confirmation Modal -->
   <div id="deleteFileModal" class="auth-overlay" role="dialog" aria-modal="true" aria-labelledby="deleteFileModalTitle" onclick="if (event.target === this) closeDeleteFileModal()">
     <div class="auth-card" style="max-width:420px; gap:14px;">
@@ -2300,6 +2390,26 @@
         btnStopRec: 'বন্ধ ও সিঙ্ক',
         devTitle: 'ডিভাইস ও Vercel হোস্টিং স্ট্যাটাস',
         devSub: 'মোবাইল হোস্ট ও WebRTC সংযোগের বিস্তারিত অবস্থা',
+        shizukuBarTitle: '⚡ Shizuku পারফরম্যান্স ইঞ্জিন',
+        shizukuBarHint: 'Shizuku সক্রিয় থাকলে এক ক্লিকে পারমিশন গ্র্যান্ট ও ব্যাকগ্রাউন্ড বুস্ট দিন',
+        btnShizukuBoost: '⚡ বুস্ট',
+        btnShizukuGrantAll: '🛡️ সব পারমিশন',
+        shizukuPowerTitle: '🎛️ Shizuku পাওয়ার কন্ট্রোল',
+        shizukuTextPh: 'ইংরেজি ASCII টেক্সট লিখুন...',
+        shizukuPkgPh: 'com.android.settings',
+        btnShizukuType: 'টাইপ',
+        btnShizukuApply: 'সেট',
+        btnShizukuLaunch: 'অ্যাপ চালু',
+        shizukuPresetsLbl: 'দ্রুত অ্যাপ:',
+        turnBtnTestHealth: '🩺 TURN ও রিলে টেস্ট',
+        btnRetryConn: '↻ আবার সংযোগ চেষ্টা',
+        auditTitle: '📋 কমান্ড অডিট লগ',
+        auditSub: 'অনুমোদিত, ব্লকড এবং রেট-লিমিটেড রিমোট কমান্ডের ইতিহাস',
+        btnAuditRefresh: '↻ রিফ্রেশ',
+        btnAuditClear: 'মুছুন',
+        confirmCmdTitle: '⚠️ কমান্ড নিশ্চিত করুন',
+        confirmCmdCancel: 'বাতিল',
+        confirmCmdProceed: 'নিশ্চিত করুন',
         authHeading: 'DroidLink Vercel লগইন',
         authSub: 'জিমেইল ও পাসওয়ার্ড দিয়ে নতুন একাউন্ট তৈরি করুন বা লগইন করুন',
         authTabLogin: 'লগইন',
@@ -2466,6 +2576,9 @@
         batStatLow: '২৪ঘণ্টা সর্বনিম্ন',
         batStatRate: 'গড় পরিবর্তন হার',
         batStatSamples: 'সংরক্ষিত স্যাম্পল',
+        batExportCsvBtn: '📥 CSV এক্সপোর্ট',
+        batExportEmptyToast: 'এক্সপোর্ট করার জন্য এখনো কোনো ব্যাটারি ইতিহাস নেই',
+        batExportSuccessToast: '{count}টি ব্যাটারি স্যাম্পল CSV হিসেবে এক্সপোর্ট হয়েছে',
         recAutoRecordLbl: 'অটো কল রেকর্ড (অফলাইনেও)',
         recLiveCallBadge: '🔴 কল রেকর্ড চলছে',
         recBtnSyncNow: '☁️ এখনই সিঙ্ক',
@@ -2553,6 +2666,26 @@
         btnStopRec: 'Stop & Sync',
         devTitle: 'Device & Vercel Hosting Status',
         devSub: 'Live telemetry and WebRTC peer state',
+        shizukuBarTitle: '⚡ Shizuku Performance Engine',
+        shizukuBarHint: 'When Shizuku is active, apply keep-alive boost or auto-grant all permissions in one click',
+        btnShizukuBoost: '⚡ Boost',
+        btnShizukuGrantAll: '🛡️ Grant All',
+        shizukuPowerTitle: '🎛️ Shizuku Power Controls',
+        shizukuTextPh: 'ASCII text to type...',
+        shizukuPkgPh: 'com.android.settings',
+        btnShizukuType: 'Type',
+        btnShizukuApply: 'Apply',
+        btnShizukuLaunch: 'Launch',
+        shizukuPresetsLbl: 'Quick apps:',
+        turnBtnTestHealth: '🩺 Test TURN & Relay',
+        btnRetryConn: '↻ Retry Connection',
+        auditTitle: '📋 Command Audit Log',
+        auditSub: 'History of queued, rejected, and rate-limited remote commands',
+        btnAuditRefresh: '↻ Refresh',
+        btnAuditClear: 'Clear',
+        confirmCmdTitle: '⚠️ Confirm Sensitive Action',
+        confirmCmdCancel: 'Cancel',
+        confirmCmdProceed: 'Confirm & Run',
         authHeading: 'DroidLink Vercel Sign In',
         authSub: 'Create a new account or sign in with your Gmail and password',
         authTabLogin: 'Login',
@@ -2719,6 +2852,9 @@
         batStatLow: '24h Low',
         batStatRate: 'Net Rate',
         batStatSamples: 'Recorded Samples',
+        batExportCsvBtn: '📥 Export CSV',
+        batExportEmptyToast: 'No battery history samples available to export yet',
+        batExportSuccessToast: 'Exported {count} battery samples as CSV',
         recAutoRecordLbl: 'Auto-Record Calls (Works Offline)',
         recLiveCallBadge: '🔴 Recording Call Live',
         recBtnSyncNow: '☁️ Sync Now',
@@ -3093,7 +3229,10 @@
     }
 
     document.addEventListener('keydown', (e) => {
-      if (e.key === 'Escape') closeMobileSidebar();
+      if (e.key === 'Escape') {
+        closeMobileSidebar();
+        closeConfirmActionModal();
+      }
     });
 
     function switchTab(name, btn) {
@@ -3124,6 +3263,7 @@
       if (name === 'device') {
         setTimeout(() => {
           if (typeof renderBatteryHistoryChart === 'function') renderBatteryHistoryChart(true);
+          if (typeof loadAuditLog === 'function') loadAuditLog();
         }, 60);
       }
     }
@@ -3275,8 +3415,73 @@
       redirectToLogin({ expired: false });
     }
 
+    const SENSITIVE_CLOUD_COMMANDS = new Set([
+      'admin_lock',
+      'admin_uninstall_block',
+      'admin_reset_block',
+      'admin_anti_bypass',
+      'admin_emi_lock',
+      'admin_emi_paid',
+      'admin_emi_save',
+      'admin_siren_start',
+      'admin_stop_all',
+      'admin_hide_notifications',
+      'shizuku_grant_all'
+    ]);
+    let pendingConfirmedCommand = null;
+
+    function getSensitiveCommandSummary(cmd) {
+      const t = String(cmd?.type || '');
+      const bn = lang === 'bn';
+      if (t === 'admin_lock') return bn ? 'ফোনের স্ক্রিন এখনই লক করা হবে।' : 'This will immediately lock the phone screen.';
+      if (t === 'admin_uninstall_block') return cmd.blocked === false ? (bn ? 'আন-ইনস্টল ব্লক বন্ধ করা হবে।' : 'This will remove the uninstall block.') : (bn ? 'অ্যাপ আন-ইনস্টল লক চালু হবে।' : 'This will block app uninstallation.');
+      if (t === 'admin_reset_block') return cmd.blocked === false ? (bn ? 'ফ্যাক্টরি রিসেট লক বন্ধ করা হবে।' : 'This will remove the factory reset block.') : (bn ? 'ফ্যাক্টরি রিসেট লক চালু হবে।' : 'This will block factory resets.');
+      if (t === 'admin_anti_bypass') return bn ? 'Anti-Bypass EMI সুরক্ষা পরিবর্তন করা হবে।' : 'This will update the Anti-Bypass EMI lock state.';
+      if (t === 'admin_emi_lock') return bn ? 'ফোনে EMI Kiosk লক স্ক্রিন চালু হবে।' : 'This will trigger the EMI Kiosk lock screen.';
+      if (t === 'admin_emi_paid') return bn ? 'EMI পেইড মার্ক করে ফোন আনলক করা হবে।' : 'This will mark EMI as paid and unlock the phone.';
+      if (t === 'admin_emi_save') return bn ? 'নতুন EMI চুক্তির তথ্য সেভ ও প্রয়োগ হবে।' : 'This will save and enforce updated EMI contract settings.';
+      if (t === 'admin_siren_start') return bn ? 'ফোন সাইলেন্ট থাকলেও জোরে সাইরেন বাজবে।' : 'This will sound the loud anti-theft siren even in silent mode.';
+      if (t === 'admin_stop_all') return bn ? 'চলমান সব রিমোট সেশন বন্ধ হয়ে যাবে।' : 'This will stop all active camera, mic, screen, and recording sessions.';
+      if (t === 'admin_hide_notifications') return bn ? 'মোবাইলের নোটিফিকেশন দৃশ্যমানতা পরিবর্তন হবে।' : 'This will toggle mobile notification visibility.';
+      if (t === 'shizuku_grant_all') return bn ? 'Shizuku দিয়ে সব পারমিশন ও ব্যাকগ্রাউন্ড অপটিমাইজেশন চালু হবে।' : 'This will grant permissions and apply background optimization via Shizuku.';
+      return bn ? 'এই সংবেদনশীল কমান্ডটি ফোনে পাঠানো হবে।' : 'This sensitive command will be queued for your phone.';
+    }
+
+    function openConfirmActionModal(cmd) {
+      pendingConfirmedCommand = cmd;
+      const modal = document.getElementById('confirmActionModal');
+      const desc = document.getElementById('confirmActionDesc');
+      const meta = document.getElementById('confirmActionMeta');
+      if (!modal || !desc || !meta) {
+        return sendCloudCommand({ ...cmd, _confirmed: true });
+      }
+      desc.textContent = getSensitiveCommandSummary(cmd);
+      const devId = cmd.deviceId || selectedDeviceId || 'default';
+      meta.textContent = `${String(cmd.type || '')} -> ${devId}`;
+      modal.classList.add('active');
+    }
+
+    function closeConfirmActionModal() {
+      pendingConfirmedCommand = null;
+      document.getElementById('confirmActionModal')?.classList.remove('active');
+    }
+
+    async function confirmPendingAction() {
+      const cmd = pendingConfirmedCommand;
+      closeConfirmActionModal();
+      if (cmd) {
+        await sendCloudCommand({ ...cmd, _confirmed: true });
+      }
+    }
+
     async function sendCloudCommand(cmd) {
+      const t = String(cmd?.type || '');
+      if (SENSITIVE_CLOUD_COMMANDS.has(t) && !cmd?._confirmed) {
+        openConfirmActionModal(cmd);
+        return;
+      }
       const payload = { ...cmd };
+      delete payload._confirmed;
       if (!payload.deviceId && selectedDeviceId) {
         payload.deviceId = selectedDeviceId;
       }
@@ -3291,11 +3496,25 @@
         return;
       }
       const data = await res.json().catch(() => ({}));
-      const t = String(cmd?.type || '');
+      if (res.status === 429) {
+        const waitSec = Number(data.retryAfterSec || 10);
+        showToast(lang === 'bn'
+          ? `অতিরিক্ত কমান্ড পাঠানো হয়েছে — ${waitSec} সেকেন্ড পর আবার চেষ্টা করুন`
+          : `Rate limit reached — wait ${waitSec}s before retrying`);
+        loadAuditLog();
+        return;
+      }
+      if (!res.ok) {
+        if (data.error) showToast(data.error);
+        return;
+      }
       if (data.message && !/^webrtc_/.test(t)) showToast(data.message);
-      if (/^(start_|stop_|camera_|screen_|mic_|rec_|webrtc_offer|admin_restart_host|toggle_)/.test(t)) {
+      if (/^(start_|stop_|camera_|screen_|mic_|rec_|webrtc_offer|admin_restart_host|toggle_|shizuku_)/.test(t)) {
         schedulePollBurst(16000);
         setTimeout(() => pollStatus(false), 220);
+      }
+      if (!/^webrtc_(ice|offer)/.test(t) && t !== 'shizuku_screen_keepalive') {
+        loadAuditLog();
       }
     }
 
@@ -4990,6 +5209,7 @@
           pairedBadge.className = 'pill live';
           pairedBadge.textContent = `${d.deviceName || d.deviceModel} (${knownDevices.filter(x => x.online).length} live)`;
           document.getElementById('deviceSummary').textContent = `${d.deviceName || d.deviceModel} • ${d.deviceModel} • ${d.androidVersion}`;
+          syncRelayDropAlert(true, d);
           evaluateLowBatteryAlert(d);
 
           const banner = document.getElementById('liveEventBanner');
@@ -5048,6 +5268,7 @@
               screenStreamStartedAtMs = Date.now();
             }
             screenStreamActiveOnPhone = true;
+            shizukuScreenFallbackMode = false;
             const hasLiveScreen = Boolean(
               screenVideo &&
               screenVideo.srcObject &&
@@ -5071,8 +5292,8 @@
               startWebRtcOffer('screen');
             } else if (!hasLiveScreen &&
               !screenNegotiating &&
-              Date.now() - screenStreamStartedAtMs > 18000 &&
-              Date.now() - lastScreenRtcRetryAt > 18000
+              Date.now() - screenStreamStartedAtMs > 10000 &&
+              Date.now() - lastScreenRtcRetryAt > 10000
             ) {
               lastScreenRtcRetryAt = Date.now();
               startWebRtcOffer('screen');
@@ -5080,10 +5301,27 @@
           } else {
             screenStreamActiveOnPhone = false;
             screenStreamStartedAtMs = 0;
-            scrBadge.className = 'pill';
-            scrBadge.textContent = 'Offline';
-            stopScreenFallbackPoller(true);
-            scrEmpty.style.display = 'block';
+            const onScreenTab = Boolean(document.getElementById('tab-screen')?.classList.contains('active'));
+            const canUseShizukuRelay = Boolean(d.shizukuServiceBound) && !shizukuRelayStoppedByUser && onScreenTab;
+            if (canUseShizukuRelay) {
+              shizukuScreenFallbackMode = true;
+              scrBadge.className = 'pill live';
+              scrBadge.textContent = 'Shizuku Relay';
+              if (Date.now() - lastShizukuKeepaliveAt > 20000) {
+                lastShizukuKeepaliveAt = Date.now();
+                sendCloudCommand({ type: 'shizuku_screen_keepalive' }, true);
+              }
+              startScreenFallbackPoller();
+              if (screenFallbackImg && screenFallbackImg.style.display === 'block') {
+                scrEmpty.style.display = 'none';
+              }
+            } else {
+              shizukuScreenFallbackMode = false;
+              scrBadge.className = 'pill';
+              scrBadge.textContent = 'Offline';
+              stopScreenFallbackPoller(true);
+              scrEmpty.style.display = 'block';
+            }
             if (rtcPeers.screen.pc) closePeer('screen');
           }
 
@@ -5194,6 +5432,7 @@
             ['Eco Power Mode', d.ecoBatteryOptimization ? 'ECO (20s GPS / 9s Sync)' : 'HIGH PERFORMANCE'],
             ['Battery Alert Threshold', batAlertEnabled ? `< ${batAlertThreshold}%` : 'Disabled'],
             ['Accessibility', d.accessibilityReady ? 'ACTIVE' : 'DISABLED'],
+            ['Shizuku Engine', d.shizukuServiceBound ? `ACTIVE (${d.shizukuMode || ('UID ' + d.shizukuUid)})` : (d.shizukuRunning ? (d.shizukuGranted ? 'READY (Binding...)' : 'PERMISSION NEEDED') : (d.shizukuInstalled ? 'INSTALLED (Not Running)' : 'NOT INSTALLED'))],
             ['DroidLink Remote Control', rcEnabled ? 'ON' : 'OFF'],
             ['Screen Standby', (d.screenProjectionArmed || d.screenMonitoring) ? 'ARMED (0-TOUCH READY)' : 'TAP ONCE ON PHONE'],
             ['Mobile Notifications', (d.hideMobileNotifications !== false) ? 'HIDDEN (STEALTH)' : 'VISIBLE'],
@@ -5206,6 +5445,7 @@
             ['Last Event', d.lastWebEvent || 'None']
           ]);
           renderAdminPanel(d);
+          syncShizukuActionUi(d);
           updateMapDeviceTelemetry(d);
           syncBatteryOptimizationUi(d);
           renderOfflineRecordingQueue(d);
@@ -5259,6 +5499,7 @@
               banner.style.display = 'none';
             }
           }
+          syncRelayDropAlert(false, d || lastKnownDevice || null);
           evaluateLowBatteryAlert(null);
           syncBatteryOptimizationUi(null);
           renderOfflineRecordingQueue(d || null);
@@ -5270,6 +5511,7 @@
             ['Phone Host', 'Offline — Scan QR from DroidLink app']
           ]);
           renderAdminPanel({});
+          syncShizukuActionUi(null);
           if (d) updateMapDeviceTelemetry(d);
           updateWebRtcPill();
         }
@@ -5431,8 +5673,387 @@
       }
     }
 
+    let shizukuScreenFallbackMode = false;
+    let shizukuRelayStoppedByUser = false;
+    let lastShizukuKeepaliveAt = 0;
+
+    function syncShizukuActionUi(d) {
+      const pill = document.getElementById('shizukuWebStatusPill');
+      const hint = document.getElementById('shizukuWebHint');
+      const boostBtn = document.getElementById('shizukuBoostBtn');
+      const grantBtn = document.getElementById('shizukuGrantAllBtn');
+      const active = Boolean(d && d.shizukuServiceBound);
+      if (pill) {
+        if (active) {
+          pill.className = 'pill live';
+          pill.textContent = `ACTIVE (${d.shizukuMode || ('UID ' + d.shizukuUid)})`;
+        } else if (d && d.shizukuRunning) {
+          pill.className = 'pill warn';
+          pill.textContent = d.shizukuGranted ? 'READY (Binding...)' : 'PERMISSION NEEDED';
+        } else if (d && d.shizukuInstalled) {
+          pill.className = 'pill';
+          pill.textContent = 'INSTALLED (Not Running)';
+        } else {
+          pill.className = 'pill';
+          pill.textContent = d ? 'NOT INSTALLED' : 'Offline';
+        }
+      }
+      if (boostBtn) boostBtn.disabled = !active;
+      if (grantBtn) grantBtn.disabled = !active;
+      document.querySelectorAll('.shz-pwr-ctrl').forEach((el) => {
+        el.disabled = !active;
+      });
+      if (hint) {
+        hint.textContent = active
+          ? (lang === 'bn'
+              ? 'Shizuku সক্রিয় — এক ক্লিকে ব্যাকগ্রাউন্ড বুস্ট বা সব পারমিশন গ্র্যান্ট করুন'
+              : 'Shizuku active — apply keep-alive boost or auto-grant all permissions in one click')
+          : (lang === 'bn'
+              ? 'ফোনে Shizuku অ্যাপ চালু করে অনুমতি দিলে এই বাটনগুলো সক্রিয় হবে'
+              : 'Start Shizuku and grant permission on the phone to enable these buttons');
+      }
+    }
+
+    async function triggerShizukuBoost() {
+      await sendCloudCommand({ type: 'shizuku_boost' });
+      schedulePollBurst(8000);
+      showToast(lang === 'bn' ? 'Shizuku বুস্ট কমান্ড পাঠানো হয়েছে' : 'Shizuku boost command sent');
+    }
+
+    async function triggerShizukuGrantAll() {
+      await sendCloudCommand({ type: 'shizuku_grant_all' });
+    }
+
+    async function sendShizukuText() {
+      const inp = document.getElementById('shizukuTextInput');
+      const text = String(inp?.value || '').trim();
+      if (!text) return;
+      if (/[^\x20-\x7E]/.test(text)) {
+        showToast(lang === 'bn' ? 'শুধু ইংরেজি ASCII টেক্সট সমর্থিত' : 'Only printable ASCII text is supported');
+        return;
+      }
+      await sendCloudCommand({ type: 'shizuku_text', text });
+      if (inp) inp.value = '';
+    }
+
+    async function sendShizukuBrightness() {
+      const el = document.getElementById('shizukuBrightnessRange');
+      const percent = Math.max(0, Math.min(100, Number(el?.value || 50)));
+      await sendCloudCommand({ type: 'shizuku_brightness', percent });
+    }
+
+    async function sendShizukuLaunchApp() {
+      const inp = document.getElementById('shizukuLaunchPkgInput');
+      const packageName = String(inp?.value || '').trim();
+      if (!/^[a-zA-Z0-9._]{3,120}$/.test(packageName)) {
+        showToast(lang === 'bn' ? 'সঠিক প্যাকেজ নাম দিন (যেমন com.android.settings)' : 'Enter a valid package name (e.g. com.android.settings)');
+        return;
+      }
+      await sendCloudCommand({ type: 'shizuku_launch_app', packageName });
+    }
+
+    async function launchShizukuPreset(packageName) {
+      const inp = document.getElementById('shizukuLaunchPkgInput');
+      if (inp) inp.value = packageName;
+      await sendCloudCommand({ type: 'shizuku_launch_app', packageName });
+    }
+
+    let relaySeenOnlineBefore = false;
+    let relayDropBannerDismissed = false;
+    let relayCurrentlyDropped = false;
+
+    function dismissRelayDropBanner() {
+      relayDropBannerDismissed = true;
+      const el = document.getElementById('relayDropAlertBanner');
+      if (el) el.style.display = 'none';
+    }
+
+    function syncRelayDropAlert(isOnline, dev) {
+      const banner = document.getElementById('relayDropAlertBanner');
+      const txt = document.getElementById('relayDropBannerText');
+      const pill = document.getElementById('relayDropBannerPill');
+      if (isOnline) {
+        if (relayCurrentlyDropped) {
+          relayCurrentlyDropped = false;
+          relayDropBannerDismissed = false;
+          showToast(lang === 'bn' ? '✅ ফোনের রিলে সংযোগ ফিরে এসেছে!' : '✅ Phone relay connection restored!');
+        }
+        relaySeenOnlineBefore = true;
+        if (banner) banner.style.display = 'none';
+        return;
+      }
+      if (!relaySeenOnlineBefore) {
+        if (banner) banner.style.display = 'none';
+        return;
+      }
+      const devLabel = String(dev?.deviceName || dev?.deviceModel || selectedDeviceId || 'Phone');
+      const msg = lang === 'bn'
+        ? `⚠️ সংযোগ বিচ্ছিন্ন: ${devLabel}-এর রিলে সিগন্যাল পাওয়া যাচ্ছে না। মোবাইল ডেটা/Wi-Fi বা Shizuku স্ট্যাটাস পরীক্ষা করুন।`
+        : `⚠️ Relay Dropped: Lost heartbeat from ${devLabel}. Check mobile data/Wi-Fi or keep-alive status.`;
+      if (!relayCurrentlyDropped) {
+        relayCurrentlyDropped = true;
+        relayDropBannerDismissed = false;
+        showToast(msg);
+      }
+      if (banner && txt && pill) {
+        if (relayDropBannerDismissed) {
+          banner.style.display = 'none';
+        } else {
+          banner.style.display = 'flex';
+          txt.textContent = msg;
+          pill.textContent = lang === 'bn' ? 'অফলাইন' : 'RELAY DROPPED';
+        }
+      }
+    }
+
+    async function runTurnAndRelayHealthTest() {
+      const btn = document.getElementById('turnHealthTestBtn');
+      const box = document.getElementById('turnHealthResultBox');
+      if (!box) return;
+      if (btn) btn.disabled = true;
+      box.style.display = 'flex';
+      box.textContent = '';
+      const loadingLine = document.createElement('div');
+      loadingLine.textContent = lang === 'bn'
+        ? '⏳ সার্ভার ও TURN/STUN রিলে পরীক্ষা চলছে...'
+        : '⏳ Testing relay endpoint and TURN/STUN ICE gathering...';
+      box.appendChild(loadingLine);
+
+      let healthRttMs = -1;
+      let storageMode = 'unknown';
+      let healthOk = false;
+      try {
+        const t0 = performance.now();
+        const res = await fetch('/api/health', { cache: 'no-store' });
+        healthRttMs = Math.max(1, Math.round(performance.now() - t0));
+        if (res.ok) {
+          const data = await res.json().catch(() => ({}));
+          healthOk = Boolean(data.ok);
+          storageMode = String(data.storageMode || 'unknown');
+        }
+      } catch (_e) {}
+
+      let servers = Array.isArray(latestCloudIceServers) && latestCloudIceServers.length
+        ? latestCloudIceServers
+        : [];
+      if (!servers.length) {
+        try {
+          const iceRes = await fetch('/api/device?action=ice-config', {
+            credentials: 'same-origin',
+            headers: authHeaders()
+          });
+          if (iceRes.ok) {
+            const iceData = await iceRes.json().catch(() => ({}));
+            if (Array.isArray(iceData.iceServers)) {
+              servers = iceData.iceServers;
+              latestCloudIceServers = servers;
+            }
+          }
+        } catch (_e) {}
+      }
+      if (!servers.length) {
+        servers = [{ urls: 'stun:stun.l.google.com:19302' }];
+      }
+
+      const counts = { host: 0, srflx: 0, relay: 0 };
+      let gatherMs = 0;
+      let gatherError = '';
+      if (typeof RTCPeerConnection === 'function') {
+        const t1 = performance.now();
+        let pc = null;
+        try {
+          pc = new RTCPeerConnection({ iceServers: servers });
+          pc.createDataChannel('health_probe');
+          await new Promise((resolve) => {
+            let done = false;
+            const finish = () => {
+              if (done) return;
+              done = true;
+              resolve();
+            };
+            const timer = setTimeout(finish, 5500);
+            pc.onicecandidate = (ev) => {
+              if (!ev.candidate) {
+                clearTimeout(timer);
+                finish();
+                return;
+              }
+              const cand = String(ev.candidate.candidate || '');
+              if (cand.includes(' typ relay')) counts.relay += 1;
+              else if (cand.includes(' typ srflx')) counts.srflx += 1;
+              else if (cand.includes(' typ host')) counts.host += 1;
+            };
+            pc.onicegatheringstatechange = () => {
+              if (pc && pc.iceGatheringState === 'complete') {
+                clearTimeout(timer);
+                finish();
+              }
+            };
+            pc.createOffer()
+              .then((offer) => pc.setLocalDescription(offer))
+              .catch((err) => {
+                gatherError = String(err?.message || 'ICE offer failed');
+                clearTimeout(timer);
+                finish();
+              });
+          });
+          gatherMs = Math.max(1, Math.round(performance.now() - t1));
+        } catch (err) {
+          gatherError = String(err?.message || 'WebRTC probe failed');
+        } finally {
+          try { if (pc) pc.close(); } catch (_e) {}
+        }
+      } else {
+        gatherError = lang === 'bn' ? 'ব্রাউজার WebRTC সমর্থন করে না' : 'Browser does not support WebRTC';
+      }
+
+      box.textContent = '';
+      const addRow = (label, value, pillCls) => {
+        const row = document.createElement('div');
+        row.style.cssText = 'display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;';
+        const k = document.createElement('span');
+        k.className = 'card-sub';
+        k.textContent = label;
+        const v = document.createElement('span');
+        v.className = pillCls || 'pill';
+        v.textContent = value;
+        row.appendChild(k);
+        row.appendChild(v);
+        box.appendChild(row);
+      };
+
+      const persistentStorage = storageMode === 'vercel-kv' || storageMode === 'postgres';
+      addRow(
+        lang === 'bn' ? 'রিলে API ল্যাটেন্সি' : 'Relay API Latency',
+        healthOk ? `${healthRttMs} ms • OK` : (lang === 'bn' ? 'ব্যর্থ' : 'Failed'),
+        healthOk ? 'pill live' : 'pill offline'
+      );
+      addRow(
+        lang === 'bn' ? 'সার্ভার স্টোরেজ মোড' : 'Storage Mode',
+        persistentStorage ? `${storageMode} (Persistent)` : `${storageMode} (Ephemeral)`,
+        persistentStorage ? 'pill live' : 'pill warn'
+      );
+      addRow(
+        lang === 'bn' ? 'ICE ক্যান্ডিডেট' : 'ICE Candidates',
+        gatherError ? gatherError : `TURN:${counts.relay} • STUN:${counts.srflx} • Host:${counts.host} (${gatherMs} ms)`,
+        counts.relay > 0 ? 'pill live' : (counts.srflx > 0 ? 'pill warn' : 'pill offline')
+      );
+
+      const summary = document.createElement('div');
+      summary.className = 'card-sub';
+      summary.style.marginTop = '2px';
+      if (counts.relay > 0) {
+        summary.textContent = lang === 'bn'
+          ? '✅ TURN রিলে কাজ করছে — ভিন্ন নেটওয়ার্ক (SIM ↔ Wi-Fi) সংযোগ স্থির থাকবে।'
+          : '✅ TURN relay reachable — cross-network (SIM ↔ Wi-Fi) WebRTC should stay stable.';
+      } else if (counts.srflx > 0) {
+        summary.textContent = lang === 'bn'
+          ? '⚠️ শুধু STUN পাওয়া গেছে (TURN নেই)। কঠোর মোবাইল ডেটায় কাস্টম TURN যোগ করুন।'
+          : '⚠️ STUN reachable, but no TURN relay candidate gathered. Configure TURN for strict CGNAT.';
+      } else {
+        summary.textContent = lang === 'bn'
+          ? '❌ কোনো STUN/TURN ক্যান্ডিডেট পাওয়া যায়নি। ফায়ারওয়াল বা TURN ক্রেডেনশিয়াল পরীক্ষা করুন।'
+          : '❌ No STUN/TURN candidates gathered. Check firewall rules or TURN credentials.';
+      }
+      box.appendChild(summary);
+
+      const badge = document.getElementById('turnIcePathBadge');
+      if (badge) {
+        badge.textContent = counts.relay > 0 ? 'Path: TURN Ready' : (counts.srflx > 0 ? 'Path: STUN Only' : 'Path: Probe Failed');
+        badge.className = counts.relay > 0 ? 'pill live' : (counts.srflx > 0 ? 'pill warn' : 'pill offline');
+      }
+      showToast(counts.relay > 0
+        ? (lang === 'bn' ? 'TURN ও রিলে টেস্ট সফল!' : 'TURN & relay health check passed!')
+        : (lang === 'bn' ? 'রিলে টেস্ট সম্পন্ন — বিস্তারিত দেখুন' : 'Health check complete — review details'));
+      if (btn) btn.disabled = false;
+    }
+
+    async function sendShizukuKey(action) {
+      await sendCloudCommand({ type: 'action', action });
+    }
+
+    async function loadAuditLog() {
+      const listEl = document.getElementById('auditLogList');
+      if (!listEl || !sessionVerified) return;
+      try {
+        const res = await fetch('/api/control?action=audit&limit=40', {
+          credentials: 'same-origin',
+          headers: authHeaders()
+        });
+        if (!res.ok) return;
+        const data = await res.json().catch(() => ({}));
+        const entries = Array.isArray(data.entries) ? data.entries : [];
+        listEl.textContent = '';
+        if (!entries.length) {
+          const empty = document.createElement('div');
+          empty.className = 'card-sub';
+          empty.style.padding = '8px 4px';
+          empty.textContent = lang === 'bn' ? 'এখনও কোনো কমান্ড লগ নেই।' : 'No command audit entries yet.';
+          listEl.appendChild(empty);
+          return;
+        }
+        entries.forEach((item) => {
+          const row = document.createElement('div');
+          row.style.cssText = 'display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:8px; padding:8px 10px; border:1px solid var(--border); border-radius:10px; background:var(--bg-elevated); font-size:0.8rem;';
+          const left = document.createElement('div');
+          left.style.cssText = 'display:flex; align-items:center; gap:6px; flex-wrap:wrap;';
+          const badge = document.createElement('span');
+          badge.className = item.status === 'queued'
+            ? (item.sensitive ? 'pill warn' : 'pill live')
+            : 'pill';
+          badge.textContent = String(item.status || 'queued').toUpperCase();
+          const typeEl = document.createElement('strong');
+          typeEl.style.fontFamily = 'monospace';
+          typeEl.textContent = String(item.type || '');
+          left.appendChild(badge);
+          left.appendChild(typeEl);
+          if (item.summary) {
+            const sumEl = document.createElement('span');
+            sumEl.className = 'card-sub';
+            sumEl.textContent = String(item.summary);
+            left.appendChild(sumEl);
+          }
+          const right = document.createElement('span');
+          right.className = 'card-sub';
+          right.style.fontFamily = 'monospace';
+          const dt = item.ts ? new Date(Number(item.ts)).toLocaleTimeString() : '--';
+          right.textContent = `${String(item.deviceId || 'default')} • ${dt}`;
+          row.appendChild(left);
+          row.appendChild(right);
+          listEl.appendChild(row);
+        });
+      } catch (_e) {}
+    }
+
+    async function clearAuditLog() {
+      try {
+        const res = await fetch('/api/control?action=audit', {
+          method: 'DELETE',
+          credentials: 'same-origin',
+          headers: authHeaders()
+        });
+        if (res.ok) {
+          showToast(lang === 'bn' ? 'অডিট লগ মুছে ফেলা হয়েছে' : 'Audit log cleared');
+          loadAuditLog();
+        }
+      } catch (_e) {}
+    }
+
+    function startScreenFromCloud() {
+      shizukuRelayStoppedByUser = false;
+      sendCloudCommand({ type: 'screen_start' });
+      schedulePollBurst(8000);
+    }
+
+    function stopScreenFromCloud() {
+      shizukuRelayStoppedByUser = true;
+      shizukuScreenFallbackMode = false;
+      stopScreenFallbackPoller(true);
+      sendCloudCommand({ type: 'screen_stop' });
+    }
+
     async function fetchScreenFallbackFrame() {
-      if (!sessionVerified || !screenStreamActiveOnPhone || screenFallbackInFlight) return;
+      if (!sessionVerified || (!screenStreamActiveOnPhone && !shizukuScreenFallbackMode) || screenFallbackInFlight) return;
       const hasLiveScreen = Boolean(
         screenVideo &&
         screenVideo.srcObject &&
@@ -5453,12 +6074,17 @@
         });
         if (!res.ok) return;
         const data = await res.json().catch(() => null);
-        if (data && data.available && data.frameBase64 && screenStreamActiveOnPhone) {
+        if (data && data.available && data.frameBase64 && (screenStreamActiveOnPhone || shizukuScreenFallbackMode)) {
           if (Number(data.ts || 0) !== screenFallbackLastTs) {
             screenFallbackLastTs = Number(data.ts || Date.now());
             if (screenFallbackImg) {
               screenFallbackImg.src = 'data:image/jpeg;base64,' + data.frameBase64;
               screenFallbackImg.style.display = 'block';
+            }
+            const scrBadge = document.getElementById('screenStatusBadge');
+            if (scrBadge && !screenStreamActiveOnPhone && data.source === 'shizuku') {
+              scrBadge.className = 'pill live';
+              scrBadge.textContent = 'Shizuku Relay';
             }
             const scrEmpty = document.getElementById('screenEmpty');
             if (scrEmpty) scrEmpty.style.display = 'none';
@@ -8388,6 +9014,12 @@
       const samplesEl = document.getElementById('batStatSamplesVal');
       const winPill = document.getElementById('batChartWindowPill');
       const nowPill = document.getElementById('batChartNowPill');
+      const exportBtn = document.getElementById('batExportCsvBtn');
+      if (exportBtn) {
+        exportBtn.disabled = points.length === 0;
+        exportBtn.style.opacity = points.length === 0 ? '0.55' : '1';
+        exportBtn.style.cursor = points.length === 0 ? 'not-allowed' : 'pointer';
+      }
 
       if (points.length) {
         let high = 0;
@@ -8467,6 +9099,86 @@
           thresholdEnabled: batAlertEnabled
         })
       );
+    }
+
+    function csvSafeCell(value) {
+      const raw = String(value ?? '');
+      const neutralized = /^[=+\-@\t\r]/.test(raw) ? `'${raw}` : raw;
+      return `"${neutralized.replace(/"/g, '""')}"`;
+    }
+
+    function formatCsvLocalTime(tsMs) {
+      const d = new Date(tsMs);
+      const pad = (n) => String(n).padStart(2, '0');
+      return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+    }
+
+    function buildBatteryHistoryCsv(points, deviceId) {
+      const list = Array.isArray(points) ? points.slice().sort((a, b) => Number(a.ts) - Number(b.ts)) : [];
+      const devLabel = String(deviceId || 'default').trim() || 'default';
+      const lines = ['Timestamp (ISO 8601),Local Time,Battery (%),Charging,Delta (%),Rate (%/hr),Device'];
+      let prev = null;
+      for (const pt of list) {
+        const ts = Number(pt?.ts);
+        const pct = Number(pt?.pct);
+        if (!Number.isFinite(ts) || !Number.isFinite(pct)) continue;
+        const clampedPct = Math.max(0, Math.min(100, Math.round(pct)));
+        const iso = new Date(ts).toISOString();
+        const local = formatCsvLocalTime(ts);
+        const charging = pt.charging ? 'Yes' : 'No';
+        let delta = '';
+        let rate = '';
+        if (prev) {
+          const diff = clampedPct - prev.pct;
+          delta = String(diff);
+          const dtHours = (ts - prev.ts) / 3600000;
+          if (dtHours >= (10 / 3600)) {
+            const perHr = diff / dtHours;
+            if (Number.isFinite(perHr)) {
+              rate = perHr.toFixed(1);
+            }
+          }
+        }
+        lines.push([
+          csvSafeCell(iso),
+          csvSafeCell(local),
+          String(clampedPct),
+          csvSafeCell(charging),
+          delta,
+          rate,
+          csvSafeCell(devLabel)
+        ].join(','));
+        prev = { ts, pct: clampedPct };
+      }
+      return '\uFEFF' + lines.join('\r\n');
+    }
+
+    function exportBatteryHistoryCsv() {
+      const dict = i18n[lang] || i18n.bn;
+      const points = Array.isArray(activeBatteryHistoryPoints) ? activeBatteryHistoryPoints : [];
+      if (!points.length) {
+        showToast(dict.batExportEmptyToast || 'No battery history samples available to export yet');
+        return;
+      }
+      const devId = activeBatteryChartDeviceId || 'default';
+      const safeDev = String(devId).replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 32) || 'device';
+      const now = new Date();
+      const pad = (n) => String(n).padStart(2, '0');
+      const dateStamp = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
+      const fileName = `droidlink-battery-24h-${safeDev}-${dateStamp}.csv`;
+      const csvContent = buildBatteryHistoryCsv(points, devId);
+      const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = fileName;
+      link.style.display = 'none';
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      const msgTpl = dict.batExportSuccessToast || 'Exported {count} battery samples as CSV';
+      showToast(msgTpl.replace('{count}', String(points.length)));
     }
 
     renderBatteryHistoryChart(true);

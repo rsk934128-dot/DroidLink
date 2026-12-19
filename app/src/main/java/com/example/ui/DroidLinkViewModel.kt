@@ -29,6 +29,8 @@ import com.example.service.IpLookupResult
 import com.example.service.LiveSessionState
 import com.example.service.NotificationHelper
 import com.example.service.NumberPrefixInfo
+import com.example.service.PermissionProfileStore
+import com.example.service.PermissionRestorePlan
 import com.example.service.RemoteCameraService
 import com.example.service.RemoteControlAccessibilityService
 import com.example.service.RemoteMicService
@@ -131,6 +133,9 @@ class DroidLinkViewModel(application: Application) : AndroidViewModel(applicatio
     private val _permissions = MutableStateFlow(PermissionSnapshot())
     val permissions: StateFlow<PermissionSnapshot> = _permissions.asStateFlow()
 
+    private val _restorePlan = MutableStateFlow(PermissionRestorePlan())
+    val restorePlan: StateFlow<PermissionRestorePlan> = _restorePlan.asStateFlow()
+
     private val _feedback = MutableStateFlow(UiFeedback())
     val feedback: StateFlow<UiFeedback> = _feedback.asStateFlow()
 
@@ -218,7 +223,7 @@ class DroidLinkViewModel(application: Application) : AndroidViewModel(applicatio
                 DroidLinkDeviceAdminReceiver.refreshBusStatus(app)
                 ServiceStateBus.setOnlineState(repo.syncManager.isNetworkAvailable())
                 val grantedFolders = StorageFileManager.refreshBusFileManagerCount(app)
-                _permissions.value = PermissionSnapshot(
+                val snapshot = PermissionSnapshot(
                     camera = cam,
                     microphone = mic,
                     phoneState = phone,
@@ -229,6 +234,13 @@ class DroidLinkViewModel(application: Application) : AndroidViewModel(applicatio
                     powerSaveMode = batterySnap.powerSaveMode,
                     autoRevokeExempt = autoRevokeOk,
                     fileManagerFoldersCount = grantedFolders
+                )
+                _permissions.value = snapshot
+                val profile = PermissionProfileStore.recordGranted(app, snapshot)
+                _restorePlan.value = PermissionProfileStore.computeRestorePlan(
+                    profile = profile,
+                    current = snapshot,
+                    hideMobileNotifications = settings.value.hideMobileNotifications
                 )
                 if (ServiceStateBus.state.value.isAppInForeground &&
                     WebPortalService.isServiceActive &&

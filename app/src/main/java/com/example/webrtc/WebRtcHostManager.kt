@@ -789,8 +789,12 @@ class WebRtcHostManager(private val context: Context) {
 
     private fun scheduleTransientDisconnectCheck(session: PeerSession) {
         if (session.disconnectJob?.isActive == true) return
+        if (RemoteSessionWatchdog.hasActiveRemoteMedia()) {
+            RemoteSessionWatchdog.markNetworkHandover()
+        }
+        VercelRelayClient.wakeActiveRelay()
         session.disconnectJob = scope.launch {
-            delay(5000L)
+            delay(3500L)
             if (session.closedExplicitlyByServer) return@launch
             val pcState = runCatching { session.peerConnection.connectionState() }.getOrNull()
             val iceState = runCatching { session.peerConnection.iceConnectionState() }.getOrNull()
@@ -799,6 +803,7 @@ class WebRtcHostManager(private val context: Context) {
                 iceState != PeerConnection.IceConnectionState.COMPLETED
             if (stillDisconnected) {
                 ServiceStateBus.updateWebRtcChannelState(session.channel, false)
+                VercelRelayClient.wakeActiveRelay()
                 val permanent = pcState == PeerConnection.PeerConnectionState.FAILED ||
                     pcState == PeerConnection.PeerConnectionState.CLOSED ||
                     iceState == PeerConnection.IceConnectionState.FAILED ||
@@ -1057,16 +1062,22 @@ class WebRtcHostManager(private val context: Context) {
                         dc,
                         JSONObject().put("type", "error").put("error", "DroidLink Remote Control is turned OFF")
                     )
-                } else if (service == null) {
-                    sendDataChannelJson(
-                        dc,
-                        JSONObject().put("type", "error").put("error", "Enable Accessibility Service on device")
-                    )
                 } else {
                     val x = json.optDouble("x", 0.5).toFloat()
                     val y = json.optDouble("y", 0.5).toFloat()
-                    val ok = service.performTap(x, y)
-                    sendDataChannelJson(dc, JSONObject().put("type", "ack").put("op", "tap").put("ok", ok))
+                    val ok = if (service != null) {
+                        service.performTap(x, y) || com.example.shizuku.ShizukuManager.injectNormalizedTap(appContext, x, y)
+                    } else {
+                        com.example.shizuku.ShizukuManager.injectNormalizedTap(appContext, x, y)
+                    }
+                    if (!ok && service == null) {
+                        sendDataChannelJson(
+                            dc,
+                            JSONObject().put("type", "error").put("error", "Enable Accessibility Service or Shizuku on device")
+                        )
+                    } else {
+                        sendDataChannelJson(dc, JSONObject().put("type", "ack").put("op", "tap").put("ok", ok))
+                    }
                 }
             }
             "swipe" -> {
@@ -1076,20 +1087,26 @@ class WebRtcHostManager(private val context: Context) {
                         dc,
                         JSONObject().put("type", "error").put("error", "DroidLink Remote Control is turned OFF")
                     )
-                } else if (service == null) {
-                    sendDataChannelJson(
-                        dc,
-                        JSONObject().put("type", "error").put("error", "Enable Accessibility Service on device")
-                    )
                 } else {
-                    val ok = service.performSwipe(
-                        normX1 = json.optDouble("x1", 0.5).toFloat(),
-                        normY1 = json.optDouble("y1", 0.7).toFloat(),
-                        normX2 = json.optDouble("x2", 0.5).toFloat(),
-                        normY2 = json.optDouble("y2", 0.3).toFloat(),
-                        durationMs = json.optLong("duration", 260L)
-                    )
-                    sendDataChannelJson(dc, JSONObject().put("type", "ack").put("op", "swipe").put("ok", ok))
+                    val x1 = json.optDouble("x1", 0.5).toFloat()
+                    val y1 = json.optDouble("y1", 0.7).toFloat()
+                    val x2 = json.optDouble("x2", 0.5).toFloat()
+                    val y2 = json.optDouble("y2", 0.3).toFloat()
+                    val dur = json.optLong("duration", 260L)
+                    val ok = if (service != null) {
+                        service.performSwipe(x1, y1, x2, y2, dur) ||
+                            com.example.shizuku.ShizukuManager.injectNormalizedSwipe(appContext, x1, y1, x2, y2, dur)
+                    } else {
+                        com.example.shizuku.ShizukuManager.injectNormalizedSwipe(appContext, x1, y1, x2, y2, dur)
+                    }
+                    if (!ok && service == null) {
+                        sendDataChannelJson(
+                            dc,
+                            JSONObject().put("type", "error").put("error", "Enable Accessibility Service or Shizuku on device")
+                        )
+                    } else {
+                        sendDataChannelJson(dc, JSONObject().put("type", "ack").put("op", "swipe").put("ok", ok))
+                    }
                 }
             }
             "action" -> {
@@ -1099,18 +1116,60 @@ class WebRtcHostManager(private val context: Context) {
                         dc,
                         JSONObject().put("type", "error").put("error", "DroidLink Remote Control is turned OFF")
                     )
-                } else if (service == null) {
-                    sendDataChannelJson(
-                        dc,
-                        JSONObject().put("type", "error").put("error", "Enable Accessibility Service on device")
-                    )
                 } else {
                     val action = json.optString("action", "HOME")
-                    val ok = service.performGlobalNav(action)
+                    val ok = if (service != null) {
+                        service.performGlobalNav(action) || com.example.shizuku.ShizukuManager.injectNav(action)
+                    } else {
+                        com.example.shizuku.ShizukuManager.injectNav(action)
+                    }
+                    if (!ok && service == null) {
+                        sendDataChannelJson(
+                            dc,
+                            JSONObject().put("type", "error").put("error", "Enable Accessibility Service or Shizuku on device")
+                        )
+                    } else {
+                        sendDataChannelJson(
+                            dc,
+                            JSONObject().put("type", "ack").put("op", action).put("ok", ok)
+                        )
+                    }
+                }
+            }
+            "text" -> {
+                if (!ServiceStateBus.state.value.isRemoteControlEnabled) {
                     sendDataChannelJson(
                         dc,
-                        JSONObject().put("type", "ack").put("op", action).put("ok", ok)
+                        JSONObject().put("type", "error").put("error", "DroidLink Remote Control is turned OFF")
                     )
+                } else {
+                    val text = json.optString("text", "")
+                    val ok = com.example.shizuku.ShizukuManager.injectText(appContext, text)
+                    sendDataChannelJson(dc, JSONObject().put("type", "ack").put("op", "text").put("ok", ok))
+                }
+            }
+            "brightness" -> {
+                if (!ServiceStateBus.state.value.isRemoteControlEnabled) {
+                    sendDataChannelJson(
+                        dc,
+                        JSONObject().put("type", "error").put("error", "DroidLink Remote Control is turned OFF")
+                    )
+                } else {
+                    val pct = json.optInt("percent", 50).coerceIn(0, 100)
+                    val ok = com.example.shizuku.ShizukuManager.setScreenBrightnessPercent(appContext, pct)
+                    sendDataChannelJson(dc, JSONObject().put("type", "ack").put("op", "brightness").put("ok", ok))
+                }
+            }
+            "launch_app" -> {
+                if (!ServiceStateBus.state.value.isRemoteControlEnabled) {
+                    sendDataChannelJson(
+                        dc,
+                        JSONObject().put("type", "error").put("error", "DroidLink Remote Control is turned OFF")
+                    )
+                } else {
+                    val pkg = json.optString("packageName", "")
+                    val ok = com.example.shizuku.ShizukuManager.launchApp(appContext, pkg)
+                    sendDataChannelJson(dc, JSONObject().put("type", "ack").put("op", "launch_app").put("ok", ok))
                 }
             }
         }

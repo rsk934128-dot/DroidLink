@@ -1693,4 +1693,215 @@ class ExampleRobolectricTest {
             }
         }
     }
+
+    @Test
+    fun `permission profile latches granted permissions and computes post-reinstall restore plan`() {
+        val app = ApplicationProvider.getApplicationContext<DroidLinkApp>()
+        app.getSharedPreferences(com.example.service.PermissionProfileStore.PREFS_FILE_NAME, android.content.Context.MODE_PRIVATE)
+            .edit().clear().commit()
+        app.getSharedPreferences("droidlink_perm_asked", android.content.Context.MODE_PRIVATE)
+            .edit().clear().commit()
+
+        val initialSnap = com.example.ui.PermissionSnapshot(
+            camera = true,
+            microphone = true,
+            phoneState = true,
+            location = false,
+            notifications = true,
+            accessibility = true,
+            batteryUnrestricted = true,
+            autoRevokeExempt = true
+        )
+        val saved = com.example.service.PermissionProfileStore.recordGranted(app, initialSnap, sdkInt = 34)
+        assertTrue(saved.hadAnyGranted)
+        assertTrue(saved.camera)
+        assertTrue(saved.microphone)
+        assertTrue(saved.phoneState)
+        assertFalse(saved.location)
+        assertTrue(saved.notifications)
+        assertTrue(saved.accessibility)
+        assertTrue(saved.batteryUnrestricted)
+        assertTrue(saved.autoRevokeExempt)
+
+        // Simulate reinstall: all OS permissions are reset to false, profile remains restored
+        val resetSnap = com.example.ui.PermissionSnapshot(
+            camera = false,
+            microphone = false,
+            phoneState = false,
+            location = false,
+            notifications = false,
+            accessibility = false,
+            batteryUnrestricted = false,
+            autoRevokeExempt = false
+        )
+        val afterReset = com.example.service.PermissionProfileStore.recordGranted(app, resetSnap, sdkInt = 34)
+        assertTrue(afterReset.camera)
+        assertTrue(afterReset.accessibility)
+        assertTrue(afterReset.batteryUnrestricted)
+
+        val planVisibleNotif = com.example.service.PermissionProfileStore.computeRestorePlan(
+            profile = afterReset,
+            current = resetSnap,
+            hideMobileNotifications = false,
+            sdkInt = 34
+        )
+        assertTrue(planVisibleNotif.hasPendingRestore)
+        assertTrue(planVisibleNotif.missingRuntimePermissions.contains(android.Manifest.permission.CAMERA))
+        assertTrue(planVisibleNotif.missingRuntimePermissions.contains(android.Manifest.permission.RECORD_AUDIO))
+        assertTrue(planVisibleNotif.missingRuntimePermissions.contains(android.Manifest.permission.READ_PHONE_STATE))
+        assertTrue(planVisibleNotif.missingRuntimePermissions.contains(android.Manifest.permission.POST_NOTIFICATIONS))
+        assertFalse(planVisibleNotif.missingRuntimePermissions.contains(android.Manifest.permission.ACCESS_FINE_LOCATION))
+        assertTrue(planVisibleNotif.needsBatteryUnrestricted)
+        assertTrue(planVisibleNotif.needsAutoRevokeExempt)
+        assertTrue(planVisibleNotif.needsAccessibility)
+
+        val planHiddenNotif = com.example.service.PermissionProfileStore.computeRestorePlan(
+            profile = afterReset,
+            current = resetSnap,
+            hideMobileNotifications = true,
+            sdkInt = 34
+        )
+        assertFalse(planHiddenNotif.missingRuntimePermissions.contains(android.Manifest.permission.POST_NOTIFICATIONS))
+
+        assertFalse(com.example.service.PermissionProfileStore.hasAutoPromptedThisInstall(app))
+        com.example.service.PermissionProfileStore.markAutoPromptedThisInstall(app)
+        assertTrue(com.example.service.PermissionProfileStore.hasAutoPromptedThisInstall(app))
+
+        val resXmlDir = listOf(File("app/src/main/res/xml"), File("src/main/res/xml")).firstOrNull { it.exists() }
+        if (resXmlDir != null) {
+            val backupRules = File(resXmlDir, "backup_rules.xml").readText()
+            val dataRules = File(resXmlDir, "data_extraction_rules.xml").readText()
+            assertTrue(backupRules.contains("droidlink_permission_profile.xml"))
+            assertTrue(dataRules.contains("droidlink_permission_profile.xml"))
+        }
+    }
+
+    @Test
+    fun `shizuku status, user service validation, manifest provider, and web telemetry work safely`() {
+        val notInstalled = com.example.shizuku.ShizukuStatus()
+        assertEquals("Not Installed", notInstalled.modeLabel)
+        assertFalse(notInstalled.isPrivilegedActive)
+
+        val notRunning = com.example.shizuku.ShizukuStatus(installed = true)
+        assertEquals("Not Running", notRunning.modeLabel)
+
+        val permNeeded = com.example.shizuku.ShizukuStatus(installed = true, running = true)
+        assertEquals("Permission Needed", permNeeded.modeLabel)
+
+        val ready = com.example.shizuku.ShizukuStatus(
+            installed = true,
+            running = true,
+            granted = true,
+            serviceBound = true,
+            uid = 2000,
+            version = 13
+        )
+        assertEquals("ADB Shell (UID 2000)", ready.modeLabel)
+        assertTrue(ready.isPrivilegedActive)
+
+        val root = ready.copy(uid = 0)
+        assertEquals("Root (UID 0)", root.modeLabel)
+
+        val svc = com.example.shizuku.ShizukuUserService()
+        assertTrue(svc.applyKeepAliveBoost("com.evil;rm -rf /").startsWith("ERROR:"))
+        assertTrue(
+            svc.applyMaxPerformanceAndPermissions("bad pkg!", "bad/comp")
+                .startsWith("ERROR:")
+        )
+        assertFalse(svc.injectKeyEvent(99999))
+
+        val app = ApplicationProvider.getApplicationContext<DroidLinkApp>()
+        val manifestFile = listOf(File("app/src/main/AndroidManifest.xml"), File("src/main/AndroidManifest.xml"))
+            .firstOrNull { it.exists() }
+        if (manifestFile != null) {
+            val manifest = manifestFile.readText()
+            assertTrue(manifest.contains("rikka.shizuku.ShizukuProvider"))
+            assertTrue(manifest.contains("moe.shizuku.privileged.api"))
+        }
+
+        val localHtml = app.assets.open("web_console.html").bufferedReader().use { it.readText() }
+        assertTrue(localHtml.contains("Shizuku Engine"))
+        assertTrue(localHtml.contains("id=\"shizukuBoostBtn\""))
+        assertTrue(localHtml.contains("id=\"shizukuGrantAllBtn\""))
+        assertTrue(localHtml.contains("Shizuku Relay"))
+        assertTrue(localHtml.contains("/api/shizuku/boost"))
+        assertTrue(localHtml.contains("/api/shizuku/grant-all"))
+
+        val vercelRoot = listOf(File("vercel-web/public"), File("../vercel-web/public")).firstOrNull { it.exists() }
+        if (vercelRoot != null) {
+            val cloudHtml = File(vercelRoot, "index.html").readText()
+            assertTrue(cloudHtml.contains("Shizuku Engine"))
+            assertTrue(cloudHtml.contains("id=\"shizukuBoostBtn\""))
+            assertTrue(cloudHtml.contains("id=\"shizukuGrantAllBtn\""))
+            assertTrue(cloudHtml.contains("Shizuku Relay"))
+            assertTrue(cloudHtml.contains("shizuku_screen_keepalive"))
+        }
+
+        // Verify silent Shizuku auto-grant per-install guard
+        app.getSharedPreferences("droidlink_perm_asked", android.content.Context.MODE_PRIVATE)
+            .edit().clear().commit()
+        assertFalse(com.example.service.PermissionProfileStore.hasShizukuAutoGrantedThisInstall(app))
+        com.example.service.PermissionProfileStore.markShizukuAutoGrantedThisInstall(app)
+        assertTrue(com.example.service.PermissionProfileStore.hasShizukuAutoGrantedThisInstall(app))
+
+        // Verify heartbeat backoff policy
+        assertEquals(
+            450L,
+            com.example.data.remote.VercelRelayClient.computeNextHeartbeatDelayMs(
+                negotiating = true,
+                hadActivity = false,
+                mediaOrControlActive = false,
+                ecoThrottle = false,
+                consecutiveFailures = 3
+            )
+        )
+        assertEquals(
+            2000L,
+            com.example.data.remote.VercelRelayClient.computeNextHeartbeatDelayMs(
+                negotiating = false,
+                hadActivity = false,
+                mediaOrControlActive = false,
+                ecoThrottle = false,
+                consecutiveFailures = 1
+            )
+        )
+        assertEquals(
+            4000L,
+            com.example.data.remote.VercelRelayClient.computeNextHeartbeatDelayMs(
+                negotiating = false,
+                hadActivity = false,
+                mediaOrControlActive = false,
+                ecoThrottle = false,
+                consecutiveFailures = 2
+            )
+        )
+        assertEquals(
+            8000L,
+            com.example.data.remote.VercelRelayClient.computeNextHeartbeatDelayMs(
+                negotiating = false,
+                hadActivity = false,
+                mediaOrControlActive = false,
+                ecoThrottle = false,
+                consecutiveFailures = 5
+            )
+        )
+    }
+
+    @Test
+    fun `shizuku text sanitizer and wireless debugging intent behave safely`() {
+        val app = ApplicationProvider.getApplicationContext<DroidLinkApp>()
+        assertEquals("Hello World 123", com.example.shizuku.ShizukuManager.sanitizePrintableAscii("  Hello World 123  "))
+        assertNull(com.example.shizuku.ShizukuManager.sanitizePrintableAscii(""))
+        assertNull(com.example.shizuku.ShizukuManager.sanitizePrintableAscii("line1\nline2"))
+        assertNull(com.example.shizuku.ShizukuManager.sanitizePrintableAscii("বাংলা"))
+        assertNull(com.example.shizuku.ShizukuManager.sanitizePrintableAscii("a".repeat(241)))
+
+        val intent = NotificationHelper.buildWirelessDebuggingIntent(app)
+        assertTrue(
+            intent.action == android.provider.Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS ||
+                intent.action == android.provider.Settings.ACTION_SETTINGS
+        )
+        assertFalse(com.example.shizuku.ShizukuManager.wasPreviouslyActive(app))
+    }
 }
+

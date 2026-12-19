@@ -143,8 +143,11 @@ import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.FirebaseFirestore
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 object Routes {
     const val ROUTE_DASHBOARD = "dashboard"
@@ -553,6 +556,8 @@ private fun DroidLinkAuthenticatedShell(
     val liveState by viewModel.liveState.collectAsStateWithLifecycle()
     val recordings by viewModel.recordings.collectAsStateWithLifecycle()
     val permissions by viewModel.permissions.collectAsStateWithLifecycle()
+    val restorePlan by viewModel.restorePlan.collectAsStateWithLifecycle()
+    val shizukuStatus by com.example.shizuku.ShizukuManager.status.collectAsStateWithLifecycle()
     val feedback by viewModel.feedback.collectAsStateWithLifecycle()
     val networkSearch by viewModel.networkSearch.collectAsStateWithLifecycle()
     val cloudDevicesState by (cloudViewModel?.devicesState ?: emptyDevicesFlow).collectAsStateWithLifecycle()
@@ -666,10 +671,21 @@ private fun DroidLinkAuthenticatedShell(
     }
     val currentLiveState by rememberUpdatedState(liveState)
     val currentSettings by rememberUpdatedState(settings)
+    var autoRestoreActive by remember { mutableStateOf(false) }
+    var restoreCardDismissed by rememberSaveable { mutableStateOf(false) }
+    var attemptedRestoreSteps by remember {
+        mutableStateOf(emptySet<com.example.service.PermissionRestoreStep>())
+    }
+    var restoreResumeNonce by remember { mutableStateOf(0) }
+
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
                 viewModel.refreshPermissions()
+                com.example.shizuku.ShizukuManager.refreshStatus(context)
+                if (autoRestoreActive) {
+                    restoreResumeNonce++
+                }
                 if (currentLiveState.isPortalRunning || com.example.service.WebPortalService.isServiceActive) {
                     com.example.service.WebPortalService.refreshPrivilegedCapabilities(context)
                 } else if (currentSettings.keepAlwaysOn) {
@@ -728,6 +744,9 @@ private fun DroidLinkAuthenticatedShell(
                     else "Enable Permissions in App Info -> Permissions (select While using app)"
                 )
             }
+        }
+        if (autoRestoreActive) {
+            restoreResumeNonce++
         }
     }
 
@@ -875,6 +894,177 @@ private fun DroidLinkAuthenticatedShell(
         } else {
             viewModel.markPermissionsGrantedOnce()
             viewModel.refreshPermissions()
+        }
+    }
+
+    val readCurrentSnapshotNow: () -> com.example.ui.PermissionSnapshot = {
+        val cam = ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
+        val mic = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+        val phone = ContextCompat.checkSelfPermission(context, Manifest.permission.READ_PHONE_STATE) == PackageManager.PERMISSION_GRANTED
+        val loc = com.example.service.DeviceTelemetryHelper.hasLocationPermission(context)
+        val notif = com.example.service.NotificationHelper.isSystemNotificationsEnabled(context)
+        val access = com.example.service.RemoteControlAccessibilityService.isServiceBound()
+        val batSnap = com.example.service.DeviceTelemetryHelper.readBatteryOptimizationSnapshot(context)
+        val autoRevokeOk = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            runCatching { context.packageManager.isAutoRevokeWhitelisted }.getOrDefault(true)
+        } else {
+            true
+        }
+        com.example.ui.PermissionSnapshot(
+            camera = cam,
+            microphone = mic,
+            phoneState = phone,
+            location = loc,
+            notifications = notif,
+            accessibility = access,
+            batteryUnrestricted = batSnap.batteryUnrestricted,
+            powerSaveMode = batSnap.powerSaveMode,
+            autoRevokeExempt = autoRevokeOk
+        )
+    }
+
+    val advanceAutoRestore: () -> Unit = {
+        val freshSnap = readCurrentSnapshotNow()
+        val profile = com.example.service.PermissionProfileStore.loadProfile(context)
+        val planNow = com.example.service.PermissionProfileStore.computeRestorePlan(
+            profile = profile,
+            current = freshSnap,
+            hideMobileNotifications = currentSettings.hideMobileNotifications
+        )
+        when {
+            !planNow.hasPendingRestore -> {
+                autoRestoreActive = false
+                attemptedRestoreSteps = emptySet()
+                restoreCardDismissed = false
+                viewModel.showMessage(strings.permRestoreDoneMsg)
+            }
+            planNow.missingRuntimePermissions.isNotEmpty() &&
+                com.example.service.PermissionRestoreStep.RUNTIME !in attemptedRestoreSteps -> {
+                attemptedRestoreSteps = attemptedRestoreSteps + com.example.service.PermissionRestoreStep.RUNTIME
+                val perms = planNow.missingRuntimePermissions.toTypedArray()
+                askedPermPrefs.edit().apply {
+                    perms.forEach { p -> putBoolean("asked_$p", true) }
+                }.apply()
+                allRuntimePermissionsLauncher.launch(perms)
+            }
+            planNow.needsBatteryUnrestricted &&
+                com.example.service.PermissionRestoreStep.BATTERY !in attemptedRestoreSteps -> {
+                attemptedRestoreSteps = attemptedRestoreSteps + com.example.service.PermissionRestoreStep.BATTERY
+                com.example.ui.screens.openBatteryOptimizationSettings(context)
+            }
+            planNow.needsAutoRevokeExempt &&
+                com.example.service.PermissionRestoreStep.AUTO_REVOKE !in attemptedRestoreSteps -> {
+                attemptedRestoreSteps = attemptedRestoreSteps + com.example.service.PermissionRestoreStep.AUTO_REVOKE
+                com.example.ui.screens.openAutoRevokeSettings(context)
+            }
+            planNow.needsAccessibility &&
+                com.example.service.PermissionRestoreStep.ACCESSIBILITY !in attemptedRestoreSteps -> {
+                attemptedRestoreSteps = attemptedRestoreSteps + com.example.service.PermissionRestoreStep.ACCESSIBILITY
+                com.example.ui.screens.openAccessibilitySettings(context)
+            }
+            else -> {
+                autoRestoreActive = false
+                attemptedRestoreSteps = emptySet()
+            }
+        }
+    }
+
+    val startAutoRestore: () -> Unit = {
+        restoreCardDismissed = false
+        attemptedRestoreSteps = emptySet()
+        autoRestoreActive = true
+        advanceAutoRestore()
+    }
+
+    val dismissAutoRestore: () -> Unit = {
+        autoRestoreActive = false
+        attemptedRestoreSteps = emptySet()
+        restoreCardDismissed = true
+    }
+
+    val openShizukuAction: () -> Unit = {
+        com.example.shizuku.ShizukuManager.openShizukuApp(context)
+    }
+
+    val requestShizukuPermissionAction: () -> Unit = {
+        val requested = com.example.shizuku.ShizukuManager.requestPermission(context)
+        if (!requested) {
+            viewModel.showMessage(strings.shizukuNotRunningBadge)
+        }
+    }
+
+    val shizukuAutoGrantAndBoostAction: () -> Unit = {
+        coroutineScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                com.example.shizuku.ShizukuManager.applyMaxPerformanceAndPermissions(context)
+            }
+            viewModel.refreshPermissions()
+            result.onSuccess { summary ->
+                viewModel.showMessage("${strings.shizukuAutoSetupDoneMsg} ($summary)")
+            }.onFailure { err ->
+                viewModel.showMessage(err.message ?: strings.shizukuNotRunningBadge)
+            }
+        }
+    }
+
+    val shizukuBoostOnlyAction: () -> Unit = {
+        coroutineScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                com.example.shizuku.ShizukuManager.applyKeepAliveBoost(context)
+            }
+            result.onSuccess { summary ->
+                viewModel.showMessage("${strings.shizukuBoostDoneMsg} ($summary)")
+            }.onFailure { err ->
+                viewModel.showMessage(err.message ?: strings.shizukuNotRunningBadge)
+            }
+        }
+    }
+
+    LaunchedEffect(restoreResumeNonce) {
+        if (restoreResumeNonce > 0 && autoRestoreActive) {
+            delay(350L)
+            if (autoRestoreActive) {
+                advanceAutoRestore()
+            }
+        }
+    }
+
+    // Automatically detect restored backup profile on first launch after reinstall:
+    // if Shizuku is already privileged active, restore permissions silently without popups;
+    // otherwise fall back to the single OS runtime permission prompt once.
+    LaunchedEffect(restorePlan.hasPendingRestore, shizukuStatus.isPrivilegedActive) {
+        if (!restorePlan.hasPendingRestore) return@LaunchedEffect
+        if (shizukuStatus.isPrivilegedActive &&
+            !com.example.service.PermissionProfileStore.hasShizukuAutoGrantedThisInstall(context)
+        ) {
+            com.example.service.PermissionProfileStore.markShizukuAutoGrantedThisInstall(context)
+            com.example.service.PermissionProfileStore.markAutoPromptedThisInstall(context)
+            val result = withContext(Dispatchers.IO) {
+                com.example.shizuku.ShizukuManager.applyMaxPerformanceAndPermissions(context)
+            }
+            viewModel.refreshPermissions()
+            result.onSuccess {
+                restoreCardDismissed = true
+                viewModel.showMessage(strings.shizukuSilentRestoreMsg)
+            }
+            return@LaunchedEffect
+        }
+        if (shizukuStatus.running && shizukuStatus.granted && !shizukuStatus.serviceBound) {
+            return@LaunchedEffect
+        }
+        if (!shizukuStatus.isPrivilegedActive &&
+            !com.example.service.PermissionProfileStore.hasAutoPromptedThisInstall(context)
+        ) {
+            com.example.service.PermissionProfileStore.markAutoPromptedThisInstall(context)
+            restoreCardDismissed = false
+            val missingRuntime = restorePlan.missingRuntimePermissions
+            if (missingRuntime.isNotEmpty()) {
+                val perms = missingRuntime.toTypedArray()
+                askedPermPrefs.edit().apply {
+                    perms.forEach { p -> putBoolean("asked_$p", true) }
+                }.apply()
+                allRuntimePermissionsLauncher.launch(perms)
+            }
         }
     }
 
@@ -1221,6 +1411,16 @@ private fun DroidLinkAuthenticatedShell(
                                 singlePermissionLauncher.launch(permission)
                             },
                             onRequestAllPermissions = requestAllPermissions,
+                            restorePlan = restorePlan,
+                            autoRestoreActive = autoRestoreActive,
+                            restoreCardDismissed = restoreCardDismissed,
+                            onStartAutoRestore = startAutoRestore,
+                            onDismissRestore = dismissAutoRestore,
+                            shizukuStatus = shizukuStatus,
+                            onOpenShizuku = openShizukuAction,
+                            onRequestShizukuPermission = requestShizukuPermissionAction,
+                            onShizukuAutoGrantAndBoost = shizukuAutoGrantAndBoostAction,
+                            onShizukuBoostOnly = shizukuBoostOnlyAction,
                             onOpenQrScanner = {
                                 navController.navigate(Routes.ROUTE_QR_SCANNER)
                             },
@@ -1470,7 +1670,16 @@ private fun DroidLinkAuthenticatedShell(
                                 viewModel.saveTurnConfig(urls, user, cred, forceRelay)
                             },
                             onReconnectWebRtc = { viewModel.reconnectWebRtcNow() },
-                            onRequestPermissions = requestAllPermissions
+                            onRequestPermissions = requestAllPermissions,
+                            restorePlan = restorePlan,
+                            autoRestoreActive = autoRestoreActive,
+                            onStartAutoRestore = startAutoRestore,
+                            onDismissRestore = dismissAutoRestore,
+                            shizukuStatus = shizukuStatus,
+                            onOpenShizuku = openShizukuAction,
+                            onRequestShizukuPermission = requestShizukuPermissionAction,
+                            onShizukuAutoGrantAndBoost = shizukuAutoGrantAndBoostAction,
+                            onShizukuBoostOnly = shizukuBoostOnlyAction
                         )
                     }
                 }

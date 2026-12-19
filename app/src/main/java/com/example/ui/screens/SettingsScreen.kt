@@ -92,6 +92,15 @@ fun SettingsScreen(
     onSaveTurnConfig: (urls: String, username: String, credential: String, forceRelay: Boolean) -> Unit = { _, _, _, _ -> },
     onReconnectWebRtc: () -> Unit = {},
     onRequestPermissions: () -> Unit,
+    restorePlan: com.example.service.PermissionRestorePlan = com.example.service.PermissionRestorePlan(),
+    autoRestoreActive: Boolean = false,
+    onStartAutoRestore: () -> Unit = {},
+    onDismissRestore: () -> Unit = {},
+    shizukuStatus: com.example.shizuku.ShizukuStatus = com.example.shizuku.ShizukuStatus(),
+    onOpenShizuku: () -> Unit = {},
+    onRequestShizukuPermission: () -> Unit = {},
+    onShizukuAutoGrantAndBoost: () -> Unit = {},
+    onShizukuBoostOnly: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -947,6 +956,25 @@ fun SettingsScreen(
                         isActive = permissions.camera && permissions.microphone,
                         activeLabel = "OK",
                         inactiveLabel = "CHECK"
+                    )
+
+                    if (restorePlan.hasPendingRestore) {
+                        PermissionRestoreCard(
+                            plan = restorePlan,
+                            strings = strings,
+                            autoRestoreActive = autoRestoreActive,
+                            onStartAutoRestore = onStartAutoRestore,
+                            onDismiss = onDismissRestore
+                        )
+                    }
+
+                    ShizukuControlCard(
+                        status = shizukuStatus,
+                        strings = strings,
+                        onOpenShizuku = onOpenShizuku,
+                        onRequestShizukuPermission = onRequestShizukuPermission,
+                        onAutoGrantAndBoost = onShizukuAutoGrantAndBoost,
+                        onBoostOnly = onShizukuBoostOnly
                     )
 
                     PermissionRow("Camera (Remote Camera)", permissions.camera, strings)

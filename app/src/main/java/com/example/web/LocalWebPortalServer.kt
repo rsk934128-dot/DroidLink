@@ -647,6 +647,14 @@ class LocalWebPortalServer(
                             put("antiBypassLocked", adminState.isAntiBypassLocked)
                             put("lockScreenMessage", adminState.lockScreenMessage)
                             put("adminAuditLogs", JSONArray(adminState.adminAuditLogs))
+                            val shizuku = com.example.shizuku.ShizukuManager.refreshStatus(context)
+                            put("shizukuInstalled", shizuku.installed)
+                            put("shizukuRunning", shizuku.running)
+                            put("shizukuGranted", shizuku.granted)
+                            put("shizukuServiceBound", shizuku.serviceBound)
+                            put("shizukuUid", shizuku.uid)
+                            put("shizukuVersion", shizuku.version)
+                            put("shizukuMode", shizuku.modeLabel)
                             put("enterpriseProvisionCmd", DroidLinkDeviceAdminReceiver.enterpriseProvisionCommand(context))
                             DeviceTelemetryHelper.refreshDeviceTelemetry(context, forcePublicIpLookup = false)
                             val netSt = ServiceStateBus.state.value
@@ -1257,6 +1265,26 @@ class LocalWebPortalServer(
                         val frame = ServiceStateBus.latestScreenFrame
                         if (frame != null) {
                             sendResponse(output, 200, "image/jpeg", frame)
+                        } else if (com.example.shizuku.ShizukuManager.status.value.isPrivilegedActive) {
+                            val shizukuJpeg = com.example.shizuku.ShizukuManager.captureScreenshotJpeg(
+                                maxWidth = 720,
+                                quality = 65
+                            )
+                            if (shizukuJpeg != null) {
+                                val header = (
+                                    "HTTP/1.1 200 OK\r\n" +
+                                        "Content-Type: image/jpeg\r\n" +
+                                        "X-DroidLink-Source: shizuku\r\n" +
+                                        "Cache-Control: no-store\r\n" +
+                                        "Content-Length: ${shizukuJpeg.size}\r\n" +
+                                        "Connection: close\r\n\r\n"
+                                    ).toByteArray(StandardCharsets.UTF_8)
+                                output.write(header)
+                                output.write(shizukuJpeg)
+                                output.flush()
+                            } else {
+                                sendJson(output, 404, JSONObject().put("error", "No screen frame"))
+                            }
                         } else {
                             sendJson(output, 404, JSONObject().put("error", "No screen frame"))
                         }
@@ -1333,18 +1361,20 @@ class LocalWebPortalServer(
                                 409,
                                 JSONObject().put("error", "DroidLink Remote Control is turned OFF")
                             )
-                        } else if (service == null) {
-                            sendJson(
-                                output,
-                                409,
-                                JSONObject().put("error", "Enable DroidLink Accessibility Service on device")
-                            )
                         } else {
                             val json = JSONObject(String(bodyBytes, StandardCharsets.UTF_8))
                             val x = json.optDouble("x", 0.5).toFloat()
                             val y = json.optDouble("y", 0.5).toFloat()
-                            val ok = service.performTap(x, y)
-                            sendJson(output, 200, JSONObject().put("dispatched", ok))
+                            val ok = if (service != null) {
+                                service.performTap(x, y) || com.example.shizuku.ShizukuManager.injectNormalizedTap(context, x, y)
+                            } else {
+                                com.example.shizuku.ShizukuManager.injectNormalizedTap(context, x, y)
+                            }
+                            if (!ok && service == null) {
+                                sendJson(output, 409, JSONObject().put("error", "Enable Accessibility Service or Shizuku on device"))
+                            } else {
+                                sendJson(output, 200, JSONObject().put("dispatched", ok))
+                            }
                         }
                     }
 
@@ -1356,22 +1386,24 @@ class LocalWebPortalServer(
                                 409,
                                 JSONObject().put("error", "DroidLink Remote Control is turned OFF")
                             )
-                        } else if (service == null) {
-                            sendJson(
-                                output,
-                                409,
-                                JSONObject().put("error", "Enable DroidLink Accessibility Service on device")
-                            )
                         } else {
                             val json = JSONObject(String(bodyBytes, StandardCharsets.UTF_8))
-                            val ok = service.performSwipe(
-                                normX1 = json.optDouble("x1", 0.5).toFloat(),
-                                normY1 = json.optDouble("y1", 0.7).toFloat(),
-                                normX2 = json.optDouble("x2", 0.5).toFloat(),
-                                normY2 = json.optDouble("y2", 0.3).toFloat(),
-                                durationMs = json.optLong("duration", 280L)
-                            )
-                            sendJson(output, 200, JSONObject().put("dispatched", ok))
+                            val x1 = json.optDouble("x1", 0.5).toFloat()
+                            val y1 = json.optDouble("y1", 0.7).toFloat()
+                            val x2 = json.optDouble("x2", 0.5).toFloat()
+                            val y2 = json.optDouble("y2", 0.3).toFloat()
+                            val dur = json.optLong("duration", 280L)
+                            val ok = if (service != null) {
+                                service.performSwipe(x1, y1, x2, y2, dur) ||
+                                    com.example.shizuku.ShizukuManager.injectNormalizedSwipe(context, x1, y1, x2, y2, dur)
+                            } else {
+                                com.example.shizuku.ShizukuManager.injectNormalizedSwipe(context, x1, y1, x2, y2, dur)
+                            }
+                            if (!ok && service == null) {
+                                sendJson(output, 409, JSONObject().put("error", "Enable Accessibility Service or Shizuku on device"))
+                            } else {
+                                sendJson(output, 200, JSONObject().put("dispatched", ok))
+                            }
                         }
                     }
 
@@ -1383,21 +1415,86 @@ class LocalWebPortalServer(
                                 409,
                                 JSONObject().put("error", "DroidLink Remote Control is turned OFF")
                             )
-                        } else if (service == null) {
-                            sendJson(
-                                output,
-                                409,
-                                JSONObject().put("error", "Enable DroidLink Accessibility Service on device")
-                            )
                         } else {
                             val json = JSONObject(String(bodyBytes, StandardCharsets.UTF_8))
                             val action = json.optString("action", "HOME")
-                            val ok = service.performGlobalNav(action)
-                            sendJson(
-                                output,
-                                200,
-                                JSONObject().put("dispatched", ok).put("message", "Action $action sent")
-                            )
+                            val ok = if (service != null) {
+                                service.performGlobalNav(action) || com.example.shizuku.ShizukuManager.injectNav(action)
+                            } else {
+                                com.example.shizuku.ShizukuManager.injectNav(action)
+                            }
+                            if (!ok && service == null) {
+                                sendJson(output, 409, JSONObject().put("error", "Enable Accessibility Service or Shizuku on device"))
+                            } else {
+                                sendJson(
+                                    output,
+                                    200,
+                                    JSONObject().put("dispatched", ok).put("message", "Action $action sent")
+                                )
+                            }
+                        }
+                    }
+
+                    method == "POST" && path == "/api/shizuku/boost" -> {
+                        val res = com.example.shizuku.ShizukuManager.applyKeepAliveBoost(context)
+                        res.onSuccess { summary ->
+                            sendJson(output, 200, JSONObject().put("ok", true).put("summary", summary).put("message", "Shizuku boost: $summary"))
+                        }.onFailure { err ->
+                            sendJson(output, 409, JSONObject().put("ok", false).put("error", err.message ?: "Shizuku service not active"))
+                        }
+                    }
+
+                    method == "POST" && path == "/api/shizuku/grant-all" -> {
+                        val res = com.example.shizuku.ShizukuManager.applyMaxPerformanceAndPermissions(context)
+                        res.onSuccess { summary ->
+                            sendJson(output, 200, JSONObject().put("ok", true).put("summary", summary).put("message", "Shizuku auto-setup: $summary"))
+                        }.onFailure { err ->
+                            sendJson(output, 409, JSONObject().put("ok", false).put("error", err.message ?: "Shizuku service not active"))
+                        }
+                    }
+
+                    method == "POST" && path == "/api/shizuku/text" -> {
+                        if (!settings.remoteControlEnabled || !ServiceStateBus.state.value.isRemoteControlEnabled) {
+                            sendJson(output, 409, JSONObject().put("ok", false).put("error", "DroidLink Remote Control is turned OFF"))
+                        } else {
+                            val json = JSONObject(String(bodyBytes, StandardCharsets.UTF_8))
+                            val text = json.optString("text", "")
+                            val ok = com.example.shizuku.ShizukuManager.injectText(context, text)
+                            if (ok) {
+                                sendJson(output, 200, JSONObject().put("ok", true).put("message", "Text typed via Shizuku"))
+                            } else {
+                                sendJson(output, 409, JSONObject().put("ok", false).put("error", "Shizuku inactive or non-ASCII/invalid text"))
+                            }
+                        }
+                    }
+
+                    method == "POST" && path == "/api/shizuku/brightness" -> {
+                        if (!settings.remoteControlEnabled || !ServiceStateBus.state.value.isRemoteControlEnabled) {
+                            sendJson(output, 409, JSONObject().put("ok", false).put("error", "DroidLink Remote Control is turned OFF"))
+                        } else {
+                            val json = JSONObject(String(bodyBytes, StandardCharsets.UTF_8))
+                            val pct = json.optInt("percent", 50).coerceIn(0, 100)
+                            val ok = com.example.shizuku.ShizukuManager.setScreenBrightnessPercent(context, pct)
+                            if (ok) {
+                                sendJson(output, 200, JSONObject().put("ok", true).put("percent", pct).put("message", "Brightness set to $pct%"))
+                            } else {
+                                sendJson(output, 409, JSONObject().put("ok", false).put("error", "Shizuku service not active"))
+                            }
+                        }
+                    }
+
+                    method == "POST" && path == "/api/shizuku/launch-app" -> {
+                        if (!settings.remoteControlEnabled || !ServiceStateBus.state.value.isRemoteControlEnabled) {
+                            sendJson(output, 409, JSONObject().put("ok", false).put("error", "DroidLink Remote Control is turned OFF"))
+                        } else {
+                            val json = JSONObject(String(bodyBytes, StandardCharsets.UTF_8))
+                            val pkg = json.optString("packageName", "").trim()
+                            val ok = com.example.shizuku.ShizukuManager.launchApp(context, pkg)
+                            if (ok) {
+                                sendJson(output, 200, JSONObject().put("ok", true).put("packageName", pkg).put("message", "Launched $pkg"))
+                            } else {
+                                sendJson(output, 409, JSONObject().put("ok", false).put("error", "Shizuku inactive or invalid package name"))
+                            }
                         }
                     }
 

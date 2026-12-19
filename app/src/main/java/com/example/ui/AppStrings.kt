@@ -117,6 +117,31 @@ interface LocalizedText {
     val localAccountCloudHint: String
     val permPersistTip: String
     val openAppPermissionsBtn: String
+    val permRestoreTitle: String
+    val permRestoreSubtitle: String
+    val permRestoreOsNote: String
+    val permRestoreStartBtn: String
+    val permRestoreLaterBtn: String
+    val permRestoreDoneMsg: String
+    val permRestoreStepBattery: String
+    val permRestoreStepAutoRevoke: String
+    val permRestoreStepAccessibility: String
+    val permRestoreMissingPrefix: String
+    val shizukuTitle: String
+    val shizukuSubtitle: String
+    val shizukuActiveBadge: String
+    val shizukuPermNeededBadge: String
+    val shizukuNotRunningBadge: String
+    val shizukuNotInstalledBadge: String
+    val shizukuInstallBtn: String
+    val shizukuOpenBtn: String
+    val shizukuGrantBtn: String
+    val shizukuAutoSetupBtn: String
+    val shizukuBoostBtn: String
+    val shizukuBoostDoneMsg: String
+    val shizukuAutoSetupDoneMsg: String
+    val shizukuSilentRestoreMsg: String
+    val shizukuWirelessDebugBtn: String
     val navAdmin: String
     val adminPanelTitle: String
     val adminPanelSubtitle: String
@@ -483,6 +508,31 @@ object AppStrings {
         override val localAccountCloudHint = "Gmail ও পাসওয়ার্ড দিয়ে লগইন করা আছে। ওয়েবসাইট রিমোট চালু রয়েছে; চাইলে Google লিঙ্ক করে Firebase ফ্লিট সিঙ্ক চালু করতে পারেন।"
         override val permPersistTip = "গুরুত্বপূর্ণ: ক্যামেরা ও মাইক্রোফোন পপআপে 'While using the app / অ্যাপ ব্যবহারের সময়' সিলেক্ট করুন। APK ইনস্টল করলে প্রথমে Accessibility-তে গিয়ে DroidLink-এ একবার ট্যাপ করুন, তারপর App Info → ⋮ (অথবা নিচে) → 'Allow restricted settings' অন করুন।"
         override val openAppPermissionsBtn = "App Info পারমিশন"
+        override val permRestoreTitle = "আগের পারমিশন অটো-রিস্টোর"
+        override val permRestoreSubtitle = "আগের সেটআপ থেকে {count}টি পারমিশন এখনো বন্ধ আছে — এক ট্যাপে দ্রুত সেটআপ করুন।"
+        override val permRestoreOsNote = "Android নিরাপত্তার কারণে সম্পূর্ণ আনইনস্টল করে রিইনস্টল করলে কোনো অ্যাপ নিজে থেকে সিস্টেম পারমিশন চালু করতে পারে না। তবে আপনার আগের সেটিংস সংরক্ষিত আছে — নিচের বাটনে চাপলে একে একে প্রতিটি পারমিশন অটোমেটিক খুলে যাবে।"
+        override val permRestoreStartBtn = "অটো সেটআপ শুরু করুন"
+        override val permRestoreLaterBtn = "পরে করব"
+        override val permRestoreDoneMsg = "সব আগের পারমিশন সফলভাবে রিস্টোর হয়েছে!"
+        override val permRestoreStepBattery = "ব্যাটারি Unrestricted"
+        override val permRestoreStepAutoRevoke = "Auto-revoke বন্ধ"
+        override val permRestoreStepAccessibility = "Accessibility চালু"
+        override val permRestoreMissingPrefix = "রিস্টোর বাকি"
+        override val shizukuTitle = "Shizuku হাই-পারফরম্যান্স ইঞ্জিন"
+        override val shizukuSubtitle = "Accessibility ছাড়াই দ্রুত রিমোট কন্ট্রোল, এক ট্যাপে সব পারমিশন ও ব্যাকগ্রাউন্ড বুস্ট"
+        override val shizukuActiveBadge = "সক্রিয়"
+        override val shizukuPermNeededBadge = "অনুমতি দরকার"
+        override val shizukuNotRunningBadge = "চালু নেই"
+        override val shizukuNotInstalledBadge = "ইনস্টল নেই"
+        override val shizukuInstallBtn = "Shizuku ডাউনলোড"
+        override val shizukuOpenBtn = "Shizuku খুলুন"
+        override val shizukuGrantBtn = "Shizuku অনুমতি দিন"
+        override val shizukuAutoSetupBtn = "সব পারমিশন ও বুস্ট"
+        override val shizukuBoostBtn = "Keep-Alive বুস্ট"
+        override val shizukuBoostDoneMsg = "Shizuku ব্যাকগ্রাউন্ড পারফরম্যান্স বুস্ট চালু হয়েছে!"
+        override val shizukuAutoSetupDoneMsg = "Shizuku দিয়ে পারমিশন ও বুস্ট সম্পন্ন হয়েছে!"
+        override val shizukuSilentRestoreMsg = "Shizuku সক্রিয় থাকায় আগের পারমিশনগুলো অটোমেটিক রিস্টোর হয়েছে!"
+        override val shizukuWirelessDebugBtn = "Wireless Debugging"
         override val navAdmin = "এডমিন"
         override val adminPanelTitle = "ড্রয়েডলিংক এডমিন প্যানেল"
         override val adminPanelSubtitle = "অ্যাপ কন্ট্রোল, আন-ইনস্টল সুরক্ষা, রিমোট লক ও সেশন মনিটরিং"
@@ -848,6 +898,31 @@ object AppStrings {
         override val localAccountCloudHint = "Signed in with Gmail & password. Website remote bridge is active; optionally link Google to enable Firebase fleet sync."
         override val permPersistTip = "Tip: Choose 'While using the app' (not 'Only this time') so Camera & Mic permissions stay saved. For Accessibility on sideloaded APKs: first tap DroidLink inside Accessibility once, then open 'App Info (Unlock)' → ⋮ (or bottom) → 'Allow restricted settings'."
         override val openAppPermissionsBtn = "App Info Permissions"
+        override val permRestoreTitle = "Restore Previous Permissions"
+        override val permRestoreSubtitle = "{count} permission(s) from your previous setup are missing — restore them in one guided flow."
+        override val permRestoreOsNote = "Android security prevents any app from silently granting system permissions after a full uninstall and reinstall. Your previous permission profile was saved, so Auto-Restore opens each missing prompt/setting in order."
+        override val permRestoreStartBtn = "Auto-Restore Now"
+        override val permRestoreLaterBtn = "Later"
+        override val permRestoreDoneMsg = "All previous permissions have been restored!"
+        override val permRestoreStepBattery = "Battery Unrestricted"
+        override val permRestoreStepAutoRevoke = "Disable Auto-Revoke"
+        override val permRestoreStepAccessibility = "Enable Accessibility"
+        override val permRestoreMissingPrefix = "Missing"
+        override val shizukuTitle = "Shizuku High-Performance Engine"
+        override val shizukuSubtitle = "Low-latency shell touch fallback, one-tap permission setup & keep-alive boost"
+        override val shizukuActiveBadge = "ACTIVE"
+        override val shizukuPermNeededBadge = "GRANT ACCESS"
+        override val shizukuNotRunningBadge = "STOPPED"
+        override val shizukuNotInstalledBadge = "NOT INSTALLED"
+        override val shizukuInstallBtn = "Get Shizuku"
+        override val shizukuOpenBtn = "Open Shizuku"
+        override val shizukuGrantBtn = "Grant Shizuku Access"
+        override val shizukuAutoSetupBtn = "Auto-Grant All & Boost"
+        override val shizukuBoostBtn = "Keep-Alive Boost"
+        override val shizukuBoostDoneMsg = "Shizuku keep-alive performance boost applied!"
+        override val shizukuAutoSetupDoneMsg = "Shizuku permissions & boost applied!"
+        override val shizukuSilentRestoreMsg = "Previous permissions auto-restored silently via Shizuku!"
+        override val shizukuWirelessDebugBtn = "Wireless Debugging"
         override val navAdmin = "Admin"
         override val adminPanelTitle = "DroidLink Admin Panel"
         override val adminPanelSubtitle = "App control, uninstall guard, remote screen lock & host audit"

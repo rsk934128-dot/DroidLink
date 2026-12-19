@@ -545,6 +545,7 @@ module.exports = async function handler(req, res) {
       ts: Number(frame.ts || 0),
       width: Number(frame.width || 0),
       height: Number(frame.height || 0),
+      source: String(frame.source || 'media_projection'),
       frameBase64: String(frame.frameBase64)
     });
   }
@@ -572,10 +573,12 @@ module.exports = async function handler(req, res) {
     if (!frameBase64 || frameBase64.length > 220000) {
       return res.status(400).json({ error: 'Invalid frame payload' });
     }
+    const source = body.source === 'shizuku' ? 'shizuku' : 'media_projection';
     await setJson(`screenframe:${email}:${deviceId}`, {
       frameBase64,
       width: Number(body.width || 0),
       height: Number(body.height || 0),
+      source,
       ts: Number(body.ts || Date.now())
     }, 20);
     return res.status(200).json({ ok: true });
@@ -632,6 +635,13 @@ module.exports = async function handler(req, res) {
       screenMonitoring: Boolean(body.screenMonitoring),
       micActive: Boolean(body.micActive),
       accessibilityReady: Boolean(body.accessibilityReady),
+      shizukuInstalled: Boolean(body.shizukuInstalled),
+      shizukuRunning: Boolean(body.shizukuRunning),
+      shizukuGranted: Boolean(body.shizukuGranted),
+      shizukuServiceBound: Boolean(body.shizukuServiceBound),
+      shizukuUid: Number.isFinite(Number(body.shizukuUid)) ? Number(body.shizukuUid) : -1,
+      shizukuVersion: Number.isFinite(Number(body.shizukuVersion)) ? Number(body.shizukuVersion) : -1,
+      shizukuMode: String(body.shizukuMode || '').slice(0, 64),
       deviceAdminActive: Boolean(body.deviceAdminActive),
       deviceOwner: Boolean(body.deviceOwner),
       uninstallBlocked: Boolean(body.uninstallBlocked),

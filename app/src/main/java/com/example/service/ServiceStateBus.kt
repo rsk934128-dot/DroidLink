@@ -107,7 +107,13 @@ data class LiveSessionState(
     val mediaVolumePercent: Int = 50,
     val notificationVolumePercent: Int = 50,
     val networkTransport: String = "Unknown",
-    val networkEpoch: Long = 0L
+    val networkEpoch: Long = 0L,
+    val shizukuInstalled: Boolean = false,
+    val shizukuRunning: Boolean = false,
+    val shizukuGranted: Boolean = false,
+    val shizukuServiceBound: Boolean = false,
+    val shizukuUid: Int = -1,
+    val shizukuVersion: Int = -1
 )
 
 object ServiceStateBus {
@@ -535,6 +541,26 @@ object ServiceStateBus {
                 masterVolumePercent = masterPercent.coerceIn(0, 100),
                 mediaVolumePercent = mediaPercent.coerceIn(0, 100),
                 notificationVolumePercent = notificationPercent.coerceIn(0, 100)
+            )
+        }
+    }
+
+    fun updateShizukuStatus(
+        installed: Boolean,
+        running: Boolean,
+        granted: Boolean,
+        serviceBound: Boolean,
+        uid: Int,
+        version: Int
+    ) {
+        _state.update {
+            it.copy(
+                shizukuInstalled = installed,
+                shizukuRunning = running,
+                shizukuGranted = granted,
+                shizukuServiceBound = serviceBound,
+                shizukuUid = uid,
+                shizukuVersion = version
             )
         }
     }

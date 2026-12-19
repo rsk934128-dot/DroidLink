@@ -1132,4 +1132,251 @@ test('DATABASE_URL, POSTGRES_URL, and PRISMA_DATABASE_URL enable postgres mode w
   }
 });
 
+test('device heartbeat forwards Shizuku telemetry fields to status response', async () => {
+  const { dir } = setupTempEnv();
+  try {
+    const authHandler = require('../api/_routes/auth');
+    const deviceHandler = require('../api/_routes/device');
+
+    const regRes = createMockRes();
+    await authHandler(
+      {
+        method: 'POST',
+        query: { action: 'register' },
+        headers: { host: 'example.vercel.app' },
+        body: {
+          email: 'shizuku@gmail.com',
+          password: 'ShizukuPass123',
+          pairCode: '445566'
+        }
+      },
+      regRes
+    );
+    assert.equal(regRes.statusCode, 200);
+    const { token } = regRes.body;
+
+    const hbRes = createMockRes();
+    await deviceHandler(
+      {
+        method: 'POST',
+        query: { action: 'heartbeat' },
+        headers: {
+          authorization: 'Bearer 445566',
+          'x-droidlink-email': 'shizuku@gmail.com',
+          'x-droidlink-device-id': 'shizuku_dev_1'
+        },
+        body: {
+          deviceName: 'Shizuku Phone',
+          batteryPercent: 90,
+          shizukuInstalled: true,
+          shizukuRunning: true,
+          shizukuGranted: true,
+          shizukuServiceBound: true,
+          shizukuUid: 2000,
+          shizukuVersion: 13,
+          shizukuMode: 'ADB Shell (UID 2000)'
+        }
+      },
+      hbRes
+    );
+    assert.equal(hbRes.statusCode, 200);
+
+    const statusRes = createMockRes();
+    await deviceHandler(
+      {
+        method: 'GET',
+        query: { action: 'status', deviceId: 'shizuku_dev_1' },
+        headers: { authorization: `Bearer ${token}` }
+      },
+      statusRes
+    );
+    assert.equal(statusRes.statusCode, 200);
+    assert.equal(statusRes.body.device.shizukuInstalled, true);
+    assert.equal(statusRes.body.device.shizukuRunning, true);
+    assert.equal(statusRes.body.device.shizukuGranted, true);
+    assert.equal(statusRes.body.device.shizukuServiceBound, true);
+    assert.equal(statusRes.body.device.shizukuUid, 2000);
+    assert.equal(statusRes.body.device.shizukuVersion, 13);
+    assert.equal(statusRes.body.device.shizukuMode, 'ADB Shell (UID 2000)');
+
+    // Shizuku screenshot fallback frame source round-trip
+    const sfPost = createMockRes();
+    await deviceHandler(
+      {
+        method: 'POST',
+        query: { action: 'screenframe' },
+        headers: {
+          authorization: 'Bearer 445566',
+          'x-droidlink-email': 'shizuku@gmail.com',
+          'x-droidlink-device-id': 'shizuku_dev_1'
+        },
+        body: {
+          width: 540,
+          height: 1200,
+          source: 'shizuku',
+          ts: Date.now(),
+          frameBase64: '/9j/4AAQSkZJRgABAQEASABIAAD/'
+        }
+      },
+      sfPost
+    );
+    assert.equal(sfPost.statusCode, 200);
+
+    const sfGet = createMockRes();
+    await deviceHandler(
+      {
+        method: 'GET',
+        query: { action: 'screenframe', deviceId: 'shizuku_dev_1' },
+        headers: { authorization: `Bearer ${token}` }
+      },
+      sfGet
+    );
+    assert.equal(sfGet.statusCode, 200);
+    assert.equal(sfGet.body.available, true);
+    assert.equal(sfGet.body.source, 'shizuku');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('control route enforces allowlist, validates shizuku inputs, rate limits sensitive commands, and logs audit entries', async () => {
+  const { dir } = setupTempEnv();
+  try {
+    const authHandler = require('../api/_routes/auth');
+    const controlHandler = require('../api/_routes/control');
+
+    const regRes = createMockRes();
+    await authHandler(
+      {
+        method: 'POST',
+        query: { action: 'register' },
+        headers: { host: 'example.vercel.app' },
+        body: {
+          email: 'audituser@gmail.com',
+          password: 'AuditPassword123',
+          pairCode: '551122'
+        }
+      },
+      regRes
+    );
+    assert.equal(regRes.statusCode, 200);
+    const { token } = regRes.body;
+    const headers = { authorization: `Bearer ${token}` };
+
+    // Unknown command rejected with 400 and audited
+    const badRes = createMockRes();
+    await controlHandler(
+      {
+        method: 'POST',
+        headers,
+        body: { deviceId: 'dev_audit', type: 'rm_rf_shell' }
+      },
+      badRes
+    );
+    assert.equal(badRes.statusCode, 400);
+
+    // Invalid Shizuku inputs rejected
+    const badText = createMockRes();
+    await controlHandler(
+      {
+        method: 'POST',
+        headers,
+        body: { deviceId: 'dev_audit', type: 'shizuku_text', text: 'hello\nworld' }
+      },
+      badText
+    );
+    assert.equal(badText.statusCode, 400);
+
+    const badPkg = createMockRes();
+    await controlHandler(
+      {
+        method: 'POST',
+        headers,
+        body: { deviceId: 'dev_audit', type: 'shizuku_launch_app', packageName: 'bad;pkg' }
+      },
+      badPkg
+    );
+    assert.equal(badPkg.statusCode, 400);
+
+    const okText = createMockRes();
+    await controlHandler(
+      {
+        method: 'POST',
+        headers,
+        body: { deviceId: 'dev_audit', type: 'shizuku_text', text: 'Hello DroidLink' }
+      },
+      okText
+    );
+    assert.equal(okText.statusCode, 200);
+    assert.equal(okText.body.queued, 'shizuku_text');
+
+    // Sensitive command rate limited after 5 calls in 60s
+    for (let i = 0; i < 5; i++) {
+      const lockRes = createMockRes();
+      await controlHandler(
+        {
+          method: 'POST',
+          headers,
+          body: { deviceId: 'dev_audit', type: 'admin_lock' }
+        },
+        lockRes
+      );
+      assert.equal(lockRes.statusCode, 200);
+    }
+    const limitedRes = createMockRes();
+    await controlHandler(
+      {
+        method: 'POST',
+        headers,
+        body: { deviceId: 'dev_audit', type: 'admin_lock' }
+      },
+      limitedRes
+    );
+    assert.equal(limitedRes.statusCode, 429);
+    assert.ok(limitedRes.body.retryAfterSec >= 1);
+
+    // Audit log reflects rejected, queued, and rate_limited records
+    const auditRes = createMockRes();
+    await controlHandler(
+      {
+        method: 'GET',
+        query: { action: 'audit', limit: '20' },
+        headers
+      },
+      auditRes
+    );
+    assert.equal(auditRes.statusCode, 200);
+    assert.ok(Array.isArray(auditRes.body.entries));
+    assert.ok(auditRes.body.entries.some((e) => e.status === 'rejected' && e.type === 'rm_rf_shell'));
+    assert.ok(auditRes.body.entries.some((e) => e.status === 'rate_limited' && e.type === 'admin_lock'));
+    assert.ok(auditRes.body.entries.some((e) => e.status === 'queued' && e.type === 'shizuku_text'));
+
+    // Clear audit log
+    const delRes = createMockRes();
+    await controlHandler(
+      {
+        method: 'DELETE',
+        query: { action: 'audit' },
+        headers
+      },
+      delRes
+    );
+    assert.equal(delRes.statusCode, 200);
+
+    const auditAfterClear = createMockRes();
+    await controlHandler(
+      {
+        method: 'GET',
+        query: { action: 'audit' },
+        headers
+      },
+      auditAfterClear
+    );
+    assert.equal(auditAfterClear.body.entries.length, 0);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+
 

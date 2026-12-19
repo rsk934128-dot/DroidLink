@@ -98,6 +98,16 @@ fun DashboardScreen(
     fileManagerRefreshNonce: Int = 0,
     onToggleRemoteControl: (Boolean) -> Unit = {},
     onOpenRecordings: () -> Unit = {},
+    restorePlan: com.example.service.PermissionRestorePlan = com.example.service.PermissionRestorePlan(),
+    autoRestoreActive: Boolean = false,
+    restoreCardDismissed: Boolean = false,
+    onStartAutoRestore: () -> Unit = {},
+    onDismissRestore: () -> Unit = {},
+    shizukuStatus: com.example.shizuku.ShizukuStatus = com.example.shizuku.ShizukuStatus(),
+    onOpenShizuku: () -> Unit = {},
+    onRequestShizukuPermission: () -> Unit = {},
+    onShizukuAutoGrantAndBoost: () -> Unit = {},
+    onShizukuBoostOnly: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -132,6 +142,31 @@ fun DashboardScreen(
                     strings = strings,
                     liveState = liveState,
                     allPermissionsReady = allPermissionsReady
+                )
+            }
+
+            // 1b. Post-Reinstall Permission Auto-Restore Card
+            if (restorePlan.hasPendingRestore && !restoreCardDismissed) {
+                item {
+                    PermissionRestoreCard(
+                        plan = restorePlan,
+                        strings = strings,
+                        autoRestoreActive = autoRestoreActive,
+                        onStartAutoRestore = onStartAutoRestore,
+                        onDismiss = onDismissRestore
+                    )
+                }
+            }
+
+            // 1c. Shizuku Privileged Performance Engine Card
+            item {
+                ShizukuControlCard(
+                    status = shizukuStatus,
+                    strings = strings,
+                    onOpenShizuku = onOpenShizuku,
+                    onRequestShizukuPermission = onRequestShizukuPermission,
+                    onAutoGrantAndBoost = onShizukuAutoGrantAndBoost,
+                    onBoostOnly = onShizukuBoostOnly
                 )
             }
 

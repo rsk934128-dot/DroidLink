@@ -62,6 +62,7 @@ android {
   buildFeatures {
     compose = true
     buildConfig = true
+    aidl = true
   }
   testOptions {
     unitTests {
@@ -133,6 +134,8 @@ dependencies {
   implementation(libs.mlkit.barcode.scanning)
   implementation(libs.zxing.core)
   implementation(libs.stream.webrtc.android)
+  implementation(libs.shizuku.api)
+  implementation(libs.shizuku.provider)
   // implementation(libs.play.services.location)
   // implementation(libs.retrofit)
   testImplementation(libs.androidx.compose.ui.test.junit4)

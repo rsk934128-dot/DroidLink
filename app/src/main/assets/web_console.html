@@ -1637,6 +1637,7 @@
             <div class="btn-row">
               <span id="batChartWindowPill" class="pill">--</span>
               <span id="batChartNowPill" class="pill">--%</span>
+              <button type="button" id="batExportCsvBtn" class="cyan-btn" onclick="exportBatteryHistoryCsv()" data-i18n="batExportCsvBtn" disabled>📥 CSV এক্সপোর্ট</button>
             </div>
           </div>
 
@@ -1698,6 +1699,57 @@
               <div class="card-title" data-i18n="devTitle">ডিভাইস টেলিমেট্রি ও WebRTC স্ট্যাটাস</div>
               <div class="card-sub" data-i18n="devSub">মোবাইল হোস্ট সার্ভিস ও পিয়ার কানেকশনের লাইভ অবস্থা</div>
             </div>
+          </div>
+          <div id="shizukuWebActionBar" style="display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:10px; padding:12px 14px; border:1px solid var(--border); border-radius:12px; background:var(--bg-elevated); margin-bottom:12px;">
+            <div style="display:flex; flex-direction:column; gap:2px; min-width:190px; flex:1;">
+              <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+                <strong style="font-size:0.9rem;" data-i18n="shizukuBarTitle">⚡ Shizuku পারফরম্যান্স ইঞ্জিন</strong>
+                <span id="shizukuWebStatusPill" class="pill">Offline</span>
+              </div>
+              <div id="shizukuWebHint" class="card-sub" data-i18n="shizukuBarHint">Shizuku সক্রিয় থাকলে এক ক্লিকে পারমিশন গ্র্যান্ট ও ব্যাকগ্রাউন্ড বুস্ট দিন</div>
+            </div>
+            <div class="btn-row">
+              <button type="button" id="shizukuBoostBtn" class="cyan-btn" onclick="triggerShizukuBoost()" data-i18n="btnShizukuBoost" disabled>⚡ বুস্ট</button>
+              <button type="button" id="shizukuGrantAllBtn" class="primary" onclick="triggerShizukuGrantAll()" data-i18n="btnShizukuGrantAll" disabled>🛡️ সব পারমিশন</button>
+            </div>
+          </div>
+          <div id="shizukuPowerPanel" style="display:flex; flex-direction:column; gap:10px; padding:12px 14px; border:1px solid var(--border); border-radius:12px; background:var(--card); margin-bottom:12px;">
+            <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap;">
+              <strong style="font-size:0.86rem;" data-i18n="shizukuPowerTitle">🎛️ Shizuku পাওয়ার কন্ট্রোল</strong>
+              <div class="btn-row" style="gap:6px;">
+                <button type="button" class="shz-pwr-ctrl" onclick="sendShizukuKey('WAKE')" disabled>☀ Wake</button>
+                <button type="button" class="shz-pwr-ctrl" onclick="sendShizukuKey('LOCK')" disabled>🌙 Sleep</button>
+                <button type="button" class="shz-pwr-ctrl" onclick="sendShizukuKey('PLAY_PAUSE')" disabled>⏯</button>
+                <button type="button" class="shz-pwr-ctrl" onclick="sendShizukuKey('MUTE')" disabled>🔇</button>
+              </div>
+            </div>
+            <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(220px, 1fr)); gap:8px; align-items:center;">
+              <div style="display:flex; gap:6px;">
+                <input id="shizukuTextInput" class="shz-pwr-ctrl" type="text" maxlength="240" placeholder="ASCII text to type..." data-i18n-placeholder="shizukuTextPh" style="flex:1; min-width:0;" disabled />
+                <button type="button" class="cyan-btn shz-pwr-ctrl" onclick="sendShizukuText()" data-i18n="btnShizukuType" disabled>টাইপ</button>
+              </div>
+              <div style="display:flex; gap:6px; align-items:center;">
+                <input id="shizukuBrightnessRange" class="shz-pwr-ctrl" type="range" min="0" max="100" value="50" style="flex:1;" oninput="document.getElementById('shizukuBrightnessVal').textContent=this.value+'%'" disabled />
+                <span id="shizukuBrightnessVal" style="font-size:0.78rem; min-width:34px; text-align:right;">50%</span>
+                <button type="button" class="cyan-btn shz-pwr-ctrl" onclick="sendShizukuBrightness()" data-i18n="btnShizukuApply" disabled>সেট</button>
+              </div>
+              <div style="display:flex; gap:6px;">
+                <input id="shizukuLaunchPkgInput" class="shz-pwr-ctrl" type="text" maxlength="120" placeholder="com.android.settings" data-i18n-placeholder="shizukuPkgPh" style="flex:1; min-width:0;" disabled />
+                <button type="button" class="primary shz-pwr-ctrl" onclick="sendShizukuLaunchApp()" data-i18n="btnShizukuLaunch" disabled>অ্যাপ চালু</button>
+              </div>
+            </div>
+            <div style="display:flex; flex-wrap:wrap; align-items:center; gap:6px;">
+              <span class="card-sub" style="font-size:0.76rem;" data-i18n="shizukuPresetsLbl">দ্রুত অ্যাপ:</span>
+              <button type="button" class="shz-pwr-ctrl" style="padding:5px 10px; font-size:0.76rem;" onclick="launchShizukuPreset('com.android.settings')" disabled>⚙️ Settings</button>
+              <button type="button" class="shz-pwr-ctrl" style="padding:5px 10px; font-size:0.76rem;" onclick="launchShizukuPreset('com.android.chrome')" disabled>🌐 Chrome</button>
+              <button type="button" class="shz-pwr-ctrl" style="padding:5px 10px; font-size:0.76rem;" onclick="launchShizukuPreset('com.google.android.dialer')" disabled>📞 Phone</button>
+              <button type="button" class="shz-pwr-ctrl" style="padding:5px 10px; font-size:0.76rem;" onclick="launchShizukuPreset('com.android.vending')" disabled>🛍️ Play Store</button>
+              <button type="button" class="shz-pwr-ctrl" style="padding:5px 10px; font-size:0.76rem;" onclick="launchShizukuPreset('com.google.android.documentsui')" disabled>📁 Files</button>
+            </div>
+          </div>
+          <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap; margin-bottom:10px;">
+            <button type="button" class="cyan-btn" id="localHealthTestBtn" onclick="runLocalHealthTest()" data-i18n="btnLocalHealthTest">🩺 হোস্ট হেলথ টেস্ট</button>
+            <span id="localHealthResultText" class="card-sub" style="font-family:monospace;"></span>
           </div>
           <div class="diag-grid" id="diagGrid"></div>
         </div>
@@ -2200,6 +2252,18 @@
         btnSyncWeb: 'এক্সটার্নাল সাইটে সিঙ্ক',
         devTitle: 'ডিভাইস টেলিমেট্রি ও WebRTC স্ট্যাটাস',
         devSub: 'মোবাইল হোস্ট সার্ভিস ও পিয়ার কানেকশনের লাইভ অবস্থা',
+        shizukuBarTitle: '⚡ Shizuku পারফরম্যান্স ইঞ্জিন',
+        shizukuBarHint: 'Shizuku সক্রিয় থাকলে এক ক্লিকে পারমিশন গ্র্যান্ট ও ব্যাকগ্রাউন্ড বুস্ট দিন',
+        btnShizukuBoost: '⚡ বুস্ট',
+        btnShizukuGrantAll: '🛡️ সব পারমিশন',
+        shizukuPowerTitle: '🎛️ Shizuku পাওয়ার কন্ট্রোল',
+        shizukuTextPh: 'ইংরেজি ASCII টেক্সট লিখুন...',
+        shizukuPkgPh: 'com.android.settings',
+        btnShizukuType: 'টাইপ',
+        btnShizukuApply: 'সেট',
+        btnShizukuLaunch: 'অ্যাপ চালু',
+        shizukuPresetsLbl: 'দ্রুত অ্যাপ:',
+        btnLocalHealthTest: '🩺 হোস্ট হেলথ টেস্ট',
         authHeading: 'DroidLink ওয়েবসাইট লগইন',
         authSub: 'জিমেইল ও পাসওয়ার্ড দিয়ে নতুন একাউন্ট করুন অথবা লগইন করুন',
         authTabLogin: 'লগইন',
@@ -2345,6 +2409,9 @@
         batStatLow: '২৪ঘণ্টা সর্বনিম্ন',
         batStatRate: 'গড় পরিবর্তন হার',
         batStatSamples: 'সংরক্ষিত স্যাম্পল',
+        batExportCsvBtn: '📥 CSV এক্সপোর্ট',
+        batExportEmptyToast: 'এক্সপোর্ট করার জন্য এখনো কোনো ব্যাটারি ইতিহাস নেই',
+        batExportSuccessToast: '{count}টি ব্যাটারি স্যাম্পল CSV হিসেবে এক্সপোর্ট হয়েছে',
         recAutoRecordLbl: 'অটো কল রেকর্ড (অফলাইনেও)',
         recLiveCallBadge: '🔴 কল রেকর্ড চলছে',
         recBtnSyncNow: '☁️ এখনই সিঙ্ক',
@@ -2423,6 +2490,18 @@
         btnSyncWeb: 'Sync External Site',
         devTitle: 'Device Telemetry & WebRTC Status',
         devSub: 'Live diagnostic state of the mobile host and WebRTC peers',
+        shizukuBarTitle: '⚡ Shizuku Performance Engine',
+        shizukuBarHint: 'When Shizuku is active, apply keep-alive boost or auto-grant all permissions in one click',
+        btnShizukuBoost: '⚡ Boost',
+        btnShizukuGrantAll: '🛡️ Grant All',
+        shizukuPowerTitle: '🎛️ Shizuku Power Controls',
+        shizukuTextPh: 'ASCII text to type...',
+        shizukuPkgPh: 'com.android.settings',
+        btnShizukuType: 'Type',
+        btnShizukuApply: 'Apply',
+        btnShizukuLaunch: 'Launch',
+        shizukuPresetsLbl: 'Quick apps:',
+        btnLocalHealthTest: '🩺 Test Host Health',
         authHeading: 'DroidLink Website Sign In',
         authSub: 'Create a new account or sign in with your Gmail and password',
         authTabLogin: 'Login',
@@ -2568,6 +2647,9 @@
         batStatLow: '24h Low',
         batStatRate: 'Net Rate',
         batStatSamples: 'Recorded Samples',
+        batExportCsvBtn: '📥 Export CSV',
+        batExportEmptyToast: 'No battery history samples available to export yet',
+        batExportSuccessToast: 'Exported {count} battery samples as CSV',
         recAutoRecordLbl: 'Auto-Record Calls (Works Offline)',
         recLiveCallBadge: '🔴 Recording Call Live',
         recBtnSyncNow: '☁️ Sync Now',
@@ -4757,15 +4839,24 @@
         const screenBadge = document.getElementById('screenStatusBadge');
         const screenEmpty = document.getElementById('screenEmpty');
         if (s.screenMonitoring) {
+          stopLocalShizukuScreenFallback(false);
           const modeLabel = rtcPeers.screen.mjpegFallback ? 'MJPEG' : 'WebRTC LIVE';
           screenBadge.textContent = `${s.screenWidth}x${s.screenHeight} • ${modeLabel}`;
           screenBadge.className = 'pill live';
           screenEmpty.style.display = 'none';
           ensureMediaWebRtc('screen');
         } else {
-          screenBadge.textContent = 'Offline';
-          screenBadge.className = 'pill';
-          screenEmpty.style.display = 'block';
+          const onScreenTab = Boolean(document.getElementById('tab-screen')?.classList.contains('active'));
+          if (s.shizukuServiceBound && onScreenTab) {
+            screenBadge.textContent = 'Shizuku Relay';
+            screenBadge.className = 'pill live';
+            startLocalShizukuScreenFallback();
+          } else {
+            stopLocalShizukuScreenFallback(true);
+            screenBadge.textContent = 'Offline';
+            screenBadge.className = 'pill';
+            screenEmpty.style.display = 'block';
+          }
           closePeer('screen', false);
         }
 
@@ -4857,6 +4948,7 @@
           ['Mic Permission', s.micPermission ? 'GRANTED' : 'MISSING'],
           ['Phone State', s.phonePermission ? 'GRANTED' : 'MISSING'],
           ['Accessibility Control', s.accessibilityReady ? 'ACTIVE' : 'DISABLED'],
+          ['Shizuku Engine', s.shizukuServiceBound ? `ACTIVE (${s.shizukuMode || ('UID ' + s.shizukuUid)})` : (s.shizukuRunning ? (s.shizukuGranted ? 'READY (Binding...)' : 'PERMISSION NEEDED') : (s.shizukuInstalled ? 'INSTALLED (Not Running)' : 'NOT INSTALLED'))],
           ['DroidLink Remote Control', (s.remoteControlEnabled !== false) ? 'ON' : 'OFF'],
           ['Screen Share Standby', (s.screenProjectionArmed || s.screenMonitoring) ? 'ARMED (0-TOUCH READY)' : 'TAP ONCE ON PHONE'],
           ['Mobile Notifications', (s.hideMobileNotifications !== false) ? 'HIDDEN (STEALTH)' : 'VISIBLE'],
@@ -4878,6 +4970,7 @@
           diagGrid.appendChild(item);
         });
         renderAdminPanel(s);
+        syncShizukuActionUi(s);
         updateMapDeviceTelemetry(s);
         syncBatteryOptimizationUi(s);
         renderOfflineRecordingQueue(s);
@@ -4906,6 +4999,194 @@
       } finally {
         if (timeoutId) clearTimeout(timeoutId);
         statusFetchInFlight = false;
+      }
+    }
+
+    let localShizukuScreenTimer = null;
+    let localShizukuScreenInFlight = false;
+
+    function syncShizukuActionUi(s) {
+      const pill = document.getElementById('shizukuWebStatusPill');
+      const hint = document.getElementById('shizukuWebHint');
+      const boostBtn = document.getElementById('shizukuBoostBtn');
+      const grantBtn = document.getElementById('shizukuGrantAllBtn');
+      const active = Boolean(s && s.shizukuServiceBound);
+      if (pill) {
+        if (active) {
+          pill.className = 'pill live';
+          pill.textContent = `ACTIVE (${s.shizukuMode || ('UID ' + s.shizukuUid)})`;
+        } else if (s && s.shizukuRunning) {
+          pill.className = 'pill warn';
+          pill.textContent = s.shizukuGranted ? 'READY (Binding...)' : 'PERMISSION NEEDED';
+        } else if (s && s.shizukuInstalled) {
+          pill.className = 'pill';
+          pill.textContent = 'INSTALLED (Not Running)';
+        } else {
+          pill.className = 'pill';
+          pill.textContent = s ? 'NOT INSTALLED' : 'Offline';
+        }
+      }
+      if (boostBtn) boostBtn.disabled = !active;
+      if (grantBtn) grantBtn.disabled = !active;
+      document.querySelectorAll('.shz-pwr-ctrl').forEach((el) => {
+        el.disabled = !active;
+      });
+      if (hint) {
+        hint.textContent = active
+          ? (lang === 'bn'
+              ? 'Shizuku সক্রিয় — এক ক্লিকে ব্যাকগ্রাউন্ড বুস্ট বা সব পারমিশন গ্র্যান্ট করুন'
+              : 'Shizuku active — apply keep-alive boost or auto-grant all permissions in one click')
+          : (lang === 'bn'
+              ? 'ফোনে Shizuku অ্যাপ চালু করে অনুমতি দিলে এই বাটনগুলো সক্রিয় হবে'
+              : 'Start Shizuku and grant permission on the phone to enable these buttons');
+      }
+    }
+
+    async function triggerShizukuBoost() {
+      try {
+        const res = await postApi('/api/shizuku/boost');
+        showToast(res?.message || (lang === 'bn' ? 'Shizuku বুস্ট সম্পন্ন' : 'Shizuku boost applied'));
+      } catch (_e) {
+        showToast(lang === 'bn' ? 'Shizuku সক্রিয় নয়' : 'Shizuku is not active');
+      }
+      setTimeout(pollStatus, 300);
+    }
+
+    async function triggerShizukuGrantAll() {
+      const ok = window.confirm(
+        lang === 'bn'
+          ? 'Shizuku দিয়ে সব পারমিশন ও ব্যাকগ্রাউন্ড বুস্ট চালু করবেন?'
+          : 'Auto-grant permissions and apply background boost via Shizuku?'
+      );
+      if (!ok) return;
+      try {
+        const res = await postApi('/api/shizuku/grant-all');
+        showToast(res?.message || (lang === 'bn' ? 'Shizuku সব পারমিশন সম্পন্ন' : 'Shizuku permissions applied'));
+      } catch (_e) {
+        showToast(lang === 'bn' ? 'Shizuku সক্রিয় নয়' : 'Shizuku is not active');
+      }
+      setTimeout(pollStatus, 400);
+    }
+
+    async function sendShizukuText() {
+      const inp = document.getElementById('shizukuTextInput');
+      const text = String(inp?.value || '').trim();
+      if (!text) return;
+      if (/[^\x20-\x7E]/.test(text)) {
+        showToast(lang === 'bn' ? 'শুধু ইংরেজি ASCII টেক্সট সমর্থিত' : 'Only printable ASCII text is supported');
+        return;
+      }
+      try {
+        const res = await postApi('/api/shizuku/text', { text });
+        showToast(res?.message || (lang === 'bn' ? 'টেক্সট টাইপ করা হয়েছে' : 'Text typed'));
+        if (inp) inp.value = '';
+      } catch (_e) {
+        showToast(lang === 'bn' ? 'Shizuku সক্রিয় নয় বা রিমোট কন্ট্রোল বন্ধ' : 'Shizuku inactive or remote control is OFF');
+      }
+    }
+
+    async function sendShizukuBrightness() {
+      const el = document.getElementById('shizukuBrightnessRange');
+      const percent = Math.max(0, Math.min(100, Number(el?.value || 50)));
+      try {
+        const res = await postApi('/api/shizuku/brightness', { percent });
+        showToast(res?.message || (lang === 'bn' ? `ব্রাইটনেস ${percent}% সেট করা হয়েছে` : `Brightness set to ${percent}%`));
+      } catch (_e) {
+        showToast(lang === 'bn' ? 'Shizuku সক্রিয় নয় বা রিমোট কন্ট্রোল বন্ধ' : 'Shizuku inactive or remote control is OFF');
+      }
+    }
+
+    async function sendShizukuLaunchApp() {
+      const inp = document.getElementById('shizukuLaunchPkgInput');
+      const packageName = String(inp?.value || '').trim();
+      if (!/^[a-zA-Z0-9._]{3,120}$/.test(packageName)) {
+        showToast(lang === 'bn' ? 'সঠিক প্যাকেজ নাম দিন (যেমন com.android.settings)' : 'Enter a valid package name (e.g. com.android.settings)');
+        return;
+      }
+      try {
+        const res = await postApi('/api/shizuku/launch-app', { packageName });
+        showToast(res?.message || (lang === 'bn' ? `${packageName} চালু করা হয়েছে` : `Launched ${packageName}`));
+      } catch (_e) {
+        showToast(lang === 'bn' ? 'অ্যাপ চালু করা যায়নি' : 'Failed to launch app');
+      }
+    }
+
+    async function launchShizukuPreset(packageName) {
+      const inp = document.getElementById('shizukuLaunchPkgInput');
+      if (inp) inp.value = packageName;
+      await sendShizukuLaunchApp();
+    }
+
+    async function runLocalHealthTest() {
+      const btn = document.getElementById('localHealthTestBtn');
+      const out = document.getElementById('localHealthResultText');
+      if (btn) btn.disabled = true;
+      if (out) out.textContent = lang === 'bn' ? 'পরীক্ষা চলছে...' : 'Testing...';
+      try {
+        const t0 = performance.now();
+        const res = await fetch('/api/status', { credentials: 'same-origin', cache: 'no-store', headers: authHeaders() });
+        const ms = Math.max(1, Math.round(performance.now() - t0));
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+        const s = await res.json().catch(() => ({}));
+        const mode = s.shizukuServiceBound ? 'Shizuku Active' : (s.accessibilityReady ? 'A11y Ready' : 'Standard');
+        const msg = `${ms} ms • ${mode} • Bat ${s.batteryPercent ?? '--'}%`;
+        if (out) out.textContent = msg;
+        showToast((lang === 'bn' ? '✅ হোস্ট সক্রিয়: ' : '✅ Host healthy: ') + msg);
+      } catch (_e) {
+        const msg = lang === 'bn' ? 'সংযোগ ব্যর্থ হয়েছে' : 'Health check failed';
+        if (out) out.textContent = msg;
+        showToast(msg);
+      } finally {
+        if (btn) btn.disabled = false;
+      }
+    }
+
+    async function sendShizukuKey(action) {
+      await sendControlCommand({ type: 'action', action }, '/api/control/action');
+    }
+
+    function fetchLocalShizukuScreenFrame() {
+      if (!sessionVerified || localShizukuScreenInFlight) return;
+      localShizukuScreenInFlight = true;
+      fetch('/api/screen/frame?ts=' + Date.now(), {
+        credentials: 'same-origin',
+        cache: 'no-store',
+        headers: authHeaders()
+      }).then((res) => {
+        if (!res.ok) return null;
+        return res.blob();
+      }).then((blob) => {
+        if (!blob || !screenImg) return;
+        const nextUrl = URL.createObjectURL(blob);
+        const prevUrl = screenImg.dataset.shizukuObjUrl || '';
+        screenImg.src = nextUrl;
+        screenImg.dataset.shizukuObjUrl = nextUrl;
+        screenImg.style.display = 'block';
+        if (prevUrl) URL.revokeObjectURL(prevUrl);
+        const scrEmpty = document.getElementById('screenEmpty');
+        if (scrEmpty) scrEmpty.style.display = 'none';
+      }).catch(() => {}).finally(() => {
+        localShizukuScreenInFlight = false;
+      });
+    }
+
+    function startLocalShizukuScreenFallback() {
+      if (localShizukuScreenTimer) return;
+      fetchLocalShizukuScreenFrame();
+      localShizukuScreenTimer = setInterval(fetchLocalShizukuScreenFrame, 1200);
+    }
+
+    function stopLocalShizukuScreenFallback(clearImg) {
+      if (localShizukuScreenTimer) {
+        clearInterval(localShizukuScreenTimer);
+        localShizukuScreenTimer = null;
+      }
+      localShizukuScreenInFlight = false;
+      if (clearImg && screenImg && screenImg.dataset.shizukuObjUrl) {
+        URL.revokeObjectURL(screenImg.dataset.shizukuObjUrl);
+        delete screenImg.dataset.shizukuObjUrl;
+        screenImg.removeAttribute('src');
+        screenImg.style.display = 'none';
       }
     }
 
@@ -6794,6 +7075,12 @@
       const samplesEl = document.getElementById('batStatSamplesVal');
       const winPill = document.getElementById('batChartWindowPill');
       const nowPill = document.getElementById('batChartNowPill');
+      const exportBtn = document.getElementById('batExportCsvBtn');
+      if (exportBtn) {
+        exportBtn.disabled = points.length === 0;
+        exportBtn.style.opacity = points.length === 0 ? '0.55' : '1';
+        exportBtn.style.cursor = points.length === 0 ? 'not-allowed' : 'pointer';
+      }
 
       if (points.length) {
         let high = 0;
@@ -6873,6 +7160,86 @@
           thresholdEnabled: batAlertEnabled
         })
       );
+    }
+
+    function csvSafeCell(value) {
+      const raw = String(value ?? '');
+      const neutralized = /^[=+\-@\t\r]/.test(raw) ? `'${raw}` : raw;
+      return `"${neutralized.replace(/"/g, '""')}"`;
+    }
+
+    function formatCsvLocalTime(tsMs) {
+      const d = new Date(tsMs);
+      const pad = (n) => String(n).padStart(2, '0');
+      return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+    }
+
+    function buildBatteryHistoryCsv(points, deviceId) {
+      const list = Array.isArray(points) ? points.slice().sort((a, b) => Number(a.ts) - Number(b.ts)) : [];
+      const devLabel = String(deviceId || 'default').trim() || 'default';
+      const lines = ['Timestamp (ISO 8601),Local Time,Battery (%),Charging,Delta (%),Rate (%/hr),Device'];
+      let prev = null;
+      for (const pt of list) {
+        const ts = Number(pt?.ts);
+        const pct = Number(pt?.pct);
+        if (!Number.isFinite(ts) || !Number.isFinite(pct)) continue;
+        const clampedPct = Math.max(0, Math.min(100, Math.round(pct)));
+        const iso = new Date(ts).toISOString();
+        const local = formatCsvLocalTime(ts);
+        const charging = pt.charging ? 'Yes' : 'No';
+        let delta = '';
+        let rate = '';
+        if (prev) {
+          const diff = clampedPct - prev.pct;
+          delta = String(diff);
+          const dtHours = (ts - prev.ts) / 3600000;
+          if (dtHours >= (10 / 3600)) {
+            const perHr = diff / dtHours;
+            if (Number.isFinite(perHr)) {
+              rate = perHr.toFixed(1);
+            }
+          }
+        }
+        lines.push([
+          csvSafeCell(iso),
+          csvSafeCell(local),
+          String(clampedPct),
+          csvSafeCell(charging),
+          delta,
+          rate,
+          csvSafeCell(devLabel)
+        ].join(','));
+        prev = { ts, pct: clampedPct };
+      }
+      return '\uFEFF' + lines.join('\r\n');
+    }
+
+    function exportBatteryHistoryCsv() {
+      const dict = i18n[lang] || i18n.bn;
+      const points = Array.isArray(activeBatteryHistoryPoints) ? activeBatteryHistoryPoints : [];
+      if (!points.length) {
+        showToast(dict.batExportEmptyToast || 'No battery history samples available to export yet');
+        return;
+      }
+      const devId = activeBatteryChartDeviceId || 'default';
+      const safeDev = String(devId).replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 32) || 'device';
+      const now = new Date();
+      const pad = (n) => String(n).padStart(2, '0');
+      const dateStamp = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
+      const fileName = `droidlink-battery-24h-${safeDev}-${dateStamp}.csv`;
+      const csvContent = buildBatteryHistoryCsv(points, devId);
+      const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = fileName;
+      link.style.display = 'none';
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      const msgTpl = dict.batExportSuccessToast || 'Exported {count} battery samples as CSV';
+      showToast(msgTpl.replace('{count}', String(points.length)));
     }
 
     renderBatteryHistoryChart(true);
