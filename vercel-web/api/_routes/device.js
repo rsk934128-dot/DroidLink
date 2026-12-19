@@ -7,6 +7,7 @@ const {
   drainQueue,
   rehydrateUserFromProof,
   requireUser,
+  hasSameOriginOrCsrfHeader,
   readJsonBody,
   normalizeEmail,
   isPersistentStorageEnabled,
@@ -748,18 +749,67 @@ module.exports = async function handler(req, res) {
     return res.status(200).json({ ok: true });
   }
 
+  if (req.method === 'POST' && action === 'remove-offline') {
+    const session = requireUser(req);
+    if (!session) {
+      return res.status(401).json({ error: 'Authentication required' });
+    }
+    if (!hasSameOriginOrCsrfHeader(req)) {
+      return res.status(403).json({ error: 'Invalid request origin' });
+    }
+    const now = Date.now();
+    const existing = (await getJson(`devices:${session.email}`)) || [];
+    const keep = [];
+    const removedIds = [];
+    for (const d of existing) {
+      if (!d || !d.deviceId) continue;
+      const isOnline = now - Number(d.updatedAt || 0) < ONLINE_WINDOW_MS;
+      if (isOnline) {
+        keep.push(d);
+      } else {
+        removedIds.push(d.deviceId);
+      }
+    }
+    await setJson(`devices:${session.email}`, keep, REGISTRY_TTL_SEC);
+    for (const id of removedIds) {
+      await deleteJson(`status:${session.email}:${id}`);
+      await deleteJson(`bh:${session.email}:${id}`);
+      await deleteJson(`cmd:${session.email}:${id}`);
+      await deleteJson(`sig:${session.email}:${id}`);
+      await deleteJson(`camframe:${session.email}:${id}`);
+      await deleteJson(`screenframe:${session.email}:${id}`);
+    }
+    return res.status(200).json({
+      ok: true,
+      removedCount: removedIds.length,
+      removedIds,
+      devicesCount: keep.length
+    });
+  }
+
   if ((req.method === 'POST' && action === 'remove') || req.method === 'DELETE') {
     const session = requireUser(req);
     if (!session) {
       return res.status(401).json({ error: 'Authentication required' });
     }
+    if (!hasSameOriginOrCsrfHeader(req)) {
+      return res.status(403).json({ error: 'Invalid request origin' });
+    }
     const body = req.method === 'POST' ? await readJsonBody(req) : {};
-    const targetId = cleanDeviceId(req.query?.deviceId || body.deviceId);
+    const rawTargetId = String(req.query?.deviceId || body.deviceId || '').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 48);
+    if (!rawTargetId) {
+      return res.status(400).json({ error: 'deviceId is required' });
+    }
+    const targetId = rawTargetId;
     const existing = (await getJson(`devices:${session.email}`)) || [];
     const filtered = existing.filter((d) => d.deviceId !== targetId);
     await setJson(`devices:${session.email}`, filtered, REGISTRY_TTL_SEC);
     await deleteJson(`status:${session.email}:${targetId}`);
     await deleteJson(`bh:${session.email}:${targetId}`);
+    await deleteJson(`cmd:${session.email}:${targetId}`);
+    await deleteJson(`sig:${session.email}:${targetId}`);
+    await deleteJson(`camframe:${session.email}:${targetId}`);
+    await deleteJson(`screenframe:${session.email}:${targetId}`);
     return res.status(200).json({ ok: true, removed: targetId, devicesCount: filtered.length });
   }
 

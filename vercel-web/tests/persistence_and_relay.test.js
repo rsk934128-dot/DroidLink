@@ -1378,5 +1378,94 @@ test('control route enforces allowlist, validates shizuku inputs, rate limits se
   }
 });
 
+test('device remove and remove-offline enforce validation, clean stale queues, and keep online devices', async () => {
+  const { dir } = setupTempEnv();
+  try {
+    const store = require('../api/_lib/store');
+    const authHandler = require('../api/_routes/auth');
+    const deviceHandler = require('../api/_routes/device');
+
+    const regRes = createMockRes();
+    await authHandler(
+      {
+        method: 'POST',
+        query: { action: 'register' },
+        headers: { host: 'example.vercel.app' },
+        body: {
+          email: 'fleetuser@gmail.com',
+          password: 'FleetPassword123',
+          pairCode: '774411'
+        }
+      },
+      regRes
+    );
+    assert.equal(regRes.statusCode, 200);
+    const { token } = regRes.body;
+    const headers = { authorization: `Bearer ${token}` };
+
+    const now = Date.now();
+    await store.setJson('devices:fleetuser@gmail.com', [
+      { deviceId: 'dev_online', deviceName: 'Active Phone', updatedAt: now },
+      { deviceId: 'dev_stale_1', deviceName: 'Old Phone 1', updatedAt: now - store.ONLINE_WINDOW_MS - 60000 },
+      { deviceId: 'dev_stale_2', deviceName: 'Old Phone 2', updatedAt: now - store.ONLINE_WINDOW_MS - 120000 }
+    ]);
+    await store.setJson('status:fleetuser@gmail.com:dev_stale_1', { batteryPercent: 10 });
+    await store.setJson('cmd:fleetuser@gmail.com:dev_stale_1', [{ type: 'refresh_location' }]);
+    await store.setJson('status:fleetuser@gmail.com:dev_stale_2', { batteryPercent: 20 });
+
+    // Missing deviceId rejected with 400
+    const missingRes = createMockRes();
+    await deviceHandler(
+      {
+        method: 'POST',
+        query: { action: 'remove' },
+        headers,
+        body: {}
+      },
+      missingRes
+    );
+    assert.equal(missingRes.statusCode, 400);
+
+    // Remove single device cleans associated status and command queue
+    const rmOne = createMockRes();
+    await deviceHandler(
+      {
+        method: 'POST',
+        query: { action: 'remove' },
+        headers,
+        body: { deviceId: 'dev_stale_1' }
+      },
+      rmOne
+    );
+    assert.equal(rmOne.statusCode, 200);
+    assert.equal(rmOne.body.removed, 'dev_stale_1');
+    assert.equal(rmOne.body.devicesCount, 2);
+    assert.equal(await store.getJson('status:fleetuser@gmail.com:dev_stale_1'), null);
+    assert.equal(await store.getJson('cmd:fleetuser@gmail.com:dev_stale_1'), null);
+
+    // Bulk remove-offline removes remaining stale device and keeps online device
+    const rmOffline = createMockRes();
+    await deviceHandler(
+      {
+        method: 'POST',
+        query: { action: 'remove-offline' },
+        headers,
+        body: {}
+      },
+      rmOffline
+    );
+    assert.equal(rmOffline.statusCode, 200);
+    assert.equal(rmOffline.body.removedCount, 1);
+    assert.deepEqual(rmOffline.body.removedIds, ['dev_stale_2']);
+    assert.equal(rmOffline.body.devicesCount, 1);
+    assert.equal(await store.getJson('status:fleetuser@gmail.com:dev_stale_2'), null);
+    const remaining = await store.getJson('devices:fleetuser@gmail.com');
+    assert.equal(remaining.length, 1);
+    assert.equal(remaining[0].deviceId, 'dev_online');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 
 

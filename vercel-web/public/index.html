@@ -1293,7 +1293,10 @@
               <div class="card-title" data-i18n="fleetTitle">সংযুক্ত ডিভাইসসমূহ (Multi-Device Fleet)</div>
               <div class="card-sub" data-i18n="fleetSub">একই জিমেইল অ্যাকাউন্টের অধীনে যুক্ত সকল মোবাইল ডিভাইস — যেকোনো একটি সিলেক্ট করে রিমোট কন্ট্রোল করুন</div>
             </div>
-            <span id="fleetCountBadge" class="pill cyan">0 Devices</span>
+            <div class="btn-row" style="align-items:center;">
+              <span id="fleetCountBadge" class="pill cyan">0 Devices</span>
+              <button type="button" id="fleetClearOfflineBtn" class="danger" onclick="clearOfflineDevices()" data-i18n="btnCleanOffline" disabled>🧹 অফলাইন মুছুন</button>
+            </div>
           </div>
           <div id="deviceFleetGrid" class="fleet-grid"></div>
         </div>
@@ -2407,6 +2410,7 @@
         auditSub: 'অনুমোদিত, ব্লকড এবং রেট-লিমিটেড রিমোট কমান্ডের ইতিহাস',
         btnAuditRefresh: '↻ রিফ্রেশ',
         btnAuditClear: 'মুছুন',
+        btnCleanOffline: '🧹 অফলাইন মুছুন',
         confirmCmdTitle: '⚠️ কমান্ড নিশ্চিত করুন',
         confirmCmdCancel: 'বাতিল',
         confirmCmdProceed: 'নিশ্চিত করুন',
@@ -2683,6 +2687,7 @@
         auditSub: 'History of queued, rejected, and rate-limited remote commands',
         btnAuditRefresh: '↻ Refresh',
         btnAuditClear: 'Clear',
+        btnCleanOffline: '🧹 Clean Offline',
         confirmCmdTitle: '⚠️ Confirm Sensitive Action',
         confirmCmdCancel: 'Cancel',
         confirmCmdProceed: 'Confirm & Run',
@@ -3429,6 +3434,7 @@
       'shizuku_grant_all'
     ]);
     let pendingConfirmedCommand = null;
+    let pendingCustomConfirmFn = null;
 
     function getSensitiveCommandSummary(cmd) {
       const t = String(cmd?.type || '');
@@ -3447,7 +3453,23 @@
       return bn ? 'এই সংবেদনশীল কমান্ডটি ফোনে পাঠানো হবে।' : 'This sensitive command will be queued for your phone.';
     }
 
+    function openCustomConfirmModal(descText, metaText, onConfirmFn) {
+      pendingConfirmedCommand = null;
+      pendingCustomConfirmFn = onConfirmFn;
+      const modal = document.getElementById('confirmActionModal');
+      const desc = document.getElementById('confirmActionDesc');
+      const meta = document.getElementById('confirmActionMeta');
+      if (!modal || !desc || !meta) {
+        if (window.confirm(descText)) return onConfirmFn();
+        return;
+      }
+      desc.textContent = descText;
+      meta.textContent = metaText || '';
+      modal.classList.add('active');
+    }
+
     function openConfirmActionModal(cmd) {
+      pendingCustomConfirmFn = null;
       pendingConfirmedCommand = cmd;
       const modal = document.getElementById('confirmActionModal');
       const desc = document.getElementById('confirmActionDesc');
@@ -3463,13 +3485,17 @@
 
     function closeConfirmActionModal() {
       pendingConfirmedCommand = null;
+      pendingCustomConfirmFn = null;
       document.getElementById('confirmActionModal')?.classList.remove('active');
     }
 
     async function confirmPendingAction() {
+      const customFn = pendingCustomConfirmFn;
       const cmd = pendingConfirmedCommand;
       closeConfirmActionModal();
-      if (cmd) {
+      if (customFn) {
+        await customFn();
+      } else if (cmd) {
         await sendCloudCommand({ ...cmd, _confirmed: true });
       }
     }
@@ -3933,21 +3959,81 @@
       setTimeout(pollStatus, 300);
     }
 
-    async function removeDevice(deviceId) {
-      const res = await fetch('/api/device?action=remove', {
-        method: 'POST',
-        headers: authHeaders(),
-        body: JSON.stringify({ deviceId })
-      });
-      if (res.ok) {
-        if (selectedDeviceId === deviceId) {
-          selectedDeviceId = '';
-          manualDeviceSelection = false;
-          closeAllPeers();
+    async function removeDevice(deviceId, deviceLabel) {
+      const label = deviceLabel || deviceId;
+      openCustomConfirmModal(
+        lang === 'bn'
+          ? `"${label}" ডিভাইসটি ফ্লিট থেকে আনলিংক ও মুছে ফেলবেন?`
+          : `Unlink and remove "${label}" from your account fleet?`,
+        `unlink -> ${deviceId}`,
+        async () => {
+          const res = await fetch('/api/device?action=remove', {
+            method: 'POST',
+            credentials: 'same-origin',
+            headers: authHeaders(),
+            body: JSON.stringify({ deviceId })
+          });
+          if (res.ok) {
+            if (selectedDeviceId === deviceId) {
+              selectedDeviceId = '';
+              manualDeviceSelection = false;
+              closeAllPeers();
+            }
+            showToast(lang === 'bn' ? 'ডিভাইস আনলিংক করা হয়েছে' : 'Device unlinked from fleet');
+            pollStatus();
+          } else {
+            const err = await res.json().catch(() => ({}));
+            showToast(err.error || (lang === 'bn' ? 'আনলিংক ব্যর্থ হয়েছে' : 'Failed to unlink device'));
+          }
         }
-        showToast('Device removed from fleet');
-        pollStatus();
-      }
+      );
+    }
+
+    async function clearOfflineDevices() {
+      const offlineCount = (knownDevices || []).filter((d) => !d.online).length;
+      if (!offlineCount) return;
+      openCustomConfirmModal(
+        lang === 'bn'
+          ? `${offlineCount}টি অফলাইন ডিভাইস ফ্লিট থেকে একসাথে মুছে ফেলবেন?`
+          : `Remove all ${offlineCount} offline device(s) from your fleet?`,
+        `remove-offline (${offlineCount})`,
+        async () => {
+          const res = await fetch('/api/device?action=remove-offline', {
+            method: 'POST',
+            credentials: 'same-origin',
+            headers: authHeaders(),
+            body: JSON.stringify({})
+          });
+          if (res.ok) {
+            const data = await res.json().catch(() => ({}));
+            if (Array.isArray(data.removedIds) && data.removedIds.includes(selectedDeviceId)) {
+              selectedDeviceId = '';
+              manualDeviceSelection = false;
+              closeAllPeers();
+            }
+            showToast(lang === 'bn'
+              ? `${data.removedCount || 0}টি অফলাইন ডিভাইস মুছে ফেলা হয়েছে`
+              : `Removed ${data.removedCount || 0} offline device(s)`);
+            pollStatus();
+          } else {
+            const err = await res.json().catch(() => ({}));
+            showToast(err.error || (lang === 'bn' ? 'ক্লিনআপ ব্যর্থ হয়েছে' : 'Cleanup failed'));
+          }
+        }
+      );
+    }
+
+    function formatLastSeenShort(updatedAt) {
+      const ts = Number(updatedAt || 0);
+      if (!ts) return '';
+      const sec = Math.max(1, Math.floor((Date.now() - ts) / 1000));
+      if (sec < 60) return lang === 'bn' ? `${sec} সেকেন্ড আগে` : `${sec}s ago`;
+      const min = Math.floor(sec / 60);
+      if (min < 60) return lang === 'bn' ? `${min} মিনিট আগে` : `${min}m ago`;
+      const hr = Math.floor(min / 60);
+      if (hr < 24) return lang === 'bn' ? `${hr} ঘণ্টা আগে` : `${hr}h ago`;
+      const days = Math.floor(hr / 24);
+      return lang === 'bn' ? `${days} দিন আগে` : `${days}d ago`;
     }
 
     let lastAccessibilityReady = false;
@@ -5020,8 +5106,16 @@
 
       const badge = document.getElementById('fleetCountBadge');
       const onlineCount = devices.filter(x => x.online).length;
+      const offlineCount = devices.length - onlineCount;
       badge.textContent = `${onlineCount}/${devices.length} Online`;
       badge.className = onlineCount > 0 ? 'pill live' : 'pill';
+      const clearOfflineBtn = document.getElementById('fleetClearOfflineBtn');
+      if (clearOfflineBtn) {
+        clearOfflineBtn.disabled = offlineCount === 0;
+        clearOfflineBtn.textContent = offlineCount > 0
+          ? (lang === 'bn' ? `🧹 অফলাইন মুছুন (${offlineCount})` : `🧹 Clean Offline (${offlineCount})`)
+          : (lang === 'bn' ? '🧹 অফলাইন মুছুন' : '🧹 Clean Offline');
+      }
 
       const grid = document.getElementById('deviceFleetGrid');
       grid.textContent = '';
@@ -5078,7 +5172,10 @@
 
         const stPill = document.createElement('span');
         stPill.className = dev.online ? 'pill live' : 'pill';
-        stPill.textContent = dev.online ? `ONLINE • ${dev.batteryPercent ?? 0}%` : 'OFFLINE';
+        const lastSeen = !dev.online ? formatLastSeenShort(dev.updatedAt) : '';
+        stPill.textContent = dev.online
+          ? `ONLINE • ${dev.batteryPercent ?? 0}%`
+          : (lastSeen ? `OFFLINE • ${lastSeen}` : 'OFFLINE');
         top.appendChild(leftRow);
         top.appendChild(stPill);
 
@@ -5095,17 +5192,19 @@
         actions.className = 'btn-row';
         const selBtn = document.createElement('button');
         selBtn.className = isSelected ? 'primary' : 'cyan-btn';
-        selBtn.textContent = isSelected ? '✓ Active Target' : 'Connect';
+        selBtn.textContent = isSelected
+          ? (lang === 'bn' ? '✓ সক্রিয় ডিভাইস' : '✓ Active Target')
+          : (lang === 'bn' ? 'সংযুক্ত করুন' : 'Connect');
         selBtn.onclick = () => selectDevice(dev.deviceId);
 
         const renBtn = document.createElement('button');
-        renBtn.textContent = 'Rename';
+        renBtn.textContent = lang === 'bn' ? 'নাম বদলান' : 'Rename';
         renBtn.onclick = () => renameDevice(dev.deviceId, dev.deviceName || dev.deviceModel);
 
         const rmBtn = document.createElement('button');
         rmBtn.className = 'danger';
-        rmBtn.textContent = 'Remove';
-        rmBtn.onclick = () => removeDevice(dev.deviceId);
+        rmBtn.textContent = lang === 'bn' ? 'আনলিংক' : 'Unlink';
+        rmBtn.onclick = () => removeDevice(dev.deviceId, dev.deviceName || dev.deviceModel);
 
         actions.appendChild(selBtn);
         actions.appendChild(renBtn);

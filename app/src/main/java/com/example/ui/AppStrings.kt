@@ -75,6 +75,8 @@ interface LocalizedText {
     val vercelUrlLabel: String
     val vercelUrlHint: String
     val vercelLiveBadge: String
+    val webrtcStandbyLabel: String
+    val webrtcStandbyBadge: String
     val remoteMicTitle: String
     val remoteMicDesc: String
     val startMicExchange: String
@@ -466,6 +468,8 @@ object AppStrings {
         override val vercelUrlLabel = "Vercel হোস্টিং URL (ক্লাউড রিলে)"
         override val vercelUrlHint = "https://your-droidlink.vercel.app"
         override val vercelLiveBadge = "VERCEL LIVE"
+        override val webrtcStandbyLabel = "WebRTC স্ট্যান্ডবাই — ওয়েবসাইট খোলার অপেক্ষায়"
+        override val webrtcStandbyBadge = "STANDBY • অপেক্ষায়"
         override val remoteMicTitle = "রিমোট মাইক্রোফোন এক্সচেঞ্জ"
         override val remoteMicDesc = "ওয়েবসাইট ও মোবাইলের মধ্যে রিয়েল-টাইম দ্বিমুখী WebRTC অডিও এক্সচেঞ্জ"
         override val startMicExchange = "মাইক এক্সচেঞ্জ চালু"
@@ -856,6 +860,8 @@ object AppStrings {
         override val vercelUrlLabel = "Vercel Hosting URL (Cloud Relay)"
         override val vercelUrlHint = "https://your-droidlink.vercel.app"
         override val vercelLiveBadge = "VERCEL LIVE"
+        override val webrtcStandbyLabel = "WebRTC Standby — Waiting for Website"
+        override val webrtcStandbyBadge = "STANDBY • READY"
         override val remoteMicTitle = "Remote Microphone Exchange"
         override val remoteMicDesc = "Real-time two-way WebRTC audio exchange between phone & website"
         override val startMicExchange = "Start Mic Exchange"

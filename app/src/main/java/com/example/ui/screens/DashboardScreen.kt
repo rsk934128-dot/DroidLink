@@ -895,14 +895,20 @@ fun DashboardScreen(
                         if (liveState.webrtcControlConnected) {
                             append(" • WebRTC Control")
                             liveState.webrtcRttMs?.let { append(" (${it}ms)") }
+                        } else if (liveState.vercelConnected || liveState.isPortalRunning) {
+                            append(" • ${strings.webrtcStandbyLabel}")
                         }
                     }
                     CardSectionHeader(
                         icon = Icons.Filled.Language,
                         title = strings.webPortalTitle,
                         subtitle = bridgeSubtitle,
-                        isActive = liveState.isPortalRunning,
-                        activeLabel = if (liveState.webrtcControlConnected) "WEBRTC" else "LIVE",
+                        isActive = liveState.isPortalRunning || liveState.vercelConnected,
+                        activeLabel = when {
+                            liveState.webrtcControlConnected -> "WEBRTC LIVE"
+                            liveState.vercelConnected -> "RELAY • STANDBY"
+                            else -> strings.webrtcStandbyBadge
+                        },
                         inactiveLabel = "OFF",
                         accentColor = MaterialTheme.colorScheme.secondary
                     )
@@ -1337,10 +1343,10 @@ private fun HeroStatusCard(
                 StatusPill(
                     text = when {
                         liveState.vercelConnected && webrtcAny -> "VERCEL + WEBRTC"
-                        liveState.vercelConnected -> strings.vercelLiveBadge
+                        liveState.vercelConnected -> "${strings.vercelLiveBadge} • STANDBY"
                         webrtcAny && liveState.webrtcRttMs != null -> "WEBRTC • ${liveState.webrtcRttMs}ms"
                         webrtcAny -> "WEBRTC LIVE"
-                        liveState.isPortalRunning && allPermissionsReady -> "HOST READY"
+                        liveState.isPortalRunning && allPermissionsReady -> strings.webrtcStandbyBadge
                         liveState.isPortalRunning -> "PORTAL ON"
                         else -> "STANDBY"
                     },
