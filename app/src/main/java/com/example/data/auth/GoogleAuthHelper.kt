@@ -4,7 +4,11 @@ import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
 import android.util.Log
+import android.content.pm.PackageManager
+import android.os.Build
+import java.security.MessageDigest
 import androidx.credentials.ClearCredentialStateRequest
+import androidx.credentials.Credential
 import androidx.credentials.CredentialManager
 import androidx.credentials.CustomCredential
 import androidx.credentials.GetCredentialRequest
@@ -31,6 +35,73 @@ import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
+
+internal const val GOOGLE_ERROR_REAUTH_FAILED = "GOOGLE_REAUTH_FAILED"
+internal const val GOOGLE_ERROR_NO_CREDENTIAL = "GOOGLE_NO_CREDENTIAL"
+internal const val REGISTERED_DEBUG_SHA1 = "33:CF:08:3E:AE:27:91:F0:99:85:C2:C8:CC:23:12:D7:FC:29:75:13"
+
+internal fun isGoogleReauthError(message: String?): Boolean {
+    if (message.isNullOrBlank()) return false
+    val normalized = message.lowercase()
+    return normalized.contains("[16]") ||
+        normalized.contains("reauth") ||
+        normalized.contains("cannot find a matching credential") ||
+        normalized.contains("developer error") ||
+        normalized.contains("[10]") ||
+        normalized.contains("10:") ||
+        normalized.contains("28444")
+}
+
+@Suppress("DEPRECATION")
+internal fun getInstalledApkSha1(context: Context): String? = runCatching {
+    val pm = context.packageManager
+    val certBytes = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+        val info = pm.getPackageInfo(context.packageName, PackageManager.GET_SIGNING_CERTIFICATES)
+        val signingInfo = info.signingInfo ?: return@runCatching null
+        val sig = if (signingInfo.hasMultipleSigners()) {
+            signingInfo.apkContentsSigners.firstOrNull()
+        } else {
+            signingInfo.signingCertificateHistory.firstOrNull()
+        }
+        sig?.toByteArray()
+    } else {
+        val info = pm.getPackageInfo(context.packageName, PackageManager.GET_SIGNATURES)
+        info.signatures?.firstOrNull()?.toByteArray()
+    } ?: return@runCatching null
+    val digest = MessageDigest.getInstance("SHA-1").digest(certBytes)
+    digest.joinToString(":") { byte -> "%02X".format(byte) }
+}.getOrNull()
+
+internal fun formatGoogleReauthMessage(
+    detail: String?,
+    apkSha1: String?,
+    useBengali: Boolean
+): String {
+    val cleanDetail = detail?.trim()?.takeIf { it.isNotBlank() }
+    val detailSuffix = if (cleanDetail != null) " ($cleanDetail)" else ""
+    val shaMatchesDebug = apkSha1 != null && apkSha1.equals(REGISTERED_DEBUG_SHA1, ignoreCase = true)
+
+    return when {
+        shaMatchesDebug && useBengali -> {
+            "Google সাইন-ইন সম্পন্ন হয়নি$detailSuffix। এই APK-এর SHA-1 ($apkSha1) Firebase-এর debug key-এর সাথে মিলেছে, তবে Google Play Services অ্যাকাউন্টটি পুনরায় যাচাই করতে পারেনি। ইন্টারনেট ও Play Services চেক করে আবার চেষ্টা করুন, অথবা উপরের Gmail ও পাসওয়ার্ড দিয়ে সরাসরি প্রবেশ করুন।"
+        }
+        shaMatchesDebug -> {
+            "Google Sign-In failed$detailSuffix. This APK's SHA-1 ($apkSha1) matches the registered debug key, so Play Services could not re-authenticate the account. Check your connection/Play Services and retry, or sign in above with Gmail & Password."
+        }
+        apkSha1 != null && useBengali -> {
+            "Google সাইন-ইন সম্পন্ন হয়নি$detailSuffix। এই APK-এর সাইনিং SHA-1 ($apkSha1) Firebase-এ নিবন্ধিত debug key-এর সাথে মেলেনি। সমাধান: (১) GitHub Releases থেকে Debug APK ইনস্টল করুন, অথবা (২) Firebase Console → Android App-এ উপরের SHA-1 যোগ করুন, অথবা (৩) উপরের Gmail ও পাসওয়ার্ড দিয়ে সরাসরি লগইন করুন।"
+        }
+        apkSha1 != null -> {
+            "Google Sign-In failed$detailSuffix. This APK's signing SHA-1 ($apkSha1) does not match the registered debug key. Fix: (1) install the Debug APK from GitHub Releases, (2) add this SHA-1 in Firebase Console → Android App, or (3) sign in above with Gmail & Password."
+        }
+        useBengali -> {
+            "Google সাইন-ইন সম্পন্ন হয়নি$detailSuffix। আপনি যদি Release APK ব্যবহার করেন, তবে Debug APK ইনস্টল করুন অথবা Release কীস্টোরের SHA-1 Firebase-এ যোগ করুন। চাইলে উপরের Gmail ও পাসওয়ার্ড দিয়েও সরাসরি প্রবেশ করতে পারবেন।"
+        }
+        else -> {
+            "Google Sign-In failed$detailSuffix. If using a Release APK, install the Debug APK or register the release keystore SHA-1 in Firebase Console. You can also sign in above with Gmail & Password."
+        }
+    }
+}
 
 internal fun FirebaseAuth.authStateFlow(): Flow<FirebaseUser?> = callbackFlow {
     val listener = FirebaseAuth.AuthStateListener { auth ->
@@ -105,76 +176,180 @@ fun attemptAutoSignIn(
     }
 }
 
+private suspend fun exchangeGoogleCredential(
+    credential: Credential,
+    firebaseAuth: FirebaseAuth,
+    useBengali: Boolean,
+    onAuthSuccess: () -> Unit,
+    onAuthError: (String) -> Unit
+) {
+    if (credential is CustomCredential && credential.type == TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
+        val token = GoogleIdTokenCredential.createFrom(credential.data).idToken
+        val authResult = firebaseAuth
+            .signInWithCredential(GoogleAuthProvider.getCredential(token, null))
+            .await()
+        if (authResult.user != null || firebaseAuth.currentUser != null) {
+            onAuthSuccess()
+        } else {
+            onAuthError(
+                if (useBengali) {
+                    "Firebase লগইন সেশন পাওয়া যায়নি। আবার চেষ্টা করুন।"
+                } else {
+                    "Firebase authentication returned no user session. Please try again."
+                }
+            )
+        }
+    } else {
+        onAuthError(
+            if (useBengali) {
+                "অপ্রত্যাশিত Google ক্রেডেনশিয়াল পাওয়া গেছে।"
+            } else {
+                "Unexpected credential type returned"
+            }
+        )
+    }
+}
+
 fun onGoogleSignInClicked(
     context: Context,
     credentialManager: CredentialManager?,
     onAuthSuccess: () -> Unit,
     onAuthError: (String) -> Unit,
     scope: CoroutineScope,
-    onAuthCancelled: (String?) -> Unit = {}
+    onAuthCancelled: (String?) -> Unit = {},
+    useBengali: Boolean = true,
+    onAuthErrorCode: ((String) -> Unit)? = null
 ) {
     if (credentialManager == null) {
-        onAuthError("Google Credential Manager is unavailable on this device. Please sign in with Gmail & Password.")
+        onAuthError(
+            if (useBengali) {
+                "এই ডিভাইসে Google Credential Manager পাওয়া যায়নি। উপরের Gmail ও পাসওয়ার্ড দিয়ে প্রবেশ করুন।"
+            } else {
+                "Google Credential Manager is unavailable on this device. Please sign in with Gmail & Password."
+            }
+        )
         return
     }
     val firebaseAuth = safeAuth()
     if (firebaseAuth == null) {
-        onAuthError("Firebase Authentication is unavailable right now. Please sign in with Gmail & Password.")
+        onAuthError(
+            if (useBengali) {
+                "এই মুহূর্তে Firebase Authentication চালু নেই। উপরের Gmail ও পাসওয়ার্ড দিয়ে প্রবেশ করুন।"
+            } else {
+                "Firebase Authentication is unavailable right now. Please sign in with Gmail & Password."
+            }
+        )
         return
     }
     val clientId = try {
         context.getString(R.string.default_web_client_id)
     } catch (_: Exception) {
-        onAuthError("Google Sign-In configuration missing: default_web_client_id not found")
+        onAuthError(
+            if (useBengali) {
+                "Google সাইন-ইন কনফিগারেশন পাওয়া যায়নি (default_web_client_id অনুপস্থিত)।"
+            } else {
+                "Google Sign-In configuration missing: default_web_client_id not found"
+            }
+        )
         return
     }
     if (clientId.isBlank() || clientId.startsWith("000000000000-placeholder")) {
         onAuthError(
-            "এই GitHub APK-তে লাইভ google-services.json নেই (AI Studio থেকে GitHub-এ push করার সময় ফাইলটি যায়নি)। GitHub Settings → Secrets → Actions-এ `GOOGLE_SERVICES_JSON` নামে `app/google-services.json`-এর লেখা পেস্ট করুন, তারপর নতুন Build দিয়ে `debug.apk` ইনস্টল করুন।"
+            if (useBengali) {
+                "এই GitHub APK-তে লাইভ google-services.json নেই (AI Studio থেকে GitHub-এ push করার সময় ফাইলটি যায়নি)। GitHub Settings → Secrets → Actions-এ `GOOGLE_SERVICES_JSON` নামে `app/google-services.json`-এর লেখা পেস্ট করুন, তারপর নতুন Build দিয়ে `debug.apk` ইনস্টল করুন।"
+            } else {
+                "This GitHub APK was built without a live google-services.json. Add GOOGLE_SERVICES_JSON in GitHub Settings → Secrets → Actions, rebuild, and install debug.apk."
+            }
         )
         return
     }
+
     val signInOption = GetSignInWithGoogleOption.Builder(serverClientId = clientId).build()
-    val request = GetCredentialRequest.Builder()
+    val primaryRequest = GetCredentialRequest.Builder()
         .addCredentialOption(signInOption)
         .build()
+
     scope.launch {
-        try {
-            val activityContext = context.findActivity()
-                ?: run {
-                    onAuthError("Unable to launch Google Sign-In without an Activity context")
-                    return@launch
-                }
-            val cred = credentialManager.getCredential(activityContext, request).credential
-            if (cred is CustomCredential && cred.type == TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
-                val token = GoogleIdTokenCredential.createFrom(cred.data).idToken
-                val authResult = firebaseAuth
-                    .signInWithCredential(GoogleAuthProvider.getCredential(token, null))
-                    .await()
-                if (authResult.user != null || firebaseAuth.currentUser != null) {
-                    onAuthSuccess()
-                } else {
-                    onAuthError("Firebase authentication returned no user session. Please try again.")
-                }
-            } else {
-                onAuthError("Unexpected credential type returned")
+        val activityContext = context.findActivity()
+            ?: run {
+                onAuthError(
+                    if (useBengali) {
+                        "Activity context ছাড়া Google সাইন-ইন চালু করা যাচ্ছে না।"
+                    } else {
+                        "Unable to launch Google Sign-In without an Activity context"
+                    }
+                )
+                return@launch
             }
+        try {
+            val cred = credentialManager.getCredential(activityContext, primaryRequest).credential
+            exchangeGoogleCredential(cred, firebaseAuth, useBengali, onAuthSuccess, onAuthError)
         } catch (e: CancellationException) {
             throw e
         } catch (e: GetCredentialCancellationException) {
-            Log.w("Auth", "Google Sign-In flow cancelled or dismissed: ${e.message}", e)
-            val detail = e.localizedMessage?.takeIf { it.isNotBlank() }
-            onAuthCancelled(
-                "Google সাইন-ইন সম্পন্ন হয়নি${if (detail != null) " ($detail)" else ""}। আপনি যদি অ্যাকাউন্ট সিলেক্ট করেও প্রবেশ না করতে পারেন, তবে GitHub Releases থেকে Debug APK ইনস্টল করুন (Release কীস্টোরের SHA-1 Firebase-এ নিবন্ধিত না থাকলে এটি হতে পারে)।"
-            )
+            Log.w("Auth", "Google Sign-In cancelled or reauth failed: ${e.message}", e)
+            val detail = e.localizedMessage?.takeIf { it.isNotBlank() } ?: e.message
+            if (!isGoogleReauthError(detail)) {
+                onAuthCancelled(null)
+                return@launch
+            }
+
+            // Clear stale Play Services credential cache and retry once with GetGoogleIdOption.
+            runCatching { credentialManager.clearCredentialState(ClearCredentialStateRequest()) }
+            val fallbackOption = GetGoogleIdOption.Builder()
+                .setServerClientId(clientId)
+                .setFilterByAuthorizedAccounts(false)
+                .setAutoSelectEnabled(false)
+                .build()
+            val fallbackRequest = GetCredentialRequest.Builder()
+                .addCredentialOption(fallbackOption)
+                .build()
+            try {
+                val retryCred = credentialManager.getCredential(activityContext, fallbackRequest).credential
+                exchangeGoogleCredential(retryCred, firebaseAuth, useBengali, onAuthSuccess, onAuthError)
+            } catch (retryCancel: CancellationException) {
+                throw retryCancel
+            } catch (retryEx: GetCredentialCancellationException) {
+                Log.w("Auth", "Fallback Google Sign-In cancelled or reauth failed: ${retryEx.message}", retryEx)
+                val retryDetail = retryEx.localizedMessage?.takeIf { it.isNotBlank() } ?: retryEx.message
+                if (!isGoogleReauthError(retryDetail)) {
+                    onAuthCancelled(null)
+                } else {
+                    val apkSha1 = getInstalledApkSha1(context)
+                    onAuthErrorCode?.invoke(GOOGLE_ERROR_REAUTH_FAILED)
+                    onAuthError(formatGoogleReauthMessage(retryDetail ?: detail, apkSha1, useBengali))
+                }
+            } catch (retryNoCred: NoCredentialException) {
+                Log.w("Auth", "Fallback Google Sign-In has no credential: ${retryNoCred.message}", retryNoCred)
+                val apkSha1 = getInstalledApkSha1(context)
+                onAuthErrorCode?.invoke(GOOGLE_ERROR_REAUTH_FAILED)
+                onAuthError(formatGoogleReauthMessage(detail ?: retryNoCred.localizedMessage, apkSha1, useBengali))
+            } catch (retryErr: Exception) {
+                Log.e("Auth", "Fallback Google Sign-In failed", retryErr)
+                val retryMsg = retryErr.localizedMessage?.takeIf { it.isNotBlank() } ?: retryErr.message
+                if (isGoogleReauthError(retryMsg)) {
+                    val apkSha1 = getInstalledApkSha1(context)
+                    onAuthErrorCode?.invoke(GOOGLE_ERROR_REAUTH_FAILED)
+                    onAuthError(formatGoogleReauthMessage(retryMsg, apkSha1, useBengali))
+                } else {
+                    onAuthError(retryMsg ?: if (useBengali) "Google সাইন-ইন ব্যর্থ হয়েছে" else "Sign in failed")
+                }
+            }
         } catch (e: NoCredentialException) {
             Log.w("Auth", "No Google credential available: ${e.message}", e)
-            onAuthError(
-                "ডিভাইসে কোনো সক্রিয় Google অ্যাকাউন্ট পাওয়া যায়নি বা SHA-1 কনফিগারেশন মেলেনি (${e.localizedMessage ?: "NoCredentialException"})।"
-            )
+            val apkSha1 = getInstalledApkSha1(context)
+            onAuthErrorCode?.invoke(GOOGLE_ERROR_NO_CREDENTIAL)
+            onAuthError(formatGoogleReauthMessage(e.localizedMessage ?: "NoCredentialException", apkSha1, useBengali))
         } catch (e: Exception) {
             Log.e("Auth", "Google Sign-In failed", e)
-            onAuthError(e.localizedMessage ?: "Sign in failed")
+            val msg = e.localizedMessage?.takeIf { it.isNotBlank() } ?: e.message
+            if (isGoogleReauthError(msg)) {
+                val apkSha1 = getInstalledApkSha1(context)
+                onAuthErrorCode?.invoke(GOOGLE_ERROR_REAUTH_FAILED)
+                onAuthError(formatGoogleReauthMessage(msg, apkSha1, useBengali))
+            } else {
+                onAuthError(msg ?: if (useBengali) "Google সাইন-ইন ব্যর্থ হয়েছে" else "Sign in failed")
+            }
         }
     }
 }

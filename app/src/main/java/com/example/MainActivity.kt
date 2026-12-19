@@ -1639,7 +1639,8 @@ private fun DroidLinkAuthenticatedShell(
                                     scope = coroutineScope,
                                     onAuthCancelled = { hint ->
                                         if (!hint.isNullOrBlank()) viewModel.showMessage(hint)
-                                    }
+                                    },
+                                    useBengali = settings.useBengaliUi
                                 )
                             },
                             onFirebaseSignOut = {

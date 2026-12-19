@@ -524,6 +524,7 @@ fun AuthScreen(
 
                     val isNetworkUnreachable = errorCode == "NETWORK_UNREACHABLE"
                     val isAccountNotFound = !isRegisterMode && errorCode == "ACCOUNT_NOT_FOUND"
+                    val isGoogleAuthError = errorCode == "GOOGLE_REAUTH_FAILED" || errorCode == "GOOGLE_NO_CREDENTIAL"
 
                     AnimatedVisibility(
                         visible = !errorMessage.isNullOrBlank(),
@@ -554,6 +555,8 @@ fun AuthScreen(
                                         text = when {
                                             isNetworkUnreachable && useBengali -> "সার্ভারে সংযোগ পাওয়া যায়নি"
                                             isNetworkUnreachable -> "Website Server Unreachable"
+                                            isGoogleAuthError && useBengali -> "Google সাইন-ইন ব্যর্থ হয়েছে"
+                                            isGoogleAuthError -> "Google Sign-In Failed"
                                             isAccountNotFound && useBengali -> "অ্যাকাউন্ট পাওয়া যায়নি"
                                             isAccountNotFound -> "Account Not Found"
                                             useBengali -> "লগইন তথ্য যাচাই করুন"
@@ -740,6 +743,10 @@ fun AuthScreen(
                                     if (!hint.isNullOrBlank()) {
                                         errorMessage = hint
                                     }
+                                },
+                                useBengali = useBengali,
+                                onAuthErrorCode = { code ->
+                                    errorCode = code
                                 }
                             )
                         },
