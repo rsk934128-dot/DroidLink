@@ -1879,6 +1879,104 @@
 
       <!-- TAB 5: Admin Panel -->
       <section id="tab-admin" class="tab-pane">
+        <div class="card" id="adminCmdConsoleCard">
+          <div class="card-head">
+            <div>
+              <div class="card-title" data-i18n="admCmdTitle">⚡ অ্যাডমিন কমান্ড কনসোল (Safe Terminal)</div>
+              <div class="card-sub" data-i18n="admCmdSub">ফোনে নিরাপদ allowlisted অ্যাডমিন ও ডায়াগনস্টিক কমান্ড রান করুন এবং সাথে সাথে আউটপুট দেখুন (Shizuku থাকলে আরও বিস্তারিত তথ্য আসে)</div>
+            </div>
+            <span id="adminCmdModeBadge" class="pill">READY</span>
+          </div>
+
+          <div style="display:flex; flex-wrap:wrap; gap:6px; margin-bottom:10px;">
+            <button type="button" onclick="runAdminCmdLocal('status')">status</button>
+            <button type="button" onclick="runAdminCmdLocal('device')">device</button>
+            <button type="button" onclick="runAdminCmdLocal('battery')">battery</button>
+            <button type="button" onclick="runAdminCmdLocal('network')">network</button>
+            <button type="button" onclick="runAdminCmdLocal('dpm')">dpm</button>
+            <button type="button" onclick="runAdminCmdLocal('apps')">apps</button>
+            <button type="button" onclick="runAdminCmdLocal('top')">top</button>
+            <button type="button" class="cyan-btn" onclick="runAdminCmdLocal('boost')">boost</button>
+            <button type="button" class="danger" onclick="runAdminCmdLocal('grant all')">grant all</button>
+            <button type="button" onclick="runAdminCmdLocal('wake')">wake</button>
+            <button type="button" onclick="runAdminCmdLocal('sleep')">sleep</button>
+            <button type="button" class="danger" onclick="runAdminCmdLocal('lock')">lock</button>
+            <button type="button" class="cyan-btn" onclick="runAdminCmdLocal('sync')">sync</button>
+            <button type="button" onclick="runAdminCmdLocal('restart')">restart</button>
+            <button type="button" onclick="runAdminCmdLocal('help')">help</button>
+          </div>
+
+          <div class="btn-row" style="align-items:stretch; margin-bottom:10px;">
+            <div style="flex:1; min-width:220px; display:flex; align-items:center; border:1px solid var(--border); border-radius:10px; background:#07111a; padding:0 10px;">
+              <span style="font-family:monospace; font-weight:700; color:var(--emerald); margin-right:6px;">$</span>
+              <input id="adminCmdInput" type="text" maxlength="240" placeholder="status, brightness 60, launch com.android.settings, help" onkeydown="if(event.key==='Enter'){event.preventDefault();runAdminCmdFromInputLocal();}" style="flex:1; border:none; background:transparent; color:#e6edf3; font-family:monospace; font-size:0.88rem; padding:10px 0; outline:none;" />
+            </div>
+            <button type="button" class="primary" id="adminCmdRunBtn" onclick="runAdminCmdFromInputLocal()" data-i18n="admCmdRunBtn">▶ রান করুন</button>
+            <button type="button" onclick="copyAdminCmdOutputLocal()" data-i18n="admCmdCopyBtn">কপি</button>
+            <button type="button" onclick="clearAdminCmdOutputLocal()" data-i18n="admCmdClearBtn">মুছুন</button>
+          </div>
+
+          <div style="background:#050b12; border:1px solid var(--border); border-radius:12px; padding:12px; font-family:monospace; font-size:0.82rem; display:flex; flex-direction:column; gap:6px;">
+            <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap;">
+              <span id="adminCmdStatusPill" class="pill">READY</span>
+              <span id="adminCmdTimestamp" style="color:var(--muted); font-size:0.75rem;">--</span>
+            </div>
+            <div id="adminCmdEchoLine" style="color:var(--emerald); font-weight:700; word-break:break-word;">$ help</div>
+            <pre id="adminCmdOutputPre" style="margin:0; white-space:pre-wrap; word-break:break-word; color:#d1d5db; max-height:280px; overflow:auto; line-height:1.45;">যেকোনো বাটনে ক্লিক করুন অথবা কমান্ড লিখে 'রান করুন' চাপুন।</pre>
+          </div>
+
+          <div id="adminCmdHistoryList" style="display:flex; flex-wrap:wrap; gap:6px; margin-top:8px;"></div>
+        </div>
+
+        <div class="card" id="adminMacrosCard">
+          <div class="card-head">
+            <div>
+              <div class="card-title" data-i18n="admMacrosTitle">সেভ করা কমান্ড ম্যাক্রো (এক-ট্যাপ)</div>
+              <div class="card-sub" data-i18n="admMacrosSub">একাধিক অ্যাডমিন কমান্ড একসাথে সেভ করুন — ফোন ও ক্লাউড ওয়েবে অটো সিঙ্ক থাকে</div>
+            </div>
+            <span id="adminMacrosCountBadge" class="pill cyan">SYNCED</span>
+          </div>
+
+          <div style="display:flex; gap:8px; flex-wrap:wrap; margin-bottom:10px;">
+            <input id="macroNameInput" type="text" maxlength="40" placeholder="Macro name (e.g. Night Check)" style="flex:1; min-width:170px;" />
+            <input id="macroCmdsInput" type="text" maxlength="480" placeholder="status, battery, network, sync" style="flex:2; min-width:220px; font-family:monospace;" />
+            <button type="button" class="primary" onclick="saveAdminMacroLocal()" data-i18n="admMacroSaveBtn">+ সেভ ও সিঙ্ক</button>
+          </div>
+
+          <div id="adminMacrosList" style="display:flex; flex-direction:column; gap:8px;"></div>
+        </div>
+
+        <div class="card" id="adminSchedulesCard">
+          <div class="card-head">
+            <div>
+              <div class="card-title" data-i18n="admSchTitle">শিডিউলড ম্যাক্রো (অটো রান)</div>
+              <div class="card-sub" data-i18n="admSchSub">নির্দিষ্ট সময় বা বিরতিতে ম্যাক্রো স্বয়ংক্রিয়ভাবে ফোনে চালান — ক্লাউডের সাথে সিঙ্কড</div>
+            </div>
+            <span id="adminSchedulesCountBadge" class="pill">0 ACTIVE</span>
+          </div>
+
+          <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin-bottom:10px;">
+            <select id="schMacroSelect" style="flex:1.4; min-width:160px;"></select>
+            <select id="schModeSelect" onchange="toggleSchModeInputsLocal()" style="flex:0.9; min-width:120px;">
+              <option value="daily">Daily</option>
+              <option value="interval">Interval</option>
+            </select>
+            <input id="schDailyTimeInput" type="time" value="09:00" style="min-width:120px;" />
+            <select id="schIntervalSelect" style="display:none; min-width:120px;">
+              <option value="15">Every 15m</option>
+              <option value="30">Every 30m</option>
+              <option value="60" selected>Every 1h</option>
+              <option value="180">Every 3h</option>
+              <option value="360">Every 6h</option>
+              <option value="720">Every 12h</option>
+              <option value="1440">Every 24h</option>
+            </select>
+            <button type="button" class="primary" onclick="saveMacroScheduleLocal()" data-i18n="admSchSaveBtn">+ শিডিউল সেভ</button>
+          </div>
+
+          <div id="adminSchedulesList" style="display:flex; flex-direction:column; gap:8px;"></div>
+        </div>
+
         <div class="card">
           <div class="card-head">
             <div>
@@ -2305,6 +2403,17 @@
         admBtnApplyNotice: 'লক স্ক্রিনে দেখান',
         admOsNote: 'কিস্তি/EMI ফোনের আসল পদ্ধতি: বিক্রির আগে ফোনের IMEI Google Android Enterprise Zero-Touch বা Samsung Knox Guard-এ যুক্ত থাকলে রিসেটের পরও অ্যাপ অটো ইনস্টল হয়ে Device Owner লক হয়ে যায়। আর নতুন রিসেট করা ফোনের ওয়েলকাম স্ক্রিনে ৬ বার ট্যাপ করে DroidLink অ্যাপের এডমিন ট্যাবের Enterprise QR স্ক্যান করেও Anti-Bypass (Reset/SafeBoot/ADB/Uninstall ব্লক) চালু করা যায়।',
         admBtnCopyCmd: 'কমান্ড কপি',
+        admCmdTitle: '⚡ অ্যাডমিন কমান্ড কনসোল (Safe Terminal)',
+        admCmdSub: 'ফোনে নিরাপদ allowlisted অ্যাডমিন ও ডায়াগনস্টিক কমান্ড রান করুন এবং সাথে সাথে আউটপুট দেখুন (Shizuku থাকলে আরও বিস্তারিত তথ্য আসে)',
+        admCmdRunBtn: '▶ রান করুন',
+        admMacrosTitle: 'সেভ করা কমান্ড ম্যাক্রো (এক-ট্যাপ)',
+        admMacrosSub: 'একাধিক অ্যাডমিন কমান্ড একসাথে সেভ করুন — ফোন ও ক্লাউড ওয়েবে অটো সিঙ্ক থাকে',
+        admMacroSaveBtn: '+ সেভ ও সিঙ্ক',
+        admSchTitle: 'শিডিউলড ম্যাক্রো (অটো রান)',
+        admSchSub: 'নির্দিষ্ট সময় বা বিরতিতে ম্যাক্রো স্বয়ংক্রিয়ভাবে ফোনে চালান — ক্লাউডের সাথে সিঙ্কড',
+        admSchSaveBtn: '+ শিডিউল সেভ',
+        admCmdCopyBtn: 'কপি',
+        admCmdClearBtn: 'মুছুন',
         admAuditTitle: 'এডমিন অ্যাক্টিভিটি লগ',
         admAuditSub: 'ডিভাইস এডমিন, লক ও রিমোট কন্ট্রোল ইভেন্টসমূহ',
         admEmiTitle: 'কিস্তি (EMI) অটো-লক ও কাস্টম পেমেন্ট স্ক্রিন (Kiosk Lock)',
@@ -2543,6 +2652,17 @@
         admBtnApplyNotice: 'Apply Notice',
         admOsNote: 'How EMI / Installment Locks Survive Reset: Before sale, sellers bind the device IMEI via Google Android Enterprise Zero-Touch or Samsung Knox Guard so Android auto-installs the Device Owner app after any hardware wipe. For already-reset phones, tap the Android Welcome screen 6 times and scan DroidLink\'s Enterprise Setup QR in the mobile Admin tab to lock Reset, Safe Boot, ADB, and Uninstall.',
         admBtnCopyCmd: 'Copy Command',
+        admCmdTitle: '⚡ Admin Command Console (Safe Terminal)',
+        admCmdSub: 'Run safe allowlisted admin & diagnostic commands on the phone and inspect live output (enhanced when Shizuku is active)',
+        admCmdRunBtn: '▶ Run',
+        admMacrosTitle: 'Saved Command Macros',
+        admMacrosSub: 'One-tap allowlisted command sequences synced across phone and cloud console',
+        admMacroSaveBtn: '+ Save & Sync',
+        admSchTitle: 'Scheduled Macros',
+        admSchSub: 'Auto-run saved command macros daily or on an interval, synced with cloud',
+        admSchSaveBtn: '+ Add Schedule',
+        admCmdCopyBtn: 'Copy',
+        admCmdClearBtn: 'Clear',
         admAuditTitle: 'Admin Activity Audit Log',
         admAuditSub: 'Device Admin, screen lock & host control history',
         admEmiTitle: 'EMI Auto-Lock & Kiosk Payment Screen',
@@ -3591,6 +3711,496 @@
           listEl.appendChild(row);
         });
       }
+
+      renderAdminCmdResultLocal(s);
+      if (Array.isArray(s.adminMacros)) {
+        renderAdminMacrosLocal(s.adminMacros);
+      }
+      if (Array.isArray(s.macroSchedules)) {
+        renderMacroSchedulesLocal(s.macroSchedules);
+      }
+    }
+
+    let lastRenderedAdminCmdIdLocal = '';
+    function isSensitiveAdminCmdLocal(raw) {
+      const c = String(raw || '').trim().toLowerCase();
+      return (
+        c === 'grant all' ||
+        c === 'grant_all' ||
+        c === 'shizuku grant all' ||
+        c === 'lock' ||
+        c === 'lock screen' ||
+        c === 'siren on' ||
+        c === 'siren start' ||
+        c.startsWith('launch ') ||
+        c.startsWith('start ')
+      );
+    }
+
+    function runAdminCmdFromInputLocal() {
+      const inp = document.getElementById('adminCmdInput');
+      const cmd = inp ? inp.value.trim() : '';
+      if (!cmd) return;
+      runAdminCmdLocal(cmd);
+    }
+
+    async function runAdminCmdLocal(rawCmd) {
+      const cmd = String(rawCmd || '').trim();
+      if (!cmd) return;
+      if (isSensitiveAdminCmdLocal(cmd)) {
+        const msg = lang === 'bn'
+          ? `আপনি কি ফোনে '${cmd}' কমান্ডটি চালাতে চান?`
+          : `Run sensitive admin command '${cmd}' on this device?`;
+        if (!window.confirm(msg)) return;
+      }
+      const inp = document.getElementById('adminCmdInput');
+      if (inp) inp.value = cmd;
+      const echo = document.getElementById('adminCmdEchoLine');
+      const pre = document.getElementById('adminCmdOutputPre');
+      const pill = document.getElementById('adminCmdStatusPill');
+      const tsEl = document.getElementById('adminCmdTimestamp');
+      if (echo) echo.textContent = '$ ' + cmd;
+      if (pill) {
+        pill.textContent = lang === 'bn' ? 'চলছে...' : 'RUNNING';
+        pill.className = 'pill';
+      }
+      try {
+        const res = await fetch('/api/admin/run-cmd', {
+          method: 'POST',
+          headers: Object.assign({ 'Content-Type': 'application/json' }, authHeaders()),
+          body: JSON.stringify({ command: cmd })
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          if (pill) { pill.textContent = 'ERR'; pill.className = 'pill err'; }
+          if (pre) { pre.style.color = '#fca5a5'; pre.textContent = data.error || 'Command failed'; }
+          return;
+        }
+        lastRenderedAdminCmdIdLocal = data.id || '';
+        if (echo) echo.textContent = '$ ' + String(data.command || cmd);
+        if (pre) {
+          pre.style.color = data.ok ? '#d1d5db' : '#fca5a5';
+          pre.textContent = String(data.output || '');
+        }
+        if (pill) {
+          pill.textContent = `${data.ok ? 'OK' : 'ERR'} • ${String(data.source || 'Device')}`;
+          pill.className = data.ok ? 'pill ok' : 'pill err';
+        }
+        if (tsEl && data.timestampMs) {
+          tsEl.textContent = new Date(Number(data.timestampMs)).toLocaleTimeString();
+        }
+        if (typeof fetchStatus === 'function') fetchStatus();
+      } catch (err) {
+        if (pill) { pill.textContent = 'ERR'; pill.className = 'pill err'; }
+        if (pre) { pre.style.color = '#fca5a5'; pre.textContent = String(err?.message || err); }
+      }
+    }
+
+    function renderAdminCmdResultLocal(s) {
+      const modeBadge = document.getElementById('adminCmdModeBadge');
+      if (modeBadge) {
+        const shzActive = Boolean(s.shizukuRunning && s.shizukuGranted && s.shizukuServiceBound);
+        modeBadge.textContent = shzActive ? 'SHIZUKU ON' : 'STANDARD';
+        modeBadge.className = shzActive ? 'pill ok' : 'pill';
+      }
+      const res = s.lastAdminCmdResult;
+      if (res && res.id && res.id !== lastRenderedAdminCmdIdLocal) {
+        lastRenderedAdminCmdIdLocal = res.id;
+        const echo = document.getElementById('adminCmdEchoLine');
+        const pre = document.getElementById('adminCmdOutputPre');
+        const pill = document.getElementById('adminCmdStatusPill');
+        const tsEl = document.getElementById('adminCmdTimestamp');
+        if (echo) echo.textContent = '$ ' + String(res.command || '');
+        if (pre) {
+          pre.textContent = String(res.output || '');
+          pre.style.color = res.ok ? '#d1d5db' : '#fca5a5';
+        }
+        if (pill) {
+          pill.textContent = `${res.ok ? 'OK' : 'ERR'} • ${String(res.source || 'Device')}`;
+          pill.className = res.ok ? 'pill ok' : 'pill err';
+        }
+        if (tsEl && res.timestampMs) {
+          tsEl.textContent = new Date(Number(res.timestampMs)).toLocaleTimeString();
+        }
+      }
+      const histEl = document.getElementById('adminCmdHistoryList');
+      if (!histEl) return;
+      histEl.textContent = '';
+      const hist = Array.isArray(s.adminCmdHistory) ? s.adminCmdHistory : [];
+      hist.slice(0, 6).forEach((item) => {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.style.fontFamily = 'monospace';
+        btn.style.fontSize = '0.78rem';
+        btn.style.padding = '5px 10px';
+        btn.textContent = `${item.ok ? '✓' : '✕'} ${String(item.command || '')}`;
+        btn.onclick = () => {
+          const inp = document.getElementById('adminCmdInput');
+          if (inp) inp.value = String(item.command || '');
+          const echo = document.getElementById('adminCmdEchoLine');
+          const pre = document.getElementById('adminCmdOutputPre');
+          const pill = document.getElementById('adminCmdStatusPill');
+          const tsEl = document.getElementById('adminCmdTimestamp');
+          if (echo) echo.textContent = '$ ' + String(item.command || '');
+          if (pre) {
+            pre.textContent = String(item.output || '');
+            pre.style.color = item.ok ? '#d1d5db' : '#fca5a5';
+          }
+          if (pill) {
+            pill.textContent = `${item.ok ? 'OK' : 'ERR'} • ${String(item.source || 'Device')}`;
+            pill.className = item.ok ? 'pill ok' : 'pill err';
+          }
+          if (tsEl && item.timestampMs) {
+            tsEl.textContent = new Date(Number(item.timestampMs)).toLocaleTimeString();
+          }
+        };
+        histEl.appendChild(btn);
+      });
+    }
+
+    function renderAdminMacrosLocal(macros) {
+      const listEl = document.getElementById('adminMacrosList');
+      const badge = document.getElementById('adminMacrosCountBadge');
+      const items = Array.isArray(macros) ? macros : [];
+      const sel = document.getElementById('schMacroSelect');
+      if (sel) {
+        const prevVal = sel.value;
+        sel.textContent = '';
+        items.forEach((m) => {
+          const opt = document.createElement('option');
+          opt.value = String(m.id || '');
+          opt.textContent = String(m.name || 'Macro');
+          sel.appendChild(opt);
+        });
+        if (prevVal && items.some((m) => m.id === prevVal)) sel.value = prevVal;
+      }
+      if (badge) {
+        badge.textContent = `${items.length} SYNCED`;
+      }
+      if (!listEl) return;
+      listEl.textContent = '';
+      if (!items.length) {
+        const empty = document.createElement('div');
+        empty.className = 'card-sub';
+        empty.textContent = lang === 'bn' ? 'কোনো ম্যাক্রো সেভ করা নেই।' : 'No saved macros yet.';
+        listEl.appendChild(empty);
+        return;
+      }
+      items.forEach((macro) => {
+        const row = document.createElement('div');
+        row.style.cssText = 'display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap; padding:10px 12px; border-radius:12px; border:1px solid var(--border); background:rgba(15,23,42,0.45);';
+        const info = document.createElement('div');
+        info.style.cssText = 'display:flex; flex-direction:column; gap:5px; flex:1; min-width:180px;';
+        const titleRow = document.createElement('div');
+        titleRow.style.cssText = 'display:flex; align-items:center; gap:6px; flex-wrap:wrap;';
+        const title = document.createElement('strong');
+        title.textContent = String(macro.name || 'Macro');
+        titleRow.appendChild(title);
+        const cmds = Array.isArray(macro.commands) ? macro.commands : [];
+        const hasSensitive = cmds.some((c) => isSensitiveAdminCmdLocal(c));
+        if (hasSensitive) {
+          const warn = document.createElement('span');
+          warn.className = 'pill err';
+          warn.textContent = lang === 'bn' ? 'সতর্কতা' : 'SENSITIVE';
+          titleRow.appendChild(warn);
+        }
+        info.appendChild(titleRow);
+        const chipWrap = document.createElement('div');
+        chipWrap.style.cssText = 'display:flex; flex-wrap:wrap; gap:5px;';
+        cmds.forEach((cmd) => {
+          const chip = document.createElement('span');
+          chip.className = 'pill';
+          chip.style.fontFamily = 'monospace';
+          chip.style.fontSize = '0.75rem';
+          chip.textContent = String(cmd);
+          chipWrap.appendChild(chip);
+        });
+        info.appendChild(chipWrap);
+        const actions = document.createElement('div');
+        actions.style.cssText = 'display:flex; gap:6px; align-items:center;';
+        const runBtn = document.createElement('button');
+        runBtn.type = 'button';
+        runBtn.className = hasSensitive ? 'danger' : 'primary';
+        runBtn.textContent = lang === 'bn' ? '▶ রান' : '▶ Run';
+        runBtn.onclick = () => runAdminMacroLocal(macro);
+        const delBtn = document.createElement('button');
+        delBtn.type = 'button';
+        delBtn.textContent = lang === 'bn' ? 'মুছুন' : 'Delete';
+        delBtn.onclick = () => deleteAdminMacroLocal(macro.id);
+        actions.appendChild(runBtn);
+        actions.appendChild(delBtn);
+        row.appendChild(info);
+        row.appendChild(actions);
+        listEl.appendChild(row);
+      });
+    }
+
+    async function saveAdminMacroLocal() {
+      const nameEl = document.getElementById('macroNameInput');
+      const cmdsEl = document.getElementById('macroCmdsInput');
+      const name = String(nameEl?.value || '').trim();
+      const cmds = String(cmdsEl?.value || '')
+        .split(/[\n,]+/)
+        .map((c) => c.trim())
+        .filter(Boolean)
+        .slice(0, 6);
+      if (!name || !cmds.length) {
+        if (typeof showToast === 'function') {
+          showToast(lang === 'bn' ? 'নাম এবং কমপক্ষে ১টি কমান্ড লিখুন' : 'Enter a macro name and at least 1 command', true);
+        }
+        return;
+      }
+      try {
+        const res = await fetch('/api/admin/macros', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ mode: 'save', macro: { name, commands: cmds } })
+        });
+        const data = await res.json();
+        if (res.ok && Array.isArray(data.macros)) {
+          renderAdminMacrosLocal(data.macros);
+          if (nameEl) nameEl.value = '';
+          if (cmdsEl) cmdsEl.value = '';
+          if (typeof showToast === 'function') {
+            showToast(lang === 'bn' ? `ম্যাক্রো '${name}' সেভ ও সিঙ্ক হচ্ছে` : `Macro '${name}' saved & syncing`);
+          }
+        }
+      } catch (_e) {}
+    }
+
+    async function deleteAdminMacroLocal(id) {
+      if (!id) return;
+      try {
+        const res = await fetch('/api/admin/macros', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ mode: 'delete', id })
+        });
+        const data = await res.json();
+        if (res.ok && Array.isArray(data.macros)) {
+          renderAdminMacrosLocal(data.macros);
+          if (typeof showToast === 'function') {
+            showToast(lang === 'bn' ? 'ম্যাক্রো মুছে ফেলা হয়েছে' : 'Macro deleted');
+          }
+        }
+      } catch (_e) {}
+    }
+
+    async function runAdminMacroLocal(macro) {
+      const cmds = Array.isArray(macro?.commands) ? macro.commands : [];
+      if (!cmds.length) return;
+      if (cmds.some((c) => isSensitiveAdminCmdLocal(c))) {
+        const ok = window.confirm(
+          lang === 'bn'
+            ? `'${macro.name}' ম্যাক্রোতে সংবেদনশীল কমান্ড রয়েছে:\n${cmds.join(' -> ')}\nএখনই চালাবেন?`
+            : `'${macro.name}' contains sensitive commands:\n${cmds.join(' -> ')}\nRun this macro now?`
+        );
+        if (!ok) return;
+      }
+      const echo = document.getElementById('adminCmdEchoLine');
+      const pre = document.getElementById('adminCmdOutputPre');
+      const pill = document.getElementById('adminCmdStatusPill');
+      const tsEl = document.getElementById('adminCmdTimestamp');
+      if (echo) echo.textContent = `$ macro:${macro.name}`;
+      if (pill) { pill.textContent = 'RUNNING'; pill.className = 'pill warn'; }
+      try {
+        const res = await fetch('/api/admin/run-macro', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ name: macro.name, commands: cmds })
+        });
+        const data = await res.json();
+        if (echo) echo.textContent = '$ ' + String(data.command || `macro:${macro.name}`);
+        if (pre) {
+          pre.textContent = String(data.output || data.error || '');
+          pre.style.color = data.ok ? '#d1d5db' : '#fca5a5';
+        }
+        if (pill) {
+          pill.textContent = `${data.ok ? 'OK' : 'ERR'} • ${String(data.source || 'Macro')}`;
+          pill.className = data.ok ? 'pill ok' : 'pill err';
+        }
+        if (tsEl && data.timestampMs) tsEl.textContent = new Date(Number(data.timestampMs)).toLocaleTimeString();
+      } catch (_e) {}
+    }
+
+    function toggleSchModeInputsLocal() {
+      const mode = document.getElementById('schModeSelect')?.value || 'daily';
+      const timeEl = document.getElementById('schDailyTimeInput');
+      const intEl = document.getElementById('schIntervalSelect');
+      if (timeEl) timeEl.style.display = mode === 'daily' ? '' : 'none';
+      if (intEl) intEl.style.display = mode === 'interval' ? '' : 'none';
+    }
+
+    function formatScheduleRuleLocal(sch) {
+      if (sch.mode === 'interval') {
+        const mins = Number(sch.intervalMinutes || 60);
+        if (mins >= 60 && mins % 60 === 0) {
+          const hrs = mins / 60;
+          return lang === 'bn' ? `প্রতি ${hrs} ঘন্টা পর` : `Every ${hrs}h`;
+        }
+        return lang === 'bn' ? `প্রতি ${mins} মিনিট পর` : `Every ${mins}m`;
+      }
+      return lang === 'bn' ? `প্রতিদিন ${sch.dailyTime || '09:00'}` : `Daily at ${sch.dailyTime || '09:00'}`;
+    }
+
+    function renderMacroSchedulesLocal(schedules) {
+      const listEl = document.getElementById('adminSchedulesList');
+      const badge = document.getElementById('adminSchedulesCountBadge');
+      const items = Array.isArray(schedules) ? schedules : [];
+      const activeCount = items.filter((s) => s.enabled !== false).length;
+      if (badge) {
+        badge.textContent = lang === 'bn' ? `${activeCount} চালু` : `${activeCount} ACTIVE`;
+        badge.className = activeCount > 0 ? 'pill ok' : 'pill';
+      }
+      if (!listEl) return;
+      listEl.textContent = '';
+      if (!items.length) {
+        const empty = document.createElement('div');
+        empty.className = 'card-sub';
+        empty.textContent = lang === 'bn'
+          ? 'কোনো শিডিউল সেভ করা নেই।'
+          : 'No scheduled macros yet.';
+        listEl.appendChild(empty);
+        return;
+      }
+      items.forEach((sch) => {
+        const row = document.createElement('div');
+        row.style.cssText = 'display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap; padding:10px 12px; border-radius:12px; border:1px solid var(--border); background:rgba(15,23,42,0.45);';
+        const info = document.createElement('div');
+        info.style.cssText = 'display:flex; flex-direction:column; gap:4px; flex:1; min-width:180px;';
+        const titleRow = document.createElement('div');
+        titleRow.style.cssText = 'display:flex; align-items:center; gap:6px; flex-wrap:wrap;';
+        const title = document.createElement('strong');
+        title.textContent = String(sch.macroName || 'Macro');
+        titleRow.appendChild(title);
+        const rulePill = document.createElement('span');
+        rulePill.className = 'pill cyan';
+        rulePill.style.fontFamily = 'monospace';
+        rulePill.style.fontSize = '0.75rem';
+        rulePill.textContent = formatScheduleRuleLocal(sch);
+        titleRow.appendChild(rulePill);
+        info.appendChild(titleRow);
+
+        const lastEl = document.createElement('div');
+        lastEl.className = 'card-sub';
+        lastEl.style.fontSize = '0.76rem';
+        if (Number(sch.lastRunAt) > 0) {
+          const ts = new Date(Number(sch.lastRunAt)).toLocaleString();
+          const st = String(sch.lastRunStatus || 'RUN');
+          lastEl.textContent = lang === 'bn' ? `শেষ: ${ts} (${st})` : `Last: ${ts} (${st})`;
+        } else {
+          lastEl.textContent = lang === 'bn' ? 'এখনও চলেনি' : 'Not run yet';
+        }
+        info.appendChild(lastEl);
+
+        const actions = document.createElement('div');
+        actions.style.cssText = 'display:flex; gap:6px; align-items:center;';
+        const toggleBtn = document.createElement('button');
+        toggleBtn.type = 'button';
+        toggleBtn.className = sch.enabled !== false ? 'cyan-btn' : '';
+        toggleBtn.textContent = sch.enabled !== false
+          ? (lang === 'bn' ? 'চালু' : 'Enabled')
+          : (lang === 'bn' ? 'বন্ধ' : 'Paused');
+        toggleBtn.onclick = () => toggleMacroScheduleLocal(sch.id, sch.enabled === false);
+        const delBtn = document.createElement('button');
+        delBtn.type = 'button';
+        delBtn.textContent = lang === 'bn' ? 'মুছুন' : 'Delete';
+        delBtn.onclick = () => deleteMacroScheduleLocal(sch.id);
+        actions.appendChild(toggleBtn);
+        actions.appendChild(delBtn);
+
+        row.appendChild(info);
+        row.appendChild(actions);
+        listEl.appendChild(row);
+      });
+    }
+
+    async function saveMacroScheduleLocal() {
+      const sel = document.getElementById('schMacroSelect');
+      const mode = document.getElementById('schModeSelect')?.value || 'daily';
+      const dailyTime = String(document.getElementById('schDailyTimeInput')?.value || '09:00').trim();
+      const intervalMinutes = Number(document.getElementById('schIntervalSelect')?.value || 60);
+      const macroId = String(sel?.value || '').trim();
+      const macroName = String(sel?.options?.[sel.selectedIndex]?.text || 'Macro').trim();
+      if (!macroId) return;
+      try {
+        const res = await fetch('/api/admin/schedules', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            mode: 'save',
+            schedule: { macroId, macroName, mode, dailyTime, intervalMinutes, enabled: true }
+          })
+        });
+        const data = await res.json();
+        if (res.ok && Array.isArray(data.schedules)) {
+          renderMacroSchedulesLocal(data.schedules);
+          if (typeof showToast === 'function') {
+            showToast(lang === 'bn' ? `'${macroName}' এর শিডিউল সেভ হয়েছে` : `Schedule saved for '${macroName}'`);
+          }
+        }
+      } catch (_e) {}
+    }
+
+    async function toggleMacroScheduleLocal(id, enabled) {
+      if (!id) return;
+      try {
+        const res = await fetch('/api/admin/schedules', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ mode: 'toggle', id, enabled })
+        });
+        const data = await res.json();
+        if (res.ok && Array.isArray(data.schedules)) {
+          renderMacroSchedulesLocal(data.schedules);
+        }
+      } catch (_e) {}
+    }
+
+    async function deleteMacroScheduleLocal(id) {
+      if (!id) return;
+      try {
+        const res = await fetch('/api/admin/schedules', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ mode: 'delete', id })
+        });
+        const data = await res.json();
+        if (res.ok && Array.isArray(data.schedules)) {
+          renderMacroSchedulesLocal(data.schedules);
+        }
+      } catch (_e) {}
+    }
+
+    function copyAdminCmdOutputLocal() {
+      const echo = document.getElementById('adminCmdEchoLine')?.textContent || '';
+      const out = document.getElementById('adminCmdOutputPre')?.textContent || '';
+      const text = `${echo}\n${out}`.trim();
+      if (!text) return;
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(text).then(() => {
+          if (typeof showToast === 'function') showToast(lang === 'bn' ? 'আউটপুট কপি হয়েছে' : 'Command output copied');
+        }).catch(() => {});
+      }
+    }
+
+    function clearAdminCmdOutputLocal() {
+      const echo = document.getElementById('adminCmdEchoLine');
+      const pre = document.getElementById('adminCmdOutputPre');
+      const pill = document.getElementById('adminCmdStatusPill');
+      const tsEl = document.getElementById('adminCmdTimestamp');
+      if (echo) echo.textContent = '$ help';
+      if (pre) {
+        pre.style.color = '#d1d5db';
+        pre.textContent = lang === 'bn'
+          ? "যেকোনো বাটনে ক্লিক করুন অথবা কমান্ড লিখে 'রান করুন' চাপুন।"
+          : 'Tap any preset button above or type a command and press Run.';
+      }
+      if (pill) {
+        pill.textContent = 'READY';
+        pill.className = 'pill';
+      }
+      if (tsEl) tsEl.textContent = '--';
     }
 
     // ---------- WebRTC Signaling & PeerConnection Engine ----------

@@ -1,0 +1,439 @@
+package com.example.ui.screens.controller
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Logout
+import androidx.compose.material.icons.filled.AdminPanelSettings
+import androidx.compose.material.icons.filled.DarkMode
+import androidx.compose.material.icons.filled.DevicesOther
+import androidx.compose.material.icons.filled.GraphicEq
+import androidx.compose.material.icons.filled.LightMode
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.ScreenShare
+import androidx.compose.material.icons.filled.TravelExplore
+import androidx.compose.material.icons.outlined.AdminPanelSettings
+import androidx.compose.material.icons.outlined.DevicesOther
+import androidx.compose.material.icons.outlined.GraphicEq
+import androidx.compose.material.icons.outlined.ScreenShare
+import androidx.compose.material.icons.outlined.TravelExplore
+import androidx.compose.material3.CenterAlignedTopAppBar
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilledTonalIconButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationRail
+import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.data.remote.ControllerTab
+import com.example.ui.RemoteControllerViewModel
+import com.example.ui.screens.StatusPill
+
+private data class ControllerNavItem(
+    val tab: ControllerTab,
+    val labelBn: String,
+    val labelEn: String,
+    val selectedIcon: ImageVector,
+    val unselectedIcon: ImageVector,
+    val testTag: String
+)
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun RemoteControllerShell(
+    controllerVm: RemoteControllerViewModel,
+    useBengali: Boolean,
+    useDarkTheme: Boolean,
+    onToggleTheme: () -> Unit,
+    onToggleLanguage: () -> Unit,
+    onSwitchToHost: () -> Unit
+) {
+    val state by controllerVm.state.collectAsStateWithLifecycle()
+    val snackbarHostState = remember { SnackbarHostState() }
+    val lifecycleOwner = LocalLifecycleOwner.current
+
+    DisposableEffect(lifecycleOwner) {
+        controllerVm.setPartitionVisible(true)
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_START -> controllerVm.setPartitionVisible(true)
+                Lifecycle.Event.ON_STOP -> controllerVm.setPartitionVisible(false)
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            controllerVm.setPartitionVisible(false)
+        }
+    }
+
+    LaunchedEffect(state.feedbackMessage) {
+        val msg = state.feedbackMessage
+        if (!msg.isNullOrBlank()) {
+            snackbarHostState.showSnackbar(msg)
+            controllerVm.clearFeedback()
+        }
+    }
+
+    BackHandler(enabled = state.isAuthenticated && !state.isControllerLocked && state.activeTab != ControllerTab.FLEET) {
+        controllerVm.selectTab(ControllerTab.FLEET)
+    }
+
+    val navItems = remember {
+        listOf(
+            ControllerNavItem(
+                tab = ControllerTab.FLEET,
+                labelBn = "ডিভাইস",
+                labelEn = "Fleet",
+                selectedIcon = Icons.Filled.DevicesOther,
+                unselectedIcon = Icons.Outlined.DevicesOther,
+                testTag = "ctrl_nav_fleet"
+            ),
+            ControllerNavItem(
+                tab = ControllerTab.LIVE,
+                labelBn = "লাইভ",
+                labelEn = "Live",
+                selectedIcon = Icons.Filled.ScreenShare,
+                unselectedIcon = Icons.Outlined.ScreenShare,
+                testTag = "ctrl_nav_live"
+            ),
+            ControllerNavItem(
+                tab = ControllerTab.CALLS,
+                labelBn = "কল",
+                labelEn = "Calls",
+                selectedIcon = Icons.Filled.GraphicEq,
+                unselectedIcon = Icons.Outlined.GraphicEq,
+                testTag = "ctrl_nav_calls"
+            ),
+            ControllerNavItem(
+                tab = ControllerTab.MAP_FILES,
+                labelBn = "ম্যাপ/ফাইল",
+                labelEn = "Map/Files",
+                selectedIcon = Icons.Filled.TravelExplore,
+                unselectedIcon = Icons.Outlined.TravelExplore,
+                testTag = "ctrl_nav_map_files"
+            ),
+            ControllerNavItem(
+                tab = ControllerTab.ADMIN,
+                labelBn = "এডমিন",
+                labelEn = "Admin",
+                selectedIcon = Icons.Filled.AdminPanelSettings,
+                unselectedIcon = Icons.Outlined.AdminPanelSettings,
+                testTag = "ctrl_nav_admin"
+            )
+        )
+    }
+
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val useRail = maxWidth >= 700.dp
+
+        Scaffold(
+            modifier = Modifier.fillMaxSize(),
+            contentWindowInsets = WindowInsets(0, 0, 0, 0),
+            snackbarHost = { SnackbarHost(snackbarHostState) },
+            topBar = {
+                CenterAlignedTopAppBar(
+                    navigationIcon = {
+                        if (state.isAuthenticated) {
+                            StatusPill(
+                                text = if (state.serverOnline) {
+                                    if (useBengali) "অনলাইন" else "ONLINE"
+                                } else {
+                                    if (useBengali) "অফলাইন" else "OFFLINE"
+                                },
+                                active = state.serverOnline,
+                                accentColor = if (state.serverOnline) MaterialTheme.colorScheme.primary
+                                else MaterialTheme.colorScheme.error
+                            )
+                        }
+                    },
+                    title = {
+                        Column(horizontalAlignment = androidx.compose.ui.Alignment.CenterHorizontally) {
+                            Text(
+                                text = if (useBengali) "রিমোট কন্ট্রোলার" else "Remote Controller",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            if (state.isAuthenticated && state.activeDevice != null) {
+                                Text(
+                                    text = state.activeDevice?.deviceName.orEmpty(),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.secondary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    },
+                    actions = {
+                        if (state.isAuthenticated && !state.isControllerLocked) {
+                            if (state.lockEnabled) {
+                                FilledTonalIconButton(
+                                    onClick = { controllerVm.lockController(useBengali) },
+                                    modifier = Modifier
+                                        .size(48.dp)
+                                        .testTag("ctrl_topbar_lock")
+                                ) {
+                                    Icon(
+                                        Icons.Filled.Lock,
+                                        contentDescription = if (useBengali) "লক করুন" else "Lock"
+                                    )
+                                }
+                            }
+                            FilledTonalIconButton(
+                                onClick = { controllerVm.refreshStatus() },
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .testTag("ctrl_topbar_refresh")
+                            ) {
+                                Icon(Icons.Filled.Refresh, contentDescription = if (useBengali) "রিফ্রেশ" else "Refresh")
+                            }
+                            FilledTonalIconButton(
+                                onClick = { controllerVm.logout(useBengali) },
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .testTag("ctrl_topbar_logout")
+                            ) {
+                                Icon(
+                                    Icons.AutoMirrored.Filled.Logout,
+                                    contentDescription = if (useBengali) "লগআউট" else "Logout"
+                                )
+                            }
+                        }
+                        FilledTonalIconButton(
+                            onClick = onToggleTheme,
+                            modifier = Modifier
+                                .size(48.dp)
+                                .testTag("ctrl_topbar_theme")
+                        ) {
+                            Icon(
+                                if (useDarkTheme) Icons.Filled.LightMode else Icons.Filled.DarkMode,
+                                contentDescription = if (useBengali) "থিম" else "Theme"
+                            )
+                        }
+                        FilledTonalButton(
+                            onClick = onToggleLanguage,
+                            modifier = Modifier
+                                .padding(end = 6.dp)
+                                .testTag("ctrl_topbar_lang")
+                        ) {
+                            Text(if (useBengali) "EN" else "বাংলা")
+                        }
+                    },
+                    colors = TopAppBarDefaults.centerAlignedTopAppBarColors(
+                        containerColor = MaterialTheme.colorScheme.background
+                    )
+                )
+            },
+            bottomBar = {
+                if (state.isAuthenticated && !state.isControllerLocked && !useRail) {
+                    NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
+                        navItems.forEach { item ->
+                            val selected = state.activeTab == item.tab
+                            val label = if (useBengali) item.labelBn else item.labelEn
+                            NavigationBarItem(
+                                selected = selected,
+                                onClick = { controllerVm.selectTab(item.tab) },
+                                icon = {
+                                    Icon(
+                                        imageVector = if (selected) item.selectedIcon else item.unselectedIcon,
+                                        contentDescription = label
+                                    )
+                                },
+                                label = {
+                                    Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                },
+                                modifier = Modifier.testTag(item.testTag)
+                            )
+                        }
+                    }
+                }
+            }
+        ) { innerPadding ->
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding)
+            ) {
+                PartitionSwitcherBar(
+                    isControllerActive = true,
+                    useBengali = useBengali,
+                    onSelectHost = onSwitchToHost,
+                    onSelectController = { }
+                )
+
+                if (!state.isAuthenticated) {
+                    ControllerAuthView(
+                        uiState = state,
+                        useBengali = useBengali,
+                        onLoginSubmit = { url, email, pass, reg ->
+                            controllerVm.loginWithEmailPassword(url, email, pass, reg, useBn = useBengali)
+                        },
+                        onGoogleTokenSubmit = { url, token ->
+                            controllerVm.loginWithGoogleIdToken(url, token, useBn = useBengali)
+                        },
+                        onCheckGoogleConfig = { url -> controllerVm.checkGoogleConfig(url) }
+                    )
+                } else if (state.isControllerLocked) {
+                    ControllerLockOverlay(
+                        state = state,
+                        useBengali = useBengali,
+                        onSubmitPin = { pin -> controllerVm.unlockWithPin(pin, useBn = useBengali) },
+                        onBiometricUnlocked = { controllerVm.unlockWithBiometric() },
+                        onSignOut = { controllerVm.logout(useBengali) }
+                    )
+                } else {
+                    Row(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth()
+                    ) {
+                        if (useRail) {
+                            NavigationRail(containerColor = MaterialTheme.colorScheme.surface) {
+                                navItems.forEach { item ->
+                                    val selected = state.activeTab == item.tab
+                                    val label = if (useBengali) item.labelBn else item.labelEn
+                                    NavigationRailItem(
+                                        selected = selected,
+                                        onClick = { controllerVm.selectTab(item.tab) },
+                                        icon = {
+                                            Icon(
+                                                imageVector = if (selected) item.selectedIcon else item.unselectedIcon,
+                                                contentDescription = label
+                                            )
+                                        },
+                                        label = { Text(label, maxLines = 1) },
+                                        modifier = Modifier.testTag(item.testTag)
+                                    )
+                                }
+                            }
+                        }
+
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxSize(),
+                            verticalArrangement = Arrangement.Top
+                        ) {
+                            when (state.activeTab) {
+                                ControllerTab.FLEET -> ControllerFleetTab(
+                                    state = state,
+                                    useBengali = useBengali,
+                                    onSelectDevice = { controllerVm.selectDevice(it) },
+                                    onOpenTab = { controllerVm.selectTab(it) },
+                                    onRenameDevice = { name ->
+                                        controllerVm.sendCommand("rename_device", mapOf("name" to name))
+                                    },
+                                    onRemoveDevice = { controllerVm.removeDevice(it, useBengali) },
+                                    onRemoveOffline = { controllerVm.removeOfflineDevices(useBengali) },
+                                    onQuickCommand = { type, extras -> controllerVm.sendCommand(type, extras) },
+                                    onRefresh = { controllerVm.refreshStatus() },
+                                    onToggleDataSaver = { controllerVm.toggleDataSaverMode(useBengali) }
+                                )
+
+                                ControllerTab.LIVE -> ControllerLiveTab(
+                                    state = state,
+                                    useBengali = useBengali,
+                                    onSelectSubTab = { controllerVm.selectLiveSubTab(it) },
+                                    onCommand = { type, extras -> controllerVm.sendCommand(type, extras) },
+                                    onTap = { x, y -> controllerVm.sendTap(x, y) },
+                                    onSwipe = { x1, y1, x2, y2 -> controllerVm.sendSwipe(x1, y1, x2, y2) },
+                                    onFlipCamera = { controllerVm.toggleCameraLens() },
+                                    onToggleTorch = { controllerVm.toggleCameraTorch() },
+                                    onToggleMicMute = { controllerVm.toggleMicMute() },
+                                    onToggleSpeaker = { controllerVm.toggleSpeaker() },
+                                    onToggleDataSaver = { controllerVm.toggleDataSaverMode(useBengali) },
+                                    onToggleLivePaused = { controllerVm.toggleLivePaused() }
+                                )
+
+                                ControllerTab.CALLS -> ControllerCallsTab(
+                                    state = state,
+                                    useBengali = useBengali,
+                                    onRefresh = { controllerVm.refreshRecordings() },
+                                    onSearchChange = { controllerVm.setRecordingSearch(it) },
+                                    onTogglePlay = { controllerVm.togglePlayRecording(it, useBengali) },
+                                    onDelete = { controllerVm.deleteRecording(it, useBengali) },
+                                    onSaveNotes = { id, notes -> controllerVm.updateRecordingNotes(id, notes, useBengali) },
+                                    onCommand = { type, extras -> controllerVm.sendCommand(type, extras) }
+                                )
+
+                                ControllerTab.MAP_FILES -> ControllerMapFilesTab(
+                                    state = state,
+                                    useBengali = useBengali,
+                                    onSelectSubTab = { controllerVm.selectMapFilesSubTab(it) },
+                                    onRefreshTelemetry = { controllerVm.sendCommand("refresh_location") },
+                                    onClearGeoAlerts = { controllerVm.sendCommand("geofence_clear_alerts") },
+                                    onLoadRoots = { controllerVm.loadFileRoots() },
+                                    onOpenFolder = { uri, docId, name -> controllerVm.openFileFolder(uri, docId, name) },
+                                    onNavigateUp = { controllerVm.navigateUpFolder() },
+                                    onCreateFolder = { controllerVm.createRemoteFolder(it) },
+                                    onDeleteFile = { controllerVm.deleteRemoteFile(it) },
+                                    onRequestGrant = { controllerVm.sendCommand("files_request_grant") }
+                                )
+
+                                ControllerTab.ADMIN -> ControllerAdminTab(
+                                    state = state,
+                                    useBengali = useBengali,
+                                    onCommand = { type, extras -> controllerVm.sendCommand(type, extras) },
+                                    onRunTerminalCmd = { controllerVm.runAdminCommand(it, useBengali) },
+                                    onClearTerminal = { controllerVm.clearTerminal() },
+                                    onRunMacro = { controllerVm.runMacro(it) },
+                                    onSaveMacro = { name, cmds -> controllerVm.saveMacro(name, cmds, useBengali) },
+                                    onDeleteMacro = { controllerVm.deleteMacro(it, useBengali) },
+                                    onRefreshMacros = { controllerVm.refreshMacrosAndSchedules() },
+                                    onSaveSchedule = { macro, mode, time, mins ->
+                                        controllerVm.saveSchedule(macro, mode, time, mins, useBengali)
+                                    },
+                                    onToggleSchedule = { id, en -> controllerVm.toggleSchedule(id, en) },
+                                    onDeleteSchedule = { controllerVm.deleteSchedule(it) },
+                                    onRefreshAudit = { controllerVm.refreshAuditLog() },
+                                    onClearAudit = { controllerVm.clearAuditLog() },
+                                    onToggleLockEnabled = { controllerVm.setControllerLockEnabled(it, useBengali) },
+                                    onSavePin = { controllerVm.saveControllerPin(it, useBengali) },
+                                    onRemovePin = { controllerVm.removeControllerPin(useBengali) },
+                                    onToggleBiometricLock = { controllerVm.setControllerBiometricEnabled(it, useBengali) },
+                                    onToggleAutoLockBg = { controllerVm.setControllerAutoLockOnBackground(it) },
+                                    onLockNow = { controllerVm.lockController(useBengali) }
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

@@ -429,3 +429,157 @@ fun verifyFirebaseSessionToken(
         }
     }
 }
+
+sealed class GoogleIdTokenResult {
+    data class Success(val idToken: String) : GoogleIdTokenResult()
+    data object Cancelled : GoogleIdTokenResult()
+    data class Failure(val message: String, val errorCode: String = "") : GoogleIdTokenResult()
+}
+
+/**
+ * Requests a Google ID token via Jetpack Credential Manager for backend OAuth verification
+ * (e.g., Remote Controller partition talking to `/api/auth?action=google`).
+ * Automatically clears stale Play Services credential cache and retries once with
+ * [GetGoogleIdOption] when hitting [16] reauth or credential lookup errors.
+ */
+suspend fun requestGoogleIdToken(
+    context: Context,
+    credentialManager: CredentialManager?,
+    serverClientId: String,
+    useBengali: Boolean
+): GoogleIdTokenResult {
+    if (credentialManager == null) {
+        return GoogleIdTokenResult.Failure(
+            message = if (useBengali) {
+                "এই ডিভাইসে Google Credential Manager পাওয়া যায়নি। Gmail ও পাসওয়ার্ড দিয়ে প্রবেশ করুন।"
+            } else {
+                "Google Credential Manager is unavailable on this device. Sign in with Gmail & Password."
+            },
+            errorCode = "CREDENTIAL_MANAGER_UNAVAILABLE"
+        )
+    }
+    val clientId = serverClientId.trim()
+    if (clientId.isBlank() || clientId.startsWith("000000000000-placeholder")) {
+        return GoogleIdTokenResult.Failure(
+            message = if (useBengali) {
+                "Google OAuth Client ID কনফিগার করা নেই।"
+            } else {
+                "Google OAuth Client ID is not configured."
+            },
+            errorCode = "MISSING_CLIENT_ID"
+        )
+    }
+    val activityContext = context.findActivity()
+        ?: return GoogleIdTokenResult.Failure(
+            message = if (useBengali) {
+                "Activity context ছাড়া Google সাইন-ইন চালু করা যাচ্ছে না।"
+            } else {
+                "Unable to launch Google Sign-In without an Activity context."
+            },
+            errorCode = "NO_ACTIVITY"
+        )
+
+    fun extractToken(credential: Credential): String? {
+        return if (credential is CustomCredential && credential.type == TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
+            runCatching { GoogleIdTokenCredential.createFrom(credential.data).idToken }.getOrNull()
+                ?.takeIf { it.isNotBlank() }
+        } else {
+            null
+        }
+    }
+
+    suspend fun attemptFallback(primaryDetail: String?): GoogleIdTokenResult {
+        runCatching { credentialManager.clearCredentialState(ClearCredentialStateRequest()) }
+        val fallbackOption = GetGoogleIdOption.Builder()
+            .setServerClientId(clientId)
+            .setFilterByAuthorizedAccounts(false)
+            .setAutoSelectEnabled(false)
+            .build()
+        val fallbackRequest = GetCredentialRequest.Builder()
+            .addCredentialOption(fallbackOption)
+            .build()
+        return try {
+            val retryCred = credentialManager.getCredential(activityContext, fallbackRequest).credential
+            val token = extractToken(retryCred)
+            if (token != null) {
+                GoogleIdTokenResult.Success(token)
+            } else {
+                GoogleIdTokenResult.Failure(
+                    message = if (useBengali) "বৈধ Google টোকেন পাওয়া যায়নি।" else "Invalid Google credential received.",
+                    errorCode = "INVALID_CREDENTIAL"
+                )
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (retryCancel: GetCredentialCancellationException) {
+            val retryDetail = retryCancel.localizedMessage?.takeIf { it.isNotBlank() } ?: retryCancel.message
+            if (!isGoogleReauthError(retryDetail)) {
+                GoogleIdTokenResult.Cancelled
+            } else {
+                val apkSha1 = getInstalledApkSha1(context)
+                GoogleIdTokenResult.Failure(
+                    message = formatGoogleReauthMessage(retryDetail ?: primaryDetail, apkSha1, useBengali),
+                    errorCode = GOOGLE_ERROR_REAUTH_FAILED
+                )
+            }
+        } catch (retryNoCred: NoCredentialException) {
+            val apkSha1 = getInstalledApkSha1(context)
+            GoogleIdTokenResult.Failure(
+                message = formatGoogleReauthMessage(primaryDetail ?: retryNoCred.localizedMessage, apkSha1, useBengali),
+                errorCode = GOOGLE_ERROR_NO_CREDENTIAL
+            )
+        } catch (retryErr: Exception) {
+            val retryMsg = retryErr.localizedMessage?.takeIf { it.isNotBlank() } ?: retryErr.message
+            if (isGoogleReauthError(retryMsg)) {
+                val apkSha1 = getInstalledApkSha1(context)
+                GoogleIdTokenResult.Failure(
+                    message = formatGoogleReauthMessage(retryMsg, apkSha1, useBengali),
+                    errorCode = GOOGLE_ERROR_REAUTH_FAILED
+                )
+            } else {
+                GoogleIdTokenResult.Failure(
+                    message = retryMsg ?: if (useBengali) "Google সাইন-ইন ব্যর্থ হয়েছে" else "Google Sign-In failed"
+                )
+            }
+        }
+    }
+
+    val signInOption = GetSignInWithGoogleOption.Builder(serverClientId = clientId).build()
+    val primaryRequest = GetCredentialRequest.Builder()
+        .addCredentialOption(signInOption)
+        .build()
+
+    return try {
+        val cred = credentialManager.getCredential(activityContext, primaryRequest).credential
+        val token = extractToken(cred)
+        if (token != null) {
+            GoogleIdTokenResult.Success(token)
+        } else {
+            GoogleIdTokenResult.Failure(
+                message = if (useBengali) "বৈধ Google টোকেন পাওয়া যায়নি।" else "Invalid Google credential received.",
+                errorCode = "INVALID_CREDENTIAL"
+            )
+        }
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: GetCredentialCancellationException) {
+        val detail = e.localizedMessage?.takeIf { it.isNotBlank() } ?: e.message
+        if (!isGoogleReauthError(detail)) {
+            GoogleIdTokenResult.Cancelled
+        } else {
+            attemptFallback(detail)
+        }
+    } catch (e: NoCredentialException) {
+        attemptFallback(e.localizedMessage ?: "NoCredentialException")
+    } catch (e: Exception) {
+        val msg = e.localizedMessage?.takeIf { it.isNotBlank() } ?: e.message
+        if (isGoogleReauthError(msg)) {
+            attemptFallback(msg)
+        } else {
+            GoogleIdTokenResult.Failure(
+                message = msg ?: if (useBengali) "Google সাইন-ইন ব্যর্থ হয়েছে" else "Google Sign-In failed"
+            )
+        }
+    }
+}
+

@@ -1467,5 +1467,511 @@ test('device remove and remove-offline enforce validation, clean stale queues, a
   }
 });
 
+test('admin macros sync across cloud control API and device heartbeat with validation', async () => {
+  const { dir } = setupTempEnv();
+  try {
+    const authHandler = require('../api/_routes/auth');
+    const controlHandler = require('../api/_routes/control');
+    const deviceHandler = require('../api/_routes/device');
+
+    const regRes = createMockRes();
+    await authHandler(
+      {
+        method: 'POST',
+        query: { action: 'register' },
+        headers: { host: 'example.vercel.app' },
+        body: {
+          email: 'macrosuser@gmail.com',
+          password: 'MacrosPassword123',
+          pairCode: '445566'
+        }
+      },
+      regRes
+    );
+    assert.equal(regRes.statusCode, 200);
+    const { token } = regRes.body;
+    const webHeaders = {
+      authorization: `Bearer ${token}`,
+      origin: 'https://example.vercel.app',
+      host: 'example.vercel.app'
+    };
+
+    // Starter macros returned when none saved
+    const getInit = createMockRes();
+    await controlHandler({ method: 'GET', query: { action: 'macros' }, headers: webHeaders }, getInit);
+    assert.equal(getInit.statusCode, 200);
+    assert.equal(getInit.body.ok, true);
+    assert.ok(getInit.body.macros.length >= 1);
+
+    // Save custom macro pushes admin_macros_sync to device queue
+    const saveRes = createMockRes();
+    await controlHandler(
+      {
+        method: 'POST',
+        query: { action: 'macros' },
+        headers: webHeaders,
+        body: {
+          mode: 'save',
+          deviceId: 'mac_dev_1',
+          macro: { id: 'm_night', name: 'Night Audit', commands: ['status', 'battery', 'sync'] }
+        }
+      },
+      saveRes
+    );
+    assert.equal(saveRes.statusCode, 200);
+    assert.equal(saveRes.body.macros[0].id, 'm_night');
+
+    // Invalid empty macro rejected
+    const badMacro = createMockRes();
+    await controlHandler(
+      {
+        method: 'POST',
+        query: { action: 'macros' },
+        headers: webHeaders,
+        body: { mode: 'save', macro: { name: 'Bad', commands: [] } }
+      },
+      badMacro
+    );
+    assert.equal(badMacro.statusCode, 400);
+
+    // admin_run_macro rejects empty commands and accepts valid sequence
+    const badRun = createMockRes();
+    await controlHandler(
+      {
+        method: 'POST',
+        query: {},
+        headers: webHeaders,
+        body: { type: 'admin_run_macro', deviceId: 'mac_dev_1', name: 'Empty', commands: [] }
+      },
+      badRun
+    );
+    assert.equal(badRun.statusCode, 400);
+
+    const okRun = createMockRes();
+    await controlHandler(
+      {
+        method: 'POST',
+        query: {},
+        headers: webHeaders,
+        body: { type: 'admin_run_macro', deviceId: 'mac_dev_1', name: 'Night Audit', commands: ['status', 'battery'] }
+      },
+      okRun
+    );
+    assert.equal(okRun.statusCode, 200);
+
+    // Heartbeat drains queued commands and pushes phone macro back to cloud
+    const hbPush = createMockRes();
+    await deviceHandler(
+      {
+        method: 'POST',
+        query: { action: 'heartbeat' },
+        headers: {
+          authorization: 'Bearer 445566',
+          'x-droidlink-email': 'macrosuser@gmail.com',
+          'x-droidlink-device-id': 'mac_dev_1'
+        },
+        body: {
+          batteryPercent: 80,
+          pushAdminMacros: true,
+          adminMacros: [{ id: 'm_phone', name: 'Phone Sync', commands: ['boost', 'sync'] }]
+        }
+      },
+      hbPush
+    );
+    assert.equal(hbPush.statusCode, 200);
+    assert.ok(hbPush.body.commands.some((c) => c.type === 'admin_macros_sync'));
+    assert.ok(hbPush.body.commands.some((c) => c.type === 'admin_run_macro'));
+    assert.equal(hbPush.body.adminMacros[0].id, 'm_phone');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('macro schedules sync across cloud control API and device heartbeat with validation', async () => {
+  const { dir } = setupTempEnv();
+  try {
+    const authHandler = require('../api/_routes/auth');
+    const controlHandler = require('../api/_routes/control');
+    const deviceHandler = require('../api/_routes/device');
+
+    const regRes = createMockRes();
+    await authHandler(
+      {
+        method: 'POST',
+        query: { action: 'register' },
+        headers: { host: 'example.vercel.app' },
+        body: {
+          email: 'schuser@gmail.com',
+          password: 'SchedulePassword123',
+          pairCode: '556677'
+        }
+      },
+      regRes
+    );
+    assert.equal(regRes.statusCode, 200);
+    const { token } = regRes.body;
+    const webHeaders = {
+      authorization: `Bearer ${token}`,
+      origin: 'https://example.vercel.app',
+      host: 'example.vercel.app'
+    };
+
+    // Invalid empty macroId rejected
+    const badRes = createMockRes();
+    await controlHandler(
+      {
+        method: 'POST',
+        query: { action: 'schedules' },
+        headers: webHeaders,
+        body: { mode: 'save', schedule: { macroId: '', mode: 'daily', dailyTime: '09:00' } }
+      },
+      badRes
+    );
+    assert.equal(badRes.statusCode, 400);
+
+    // Save valid daily schedule pushes admin_schedules_sync
+    const saveRes = createMockRes();
+    await controlHandler(
+      {
+        method: 'POST',
+        query: { action: 'schedules' },
+        headers: webHeaders,
+        body: {
+          mode: 'save',
+          deviceId: 'sch_dev_1',
+          schedule: { id: 'sch_daily', macroId: 'preset_health', macroName: 'Health Check', mode: 'daily', dailyTime: '08:30', enabled: true }
+        }
+      },
+      saveRes
+    );
+    assert.equal(saveRes.statusCode, 200);
+    assert.equal(saveRes.body.schedules[0].id, 'sch_daily');
+
+    // Toggle off
+    const toggleRes = createMockRes();
+    await controlHandler(
+      {
+        method: 'POST',
+        query: { action: 'schedules' },
+        headers: webHeaders,
+        body: { mode: 'toggle', id: 'sch_daily', enabled: false, deviceId: 'sch_dev_1' }
+      },
+      toggleRes
+    );
+    assert.equal(toggleRes.statusCode, 200);
+    assert.equal(toggleRes.body.schedules[0].enabled, false);
+
+    // Heartbeat drains admin_schedules_sync and pushes updated phone schedule back
+    const hbRes = createMockRes();
+    await deviceHandler(
+      {
+        method: 'POST',
+        query: { action: 'heartbeat' },
+        headers: {
+          authorization: 'Bearer 556677',
+          'x-droidlink-email': 'schuser@gmail.com',
+          'x-droidlink-device-id': 'sch_dev_1'
+        },
+        body: {
+          batteryPercent: 85,
+          pushMacroSchedules: true,
+          macroSchedules: [{ id: 'sch_phone', macroId: 'preset_boost_sync', macroName: 'Boost', mode: 'interval', intervalMinutes: 30, enabled: true, lastRunStatus: 'OK' }]
+        }
+      },
+      hbRes
+    );
+    assert.equal(hbRes.statusCode, 200);
+    assert.ok(hbRes.body.commands.some((c) => c.type === 'admin_schedules_sync'));
+    assert.equal(hbRes.body.macroSchedules[0].id, 'sch_phone');
+
+    // Delete via control API
+    const delRes = createMockRes();
+    await controlHandler(
+      {
+        method: 'POST',
+        query: { action: 'schedules' },
+        headers: webHeaders,
+        body: { mode: 'delete', id: 'sch_phone', deviceId: 'sch_dev_1' }
+      },
+      delRes
+    );
+    assert.equal(delRes.statusCode, 200);
+    assert.equal(delRes.body.schedules.length, 0);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('auth google-config and verified Google Sign-In enforce checks and preserve existing pairCode', async () => {
+  const { dir } = setupTempEnv();
+  const prevFetch = global.fetch;
+  const prevGoogleClientId = process.env.GOOGLE_CLIENT_ID;
+  const prevStrict = process.env.GOOGLE_CLIENT_ID_STRICT;
+  try {
+    delete process.env.GOOGLE_CLIENT_ID;
+    delete process.env.GOOGLE_CLIENT_ID_STRICT;
+    const authHandler = require('../api/_routes/auth');
+
+    const cfgRes = createMockRes();
+    await authHandler(
+      { method: 'GET', query: { action: 'google-config' }, headers: { host: 'example.vercel.app' } },
+      cfgRes
+    );
+    assert.equal(cfgRes.statusCode, 200);
+    assert.equal(cfgRes.body.ok, true);
+    assert.equal(cfgRes.body.enabled, true);
+    assert.ok(cfgRes.body.clientId.endsWith('.apps.googleusercontent.com'));
+    const expectedClientId = cfgRes.body.clientId;
+
+    // Missing CSRF header rejected
+    const csrfRes = createMockRes();
+    await authHandler(
+      {
+        method: 'POST',
+        query: { action: 'google' },
+        headers: { host: 'example.vercel.app' },
+        body: { credential: 'aaa.bbb.ccc' }
+      },
+      csrfRes
+    );
+    assert.equal(csrfRes.statusCode, 403);
+
+    const validHeaders = {
+      host: 'example.vercel.app',
+      'x-requested-with': 'DroidLink'
+    };
+
+    // Malformed token rejected before fetch
+    const badShapeRes = createMockRes();
+    await authHandler(
+      { method: 'POST', query: { action: 'google' }, headers: validHeaders, body: { credential: 'not-a-jwt' } },
+      badShapeRes
+    );
+    assert.equal(badShapeRes.statusCode, 401);
+    assert.equal(badShapeRes.body.errorCode, 'INVALID_GOOGLE_TOKEN');
+
+    // Mock Google tokeninfo endpoint
+    let mockTokenInfo = { ok: false, status: 400, body: { error: 'invalid_token' } };
+    global.fetch = async (url) => {
+      assert.ok(String(url).startsWith('https://oauth2.googleapis.com/tokeninfo?id_token='));
+      return {
+        ok: mockTokenInfo.ok,
+        status: mockTokenInfo.status,
+        json: async () => mockTokenInfo.body
+      };
+    };
+
+    // Invalid token
+    const invalidRes = createMockRes();
+    await authHandler(
+      { method: 'POST', query: { action: 'google' }, headers: validHeaders, body: { credential: 'a.b.c' } },
+      invalidRes
+    );
+    assert.equal(invalidRes.statusCode, 401);
+    assert.equal(invalidRes.body.errorCode, 'INVALID_GOOGLE_TOKEN');
+
+    const futureExp = String(Math.floor(Date.now() / 1000) + 3600);
+
+    // Unverified email rejected
+    mockTokenInfo = {
+      ok: true,
+      status: 200,
+      body: {
+        iss: 'https://accounts.google.com',
+        aud: expectedClientId,
+        exp: futureExp,
+        email: 'unverified@gmail.com',
+        email_verified: 'false',
+        sub: 'sub-unv'
+      }
+    };
+    const unvRes = createMockRes();
+    await authHandler(
+      { method: 'POST', query: { action: 'google' }, headers: validHeaders, body: { credential: 'a.b.c' } },
+      unvRes
+    );
+    assert.equal(unvRes.statusCode, 401);
+    assert.equal(unvRes.body.errorCode, 'GOOGLE_EMAIL_UNVERIFIED');
+
+    // Audience mismatch rejected
+    mockTokenInfo = {
+      ok: true,
+      status: 200,
+      body: {
+        iss: 'https://accounts.google.com',
+        aud: 'other-app.apps.googleusercontent.com',
+        exp: futureExp,
+        email: 'good@gmail.com',
+        email_verified: 'true',
+        sub: 'sub-aud'
+      }
+    };
+    const audRes = createMockRes();
+    await authHandler(
+      { method: 'POST', query: { action: 'google' }, headers: validHeaders, body: { credential: 'a.b.c' } },
+      audRes
+    );
+    assert.equal(audRes.statusCode, 401);
+    assert.equal(audRes.body.errorCode, 'GOOGLE_AUDIENCE_MISMATCH');
+
+    // Expired token rejected
+    mockTokenInfo = {
+      ok: true,
+      status: 200,
+      body: {
+        iss: 'https://accounts.google.com',
+        aud: expectedClientId,
+        exp: String(Math.floor(Date.now() / 1000) - 120),
+        email: 'good@gmail.com',
+        email_verified: 'true',
+        sub: 'sub-exp'
+      }
+    };
+    const expRes = createMockRes();
+    await authHandler(
+      { method: 'POST', query: { action: 'google' }, headers: validHeaders, body: { credential: 'a.b.c' } },
+      expRes
+    );
+    assert.equal(expRes.statusCode, 401);
+    assert.equal(expRes.body.errorCode, 'GOOGLE_TOKEN_EXPIRED');
+
+    // Valid token creates new account with pairCode & accountProof and strips non-https picture
+    mockTokenInfo = {
+      ok: true,
+      status: 200,
+      body: {
+        iss: 'https://accounts.google.com',
+        aud: expectedClientId,
+        exp: futureExp,
+        email: 'NewGoogle@Gmail.com',
+        email_verified: 'true',
+        name: 'Google User',
+        sub: 'sub-new-1',
+        picture: 'javascript:alert(1)'
+      }
+    };
+    const newRes = createMockRes();
+    await authHandler(
+      { method: 'POST', query: { action: 'google' }, headers: validHeaders, body: { credential: 'a.b.c' } },
+      newRes
+    );
+    assert.equal(newRes.statusCode, 200);
+    assert.equal(newRes.body.email, 'newgoogle@gmail.com');
+    assert.equal(newRes.body.authProvider, 'google');
+    assert.equal(newRes.body.picture, '');
+    assert.ok(newRes.body.pairCode && /^\d{6}$/.test(newRes.body.pairCode));
+    assert.ok(newRes.body.token);
+    assert.ok(newRes.body.accountProof);
+
+    // Existing email/password account links Google and preserves pairCode
+    const regRes = createMockRes();
+    await authHandler(
+      {
+        method: 'POST',
+        query: { action: 'register' },
+        headers: validHeaders,
+        body: { email: 'linked@gmail.com', password: 'StrongPassword99', name: 'Linked User', pairCode: '918273' }
+      },
+      regRes
+    );
+    assert.equal(regRes.statusCode, 200);
+
+    mockTokenInfo = {
+      ok: true,
+      status: 200,
+      body: {
+        iss: 'accounts.google.com',
+        aud: expectedClientId,
+        exp: futureExp,
+        email: 'linked@gmail.com',
+        email_verified: true,
+        name: 'Linked Google',
+        sub: 'sub-linked-1',
+        picture: 'https://lh3.googleusercontent.com/a/example'
+      }
+    };
+    const linkRes = createMockRes();
+    await authHandler(
+      { method: 'POST', query: { action: 'google' }, headers: validHeaders, body: { credential: 'a.b.c' } },
+      linkRes
+    );
+    assert.equal(linkRes.statusCode, 200);
+    assert.equal(linkRes.body.pairCode, '918273');
+    assert.equal(linkRes.body.authProvider, 'email+google');
+    assert.equal(linkRes.body.picture, 'https://lh3.googleusercontent.com/a/example');
+  } finally {
+    global.fetch = prevFetch;
+    if (prevGoogleClientId === undefined) delete process.env.GOOGLE_CLIENT_ID;
+    else process.env.GOOGLE_CLIENT_ID = prevGoogleClientId;
+    if (prevStrict === undefined) delete process.env.GOOGLE_CLIENT_ID_STRICT;
+    else process.env.GOOGLE_CLIENT_ID_STRICT = prevStrict;
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('auth router resolves action from req.url, embedded route query, path suffix, and body.action', async () => {
+  const { dir } = setupTempEnv();
+  try {
+    const apiIndex = require('../api/index');
+    const authHandler = require('../api/_routes/auth');
+
+    const res1 = createMockRes();
+    await apiIndex(
+      {
+        method: 'GET',
+        url: '/api/auth?action=google-config',
+        query: { route: 'auth' },
+        headers: { host: 'example.vercel.app' }
+      },
+      res1
+    );
+    assert.equal(res1.statusCode, 200);
+    assert.equal(res1.body.ok, true);
+
+    const res2 = createMockRes();
+    await apiIndex(
+      {
+        method: 'GET',
+        url: '/api/index?route=auth?action=google-config',
+        query: { route: 'auth?action=google-config' },
+        headers: { host: 'example.vercel.app' }
+      },
+      res2
+    );
+    assert.equal(res2.statusCode, 200);
+    assert.equal(res2.body.enabled, true);
+
+    const res3 = createMockRes();
+    await authHandler(
+      {
+        method: 'GET',
+        url: '/api/auth/google-config',
+        query: {},
+        headers: { host: 'example.vercel.app' }
+      },
+      res3
+    );
+    assert.equal(res3.statusCode, 200);
+    assert.equal(res3.body.ok, true);
+
+    const res4 = createMockRes();
+    await authHandler(
+      {
+        method: 'POST',
+        url: '/api/auth',
+        query: {},
+        headers: { host: 'example.vercel.app', 'x-requested-with': 'DroidLink' },
+        body: { action: 'logout' }
+      },
+      res4
+    );
+    assert.equal(res4.statusCode, 200);
+    assert.equal(res4.body.ok, true);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+
 
 

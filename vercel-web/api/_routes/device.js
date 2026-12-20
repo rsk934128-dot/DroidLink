@@ -711,6 +711,82 @@ module.exports = async function handler(req, res) {
     const updatedList = [summary, ...existing.filter((d) => d.deviceId !== deviceId)].slice(0, 30);
     await setJson(`devices:${email}`, updatedList, REGISTRY_TTL_SEC);
 
+    // Two-way sync for saved admin command macros
+    const MACRO_TTL_SEC = 60 * 60 * 24 * 30;
+    let syncedMacros = null;
+    if (body.pushAdminMacros && Array.isArray(body.adminMacros)) {
+      const cleanedMacros = body.adminMacros
+        .map((m) => {
+          if (!m || typeof m !== 'object') return null;
+          const name = String(m.name || '').trim().replace(/\s+/g, ' ').slice(0, 40);
+          const cmds = (Array.isArray(m.commands) ? m.commands : [])
+            .map((c) => String(c || '').trim().replace(/\s+/g, ' '))
+            .filter((c) => c && c.length <= 120 && !/[\x00-\x1f]/.test(c))
+            .slice(0, 6);
+          if (!name || !cmds.length) return null;
+          const id = String(m.id || '').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 36)
+            || `mac_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+          return {
+            id,
+            name,
+            commands: cmds,
+            updatedAt: Number(m.updatedAt) > 0 ? Number(m.updatedAt) : now
+          };
+        })
+        .filter(Boolean)
+        .slice(0, 20);
+      await setJson(`macros:${email}`, cleanedMacros, MACRO_TTL_SEC);
+      syncedMacros = cleanedMacros;
+    } else {
+      const storedMacros = await getJson(`macros:${email}`);
+      if (Array.isArray(storedMacros) && storedMacros.length) {
+        syncedMacros = storedMacros;
+      }
+    }
+
+    // Two-way sync for saved macro schedules
+    let syncedSchedules = null;
+    const DAILY_TIME_RE = /^([01]\d|2[0-3]):([0-5]\d)$/;
+    if (body.pushMacroSchedules && Array.isArray(body.macroSchedules)) {
+      const cleanedSchedules = body.macroSchedules
+        .map((s) => {
+          if (!s || typeof s !== 'object') return null;
+          const macroId = String(s.macroId || '').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 36);
+          if (!macroId) return null;
+          const macroName = String(s.macroName || 'Macro').trim().replace(/\s+/g, ' ').slice(0, 40) || 'Macro';
+          const mode = String(s.mode || 'daily').toLowerCase() === 'interval' ? 'interval' : 'daily';
+          const rawDaily = String(s.dailyTime || '09:00').trim();
+          const dailyTime = DAILY_TIME_RE.test(rawDaily) ? rawDaily : '09:00';
+          const rawInt = Number(s.intervalMinutes);
+          const intervalMinutes = Number.isFinite(rawInt) ? Math.max(15, Math.min(1440, Math.round(rawInt))) : 60;
+          const id = String(s.id || '').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 36)
+            || `sch_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+          const rawLast = Number(s.lastRunAt);
+          const rawStatus = String(s.lastRunStatus || '').trim().toUpperCase();
+          return {
+            id,
+            macroId,
+            macroName,
+            mode,
+            dailyTime,
+            intervalMinutes,
+            enabled: s.enabled !== false,
+            lastRunAt: Number.isFinite(rawLast) && rawLast > 0 ? rawLast : 0,
+            lastRunStatus: ['OK', 'ERR', 'SKIP'].includes(rawStatus) ? rawStatus : '',
+            updatedAt: Number(s.updatedAt) > 0 ? Number(s.updatedAt) : now
+          };
+        })
+        .filter(Boolean)
+        .slice(0, 15);
+      await setJson(`schedules:${email}`, cleanedSchedules, MACRO_TTL_SEC);
+      syncedSchedules = cleanedSchedules;
+    } else {
+      const storedSchedules = await getJson(`schedules:${email}`);
+      if (Array.isArray(storedSchedules)) {
+        syncedSchedules = storedSchedules;
+      }
+    }
+
     const commands = await drainQueue(`cmd:${email}:${deviceId}`);
     const iceResolved = await resolveIceServersForAccount(email);
     return res.status(200).json({
@@ -719,6 +795,8 @@ module.exports = async function handler(req, res) {
       storageMode: getStorageMode(),
       onlineWindowMs: ONLINE_WINDOW_MS,
       commands,
+      ...(syncedMacros ? { adminMacros: syncedMacros } : {}),
+      ...(syncedSchedules ? { macroSchedules: syncedSchedules } : {}),
       iceServers: iceResolved.iceServers,
       hasTurn: iceResolved.hasTurn,
       forceTurnRelay: iceResolved.forceTurnRelay,

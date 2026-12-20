@@ -404,6 +404,14 @@ object ShizukuManager {
         return runCatching { svc.launchApp(pkg) }.getOrDefault(false)
     }
 
+    fun runSafeDiagnostic(context: Context, commandKey: String, argument: String = ""): Result<String> {
+        val svc = getActiveServiceOrBind(context)
+            ?: return Result.failure(IllegalStateException("Shizuku service not active"))
+        return runCatching {
+            svc.runSafeDiagnostic(commandKey, argument)
+        }
+    }
+
     internal fun sanitizePrintableAscii(raw: String): String? {
         val trimmed = raw.trim()
         if (trimmed.isEmpty() || trimmed.length > 240) return null

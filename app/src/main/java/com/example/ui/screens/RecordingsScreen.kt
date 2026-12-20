@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -161,11 +162,17 @@ fun RecordingsScreen(
     var localDateFilter by remember(specificDateFilter) { mutableStateOf(specificDateFilter) }
     var showDatePicker by remember { mutableStateOf(false) }
     var showAdvancedFilters by rememberSaveable { mutableStateOf(true) }
+    var filterHasGpsOnly by rememberSaveable { mutableStateOf(false) }
+    var filterHasNotesOnly by rememberSaveable { mutableStateOf(false) }
+    var filterHasTagsOnly by rememberSaveable { mutableStateOf(false) }
     var tagTargetRecording by remember { mutableStateOf<CallRecordingEntity?>(null) }
     var mapTargetRecording by remember { mutableStateOf<CallRecordingEntity?>(null) }
     var notesModalTargetRecording by remember { mutableStateOf<CallRecordingEntity?>(null) }
     var newTagInput by remember { mutableStateOf("") }
 
+    val useBengaliUi = remember(strings) {
+        strings.recClearFiltersBtn.any { it in '\u0980'..'\u09FF' }
+    }
     val activeQuery = localSearchQuery.trim()
     val activePhoneFilter = localPhoneFilter.trim()
     val activeDateIso = localDateFilter.trim()
@@ -178,7 +185,10 @@ fun RecordingsScreen(
         activeQuery,
         phoneSearchOnly,
         activeDateIso,
-        activePhoneFilter
+        activePhoneFilter,
+        filterHasGpsOnly,
+        filterHasNotesOnly,
+        filterHasTagsOnly
     ) {
         RecordingFilterEngine.filterAndSort(
             recordings = recordings,
@@ -190,6 +200,29 @@ fun RecordingsScreen(
             phoneNumberOnly = phoneSearchOnly,
             specificDateIso = activeDateIso,
             phoneNumberFilter = activePhoneFilter
+        ).filter { rec ->
+            (!filterHasGpsOnly || (rec.gpsLat != null && rec.gpsLon != null)) &&
+                (!filterHasNotesOnly || rec.hasNotes()) &&
+                (!filterHasTagsOnly || rec.tagList().isNotEmpty())
+        }
+    }
+
+    val analytics = remember(filtered) {
+        val totalMs = filtered.sumOf { it.durationMs.coerceAtLeast(0L) }
+        val durCount = filtered.count { it.durationMs > 0L }
+        val avgMs = if (durCount > 0) totalMs / durCount else 0L
+        val gpsCount = filtered.count { it.gpsLat != null && it.gpsLon != null }
+        val gpsPct = if (filtered.isNotEmpty()) (gpsCount * 100) / filtered.size else 0
+        val topPhoneEntry = filtered
+            .map { it.phoneNumber.trim() }
+            .filter { it.isNotEmpty() }
+            .groupingBy { it }
+            .eachCount()
+            .maxByOrNull { it.value }
+        Triple(
+            Pair(totalMs, avgMs),
+            Pair(gpsCount, gpsPct),
+            topPhoneEntry?.let { it.key to it.value }
         )
     }
 
@@ -203,7 +236,10 @@ fun RecordingsScreen(
         selectedMinDuration != MinDurationFilter.ALL ||
         selectedDateFilter != RecordingDateFilter.ALL ||
         selectedSortOrder != RecordingSortOrder.DATE_DESC ||
-        phoneSearchOnly
+        phoneSearchOnly ||
+        filterHasGpsOnly ||
+        filterHasNotesOnly ||
+        filterHasTagsOnly
 
     val resetAllFilters = {
         localSearchQuery = ""
@@ -217,6 +253,9 @@ fun RecordingsScreen(
         onSelectDateFilter(RecordingDateFilter.ALL)
         onSelectSortOrder(RecordingSortOrder.DATE_DESC)
         onTogglePhoneSearchOnly(false)
+        filterHasGpsOnly = false
+        filterHasNotesOnly = false
+        filterHasTagsOnly = false
     }
 
     val context = LocalContext.current
@@ -564,7 +603,40 @@ fun RecordingsScreen(
                                         modifier = Modifier.size(16.dp)
                                     )
                                 },
-                                modifier = Modifier.testTag("filter_phone_only_chip")
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("filter_phone_only_chip")
+                            )
+                            FilterChip(
+                                selected = filterHasGpsOnly,
+                                onClick = { filterHasGpsOnly = !filterHasGpsOnly },
+                                label = { Text(if (useBengaliUi) "GPS আছে" else "Has GPS") },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Filled.LocationOn,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                },
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("filter_has_gps_chip")
+                            )
+                            FilterChip(
+                                selected = filterHasNotesOnly,
+                                onClick = { filterHasNotesOnly = !filterHasNotesOnly },
+                                label = { Text(if (useBengaliUi) "নোট আছে" else "Has Notes") },
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("filter_has_notes_chip")
+                            )
+                            FilterChip(
+                                selected = filterHasTagsOnly,
+                                onClick = { filterHasTagsOnly = !filterHasTagsOnly },
+                                label = { Text(if (useBengaliUi) "ট্যাগ আছে" else "Has Tags") },
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("filter_has_tags_chip")
                             )
                             FilterChip(
                                 selected = showAdvancedFilters,
@@ -584,7 +656,9 @@ fun RecordingsScreen(
                                         modifier = Modifier.size(16.dp)
                                     )
                                 },
-                                modifier = Modifier.testTag("toggle_advanced_filters_button")
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("toggle_advanced_filters_button")
                             )
                         }
                         if (hasActiveFilter) {
@@ -595,6 +669,80 @@ fun RecordingsScreen(
                                     .testTag("recordings_header_reset_filters_button")
                             ) {
                                 Text(strings.recClearFiltersBtn)
+                            }
+                        }
+                    }
+
+                    if (filtered.isNotEmpty()) {
+                        val (durPair, gpsPair, topPhone) = analytics
+                        val totalTalkLabel = formatDurationCompactMs(durPair.first)
+                        val avgTalkLabel = formatDurationCompactMs(durPair.second)
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 6.dp)
+                                .testTag("recordings_analytics_strip")
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState())
+                                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                AnalyticsMetricPill(
+                                    label = if (useBengaliUi) "মোট সময়" else "Talk Time",
+                                    value = totalTalkLabel,
+                                    containerColor = MaterialTheme.colorScheme.primaryContainer,
+                                    contentColor = MaterialTheme.colorScheme.onPrimaryContainer
+                                )
+                                AnalyticsMetricPill(
+                                    label = if (useBengaliUi) "গড়" else "Avg",
+                                    value = avgTalkLabel,
+                                    containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                                    contentColor = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                AnalyticsMetricPill(
+                                    label = "GPS",
+                                    value = "${gpsPair.first}/${filtered.size} (${gpsPair.second}%)",
+                                    containerColor = if (gpsPair.first > 0) {
+                                        MaterialTheme.colorScheme.secondaryContainer
+                                    } else {
+                                        MaterialTheme.colorScheme.surfaceVariant
+                                    },
+                                    contentColor = if (gpsPair.first > 0) {
+                                        MaterialTheme.colorScheme.onSecondaryContainer
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    }
+                                )
+                                if (topPhone != null) {
+                                    AssistChip(
+                                        onClick = {
+                                            localPhoneFilter = topPhone.first
+                                            onPhoneNumberFilterChange(topPhone.first)
+                                        },
+                                        label = {
+                                            Text(
+                                                text = if (useBengaliUi) {
+                                                    "সর্বোচ্চ: ${topPhone.first} (${topPhone.second})"
+                                                } else {
+                                                    "Top: ${topPhone.first} (${topPhone.second})"
+                                                },
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = FontWeight.SemiBold,
+                                                maxLines = 1
+                                            )
+                                        },
+                                        modifier = Modifier
+                                            .heightIn(min = 48.dp)
+                                            .testTag("recordings_top_phone_chip")
+                                    )
+                                }
                             }
                         }
                     }
@@ -1469,3 +1617,35 @@ private fun buildFilteredRecordingsCsv(recordings: List<CallRecordingEntity>): S
     return sb.toString()
 }
 
+@Composable
+private fun AnalyticsMetricPill(
+    label: String,
+    value: String,
+    containerColor: androidx.compose.ui.graphics.Color,
+    contentColor: androidx.compose.ui.graphics.Color
+) {
+    Surface(
+        shape = RoundedCornerShape(10.dp),
+        color = containerColor
+    ) {
+        Text(
+            text = "$label: $value",
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = FontWeight.SemiBold,
+            color = contentColor,
+            maxLines = 1,
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+        )
+    }
+}
+
+private fun formatDurationCompactMs(durationMs: Long): String {
+    val totalSec = (durationMs / 1000L).coerceAtLeast(0L)
+    if (totalSec < 60L) return "${totalSec}s"
+    val mins = totalSec / 60L
+    val remSec = totalSec % 60L
+    if (mins < 60L) return if (remSec > 0L) "${mins}m ${remSec}s" else "${mins}m"
+    val hrs = mins / 60L
+    val remMin = mins % 60L
+    return if (remMin > 0L) "${hrs}h ${remMin}m" else "${hrs}h"
+}

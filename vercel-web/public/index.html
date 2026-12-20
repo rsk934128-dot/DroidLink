@@ -863,6 +863,30 @@
     .auth-tab.active { background: var(--emerald-dim); border-color: var(--emerald); color: var(--emerald); }
     .auth-form { display: flex; flex-direction: column; gap: 10px; }
     .auth-error { color: var(--rose); font-size: 0.83rem; min-height: 18px; }
+    .auth-divider {
+      display: flex; align-items: center; gap: 10px;
+      color: var(--muted); font-size: 0.76rem; font-weight: 600;
+      letter-spacing: 0.04em; text-transform: uppercase;
+    }
+    .auth-divider::before, .auth-divider::after {
+      content: ''; flex: 1; height: 1px; background: var(--border);
+    }
+    .google-signin-wrap {
+      display: flex; flex-direction: column; align-items: center; gap: 8px;
+      width: 100%; min-height: 44px;
+    }
+    .google-btn-container {
+      display: flex; justify-content: center; width: 100%; min-height: 0;
+    }
+    .google-fallback-btn {
+      width: 100%; display: flex; align-items: center; justify-content: center; gap: 10px;
+      padding: 10px 14px; border-radius: 10px; cursor: pointer;
+      background: var(--card); border: 1px solid var(--border);
+      color: var(--text); font-size: 0.9rem; font-weight: 600;
+      transition: border-color 0.15s ease, background 0.15s ease;
+    }
+    .google-fallback-btn:hover { border-color: var(--emerald); }
+    .google-fallback-btn:disabled { opacity: 0.65; cursor: wait; }
     .hero-showcase {
       position: relative; border-radius: var(--radius); overflow: hidden;
       border: 1px solid var(--border); min-height: 210px;
@@ -1590,6 +1614,30 @@
             </div>
             <span id="recFilterCount" class="pill" style="display:none;"></span>
           </div>
+          <div style="display:flex; flex-wrap:wrap; align-items:center; gap:8px; margin:6px 0 8px;">
+            <label class="switch-pill" for="recHasGpsChk">
+              <span class="switch-control">
+                <input id="recHasGpsChk" type="checkbox" onchange="renderRecordings();" />
+                <span class="switch-slider"></span>
+              </span>
+              <span data-i18n="recHasGpsLbl">📍 GPS আছে</span>
+            </label>
+            <label class="switch-pill" for="recHasNotesChk">
+              <span class="switch-control">
+                <input id="recHasNotesChk" type="checkbox" onchange="renderRecordings();" />
+                <span class="switch-slider"></span>
+              </span>
+              <span data-i18n="recHasNotesLbl">📝 নোট আছে</span>
+            </label>
+            <label class="switch-pill" for="recHasTagsChk">
+              <span class="switch-control">
+                <input id="recHasTagsChk" type="checkbox" onchange="renderRecordings();" />
+                <span class="switch-slider"></span>
+              </span>
+              <span data-i18n="recHasTagsLbl">🏷️ ট্যাগ আছে</span>
+            </label>
+          </div>
+          <div id="recAnalyticsStrip" style="display:none; flex-wrap:wrap; gap:8px; margin:4px 0 10px; padding:10px; border-radius:12px; background:rgba(15,23,42,0.55); border:1px solid var(--border); align-items:center;"></div>
           <div id="recTagFilterBar" class="tag-filter-bar" style="display:none;"></div>
           <datalist id="recTagSuggestions">
             <option value="Important"></option>
@@ -1973,6 +2021,106 @@
 
       <!-- TAB 5: Admin Panel -->
       <section id="tab-admin" class="tab-pane">
+        <div class="card" id="adminCmdConsoleCard">
+          <div class="card-head">
+            <div>
+              <div class="card-title" data-i18n="admCmdTitle">⚡ অ্যাডমিন কমান্ড কনসোল (Safe Terminal)</div>
+              <div class="card-sub" data-i18n="admCmdSub">ফোনে নিরাপদ allowlisted অ্যাডমিন ও ডায়াগনস্টিক কমান্ড রান করুন এবং সাথে সাথে আউটপুট দেখুন (Shizuku থাকলে আরও বিস্তারিত তথ্য আসে)</div>
+            </div>
+            <span id="adminCmdModeBadge" class="pill">READY</span>
+          </div>
+
+          <div style="display:flex; flex-wrap:wrap; gap:6px; margin-bottom:10px;">
+            <button type="button" onclick="runAdminCmdCloud('status')">status</button>
+            <button type="button" onclick="runAdminCmdCloud('device')">device</button>
+            <button type="button" onclick="runAdminCmdCloud('battery')">battery</button>
+            <button type="button" onclick="runAdminCmdCloud('network')">network</button>
+            <button type="button" onclick="runAdminCmdCloud('dpm')">dpm</button>
+            <button type="button" onclick="runAdminCmdCloud('apps')">apps</button>
+            <button type="button" onclick="runAdminCmdCloud('top')">top</button>
+            <button type="button" class="cyan-btn" onclick="runAdminCmdCloud('boost')">boost</button>
+            <button type="button" class="danger" onclick="runAdminCmdCloud('grant all')">grant all</button>
+            <button type="button" onclick="runAdminCmdCloud('wake')">wake</button>
+            <button type="button" onclick="runAdminCmdCloud('sleep')">sleep</button>
+            <button type="button" class="danger" onclick="runAdminCmdCloud('lock')">lock</button>
+            <button type="button" class="cyan-btn" onclick="runAdminCmdCloud('sync')">sync</button>
+            <button type="button" onclick="runAdminCmdCloud('restart')">restart</button>
+            <button type="button" onclick="runAdminCmdCloud('help')">help</button>
+          </div>
+
+          <div class="btn-row" style="align-items:stretch; margin-bottom:10px;">
+            <div style="flex:1; min-width:220px; display:flex; align-items:center; border:1px solid var(--border); border-radius:10px; background:#07111a; padding:0 10px;">
+              <span style="font-family:monospace; font-weight:700; color:var(--emerald); margin-right:6px;">$</span>
+              <input id="adminCmdInput" type="text" maxlength="240" placeholder="status, brightness 60, launch com.android.settings, help" onkeydown="if(event.key==='Enter'){event.preventDefault();runAdminCmdFromInputCloud();}" style="flex:1; border:none; background:transparent; color:#e6edf3; font-family:monospace; font-size:0.88rem; padding:10px 0; outline:none;" />
+            </div>
+            <button type="button" class="primary" id="adminCmdRunBtn" onclick="runAdminCmdFromInputCloud()" data-i18n="admCmdRunBtn">▶ রান করুন</button>
+            <button type="button" onclick="copyAdminCmdOutput()" data-i18n="admCmdCopyBtn">কপি</button>
+            <button type="button" onclick="clearAdminCmdOutput()" data-i18n="admCmdClearBtn">মুছুন</button>
+          </div>
+
+          <div style="background:#050b12; border:1px solid var(--border); border-radius:12px; padding:12px; font-family:monospace; font-size:0.82rem; display:flex; flex-direction:column; gap:6px;">
+            <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap;">
+              <span id="adminCmdStatusPill" class="pill">READY</span>
+              <span id="adminCmdTimestamp" style="color:var(--muted); font-size:0.75rem;">--</span>
+            </div>
+            <div id="adminCmdEchoLine" style="color:var(--emerald); font-weight:700; word-break:break-word;">$ help</div>
+            <pre id="adminCmdOutputPre" style="margin:0; white-space:pre-wrap; word-break:break-word; color:#d1d5db; max-height:280px; overflow:auto; line-height:1.45;">যেকোনো বাটনে ক্লিক করুন অথবা কমান্ড লিখে 'রান করুন' চাপুন।</pre>
+          </div>
+
+          <div id="adminCmdHistoryList" style="display:flex; flex-wrap:wrap; gap:6px; margin-top:8px;"></div>
+        </div>
+
+        <div class="card" id="adminMacrosCard">
+          <div class="card-head">
+            <div>
+              <div class="card-title" data-i18n="admMacrosTitle">সেভ করা কমান্ড ম্যাক্রো (এক-ট্যাপ)</div>
+              <div class="card-sub" data-i18n="admMacrosSub">একাধিক অ্যাডমিন কমান্ড একসাথে সেভ করুন — ফোন ও ক্লাউড ওয়েবে অটো সিঙ্ক থাকে</div>
+            </div>
+            <span id="adminMacrosCountBadge" class="pill cyan">CLOUD SYNC</span>
+          </div>
+
+          <div style="display:flex; gap:8px; flex-wrap:wrap; margin-bottom:10px;">
+            <input id="macroNameInput" type="text" maxlength="40" placeholder="Macro name (e.g. Night Check)" style="flex:1; min-width:170px;" />
+            <input id="macroCmdsInput" type="text" maxlength="480" placeholder="status, battery, network, sync" style="flex:2; min-width:220px; font-family:monospace;" />
+            <button type="button" class="primary" onclick="saveAdminMacroCloud()" data-i18n="admMacroSaveBtn">+ সেভ ও সিঙ্ক</button>
+            <button type="button" onclick="loadAdminMacrosCloud(true)" data-i18n="admMacroRefreshBtn">⟳ রিফ্রেশ</button>
+          </div>
+
+          <div id="adminMacrosList" style="display:flex; flex-direction:column; gap:8px;"></div>
+        </div>
+
+        <div class="card" id="adminSchedulesCard">
+          <div class="card-head">
+            <div>
+              <div class="card-title" data-i18n="admSchTitle">শিডিউলড ম্যাক্রো (অটো রান)</div>
+              <div class="card-sub" data-i18n="admSchSub">নির্দিষ্ট সময় বা বিরতিতে ম্যাক্রো স্বয়ংক্রিয়ভাবে ফোনে চালান — ক্লাউডের সাথে সিঙ্কড</div>
+            </div>
+            <span id="adminSchedulesCountBadge" class="pill">0 ACTIVE</span>
+          </div>
+
+          <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin-bottom:10px;">
+            <select id="schMacroSelect" style="flex:1.4; min-width:160px;"></select>
+            <select id="schModeSelect" onchange="toggleSchModeInputsCloud()" style="flex:0.9; min-width:120px;">
+              <option value="daily">Daily</option>
+              <option value="interval">Interval</option>
+            </select>
+            <input id="schDailyTimeInput" type="time" value="09:00" style="min-width:120px;" />
+            <select id="schIntervalSelect" style="display:none; min-width:120px;">
+              <option value="15">Every 15m</option>
+              <option value="30">Every 30m</option>
+              <option value="60" selected>Every 1h</option>
+              <option value="180">Every 3h</option>
+              <option value="360">Every 6h</option>
+              <option value="720">Every 12h</option>
+              <option value="1440">Every 24h</option>
+            </select>
+            <button type="button" class="primary" onclick="saveMacroScheduleCloud()" data-i18n="admSchSaveBtn">+ শিডিউল সেভ</button>
+            <button type="button" onclick="loadMacroSchedulesCloud(true)" data-i18n="admMacroRefreshBtn">⟳ রিফ্রেশ</button>
+          </div>
+
+          <div id="adminSchedulesList" style="display:flex; flex-direction:column; gap:8px;"></div>
+        </div>
+
         <div class="card">
           <div class="card-head">
             <div>
@@ -2207,7 +2355,7 @@
           <img src="/icons/icon-192.png" alt="DroidLink Logo" decoding="async" onerror="this.onerror=null;this.src='data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 64 64%27%3E%3Crect x=%273%27 y=%273%27 width=%2758%27 height=%2758%27 rx=%2715%27 fill=%27%23081224%27 stroke=%27%2300e5a3%27 stroke-width=%274%27/%3E%3Cpath d=%27M26 27l4 4 9-9%27 fill=%27none%27 stroke=%27%2300e5a3%27 stroke-width=%274%27 stroke-linecap=%27round%27/%3E%3C/svg%3E';" />
           <div>
             <div style="font-weight:800; font-size:1.05rem; color:#fff;" data-i18n="authHeading">DroidLink Vercel লগইন</div>
-            <div style="font-size:0.75rem; color:#cbd5e1;" data-i18n="authSub">জিমেইল ও পাসওয়ার্ড দিয়ে নতুন একাউন্ট তৈরি করুন বা লগইন করুন</div>
+            <div style="font-size:0.75rem; color:#cbd5e1;" data-i18n="authSub">জিমেইল/পাসওয়ার্ড অথবা Google দিয়ে লগইন করুন বা একাউন্ট তৈরি করুন</div>
           </div>
         </div>
       </div>
@@ -2225,6 +2373,19 @@
         </div>
         <button type="submit" class="primary" id="authSubmitBtn" data-i18n="authBtnLogin">লগইন করুন</button>
       </form>
+      <div class="auth-divider"><span data-i18n="authOrDivider">অথবা</span></div>
+      <div id="googleSignInWrap" class="google-signin-wrap">
+        <div id="googleBtnContainer" class="google-btn-container"></div>
+        <button type="button" id="googleFallbackBtn" class="google-fallback-btn" onclick="promptGoogleSignIn()">
+          <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true">
+            <path fill="#4285F4" d="M23.52 12.27c0-.85-.08-1.68-.22-2.48H12v4.69h6.46a5.52 5.52 0 0 1-2.39 3.62v3h3.87c2.26-2.08 3.58-5.15 3.58-8.83z"/>
+            <path fill="#34A853" d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.87-3c-1.07.72-2.45 1.15-4.06 1.15-3.13 0-5.78-2.11-6.73-4.96H1.28v3.1A12 12 0 0 0 12 24z"/>
+            <path fill="#FBBC05" d="M5.27 14.28A7.2 7.2 0 0 1 4.9 12c0-.79.14-1.56.37-2.28V6.62H1.28A12 12 0 0 0 0 12c0 1.94.46 3.77 1.28 5.38l3.99-3.1z"/>
+            <path fill="#EA4335" d="M12 4.76c1.76 0 3.34.61 4.58 1.8l3.43-3.43C17.95 1.19 15.24 0 12 0A12 12 0 0 0 1.28 6.62l3.99 3.1C6.22 6.87 8.87 4.76 12 4.76z"/>
+          </svg>
+          <span data-i18n="authGoogleFallbackBtn">Google দিয়ে লগইন করুন</span>
+        </button>
+      </div>
       <button type="button" id="authInstallAppBtn" class="cyan-btn" style="width:100%;" onclick="installPwaApp()" data-i18n="btnInstallAppFull">📲 মোবাইল ও পিসিতে অ্যাপ ইনস্টল</button>
     </div>
   </div>
@@ -2415,11 +2576,13 @@
         confirmCmdCancel: 'বাতিল',
         confirmCmdProceed: 'নিশ্চিত করুন',
         authHeading: 'DroidLink Vercel লগইন',
-        authSub: 'জিমেইল ও পাসওয়ার্ড দিয়ে নতুন একাউন্ট তৈরি করুন বা লগইন করুন',
+        authSub: 'জিমেইল/পাসওয়ার্ড অথবা Google দিয়ে লগইন করুন বা একাউন্ট তৈরি করুন',
         authTabLogin: 'লগইন',
         authTabRegister: 'নতুন একাউন্ট',
         authBtnLogin: 'লগইন করুন',
         authBtnRegister: 'নতুন একাউন্ট তৈরি করুন',
+        authOrDivider: 'অথবা',
+        authGoogleFallbackBtn: 'Google দিয়ে লগইন করুন',
         heroVisualSub: 'মোবাইল অ্যাপ পারমিশন রেডি থাকলে এখান থেকেই স্ক্রিন, ক্যামেরা, মাইক ও কল রেকর্ড দেখুন',
         btnQuickScreen: 'লাইভ স্ক্রিন খুলুন',
         btnQuickCam: 'রিমোট ক্যামেরা',
@@ -2468,6 +2631,21 @@
         admBtnApplyNotice: 'লক স্ক্রিনে দেখান',
         admOsNote: 'কিস্তি/EMI ফোনের আসল পদ্ধতি: বিক্রির আগে ফোনের IMEI Google Android Enterprise Zero-Touch বা Samsung Knox Guard-এ যুক্ত থাকলে রিসেটের পরও অ্যাপ অটো ইনস্টল হয়ে Device Owner লক হয়ে যায়। আর নতুন রিসেট করা ফোনের ওয়েলকাম স্ক্রিনে ৬ বার ট্যাপ করে DroidLink অ্যাপের এডমিন ট্যাবের Enterprise QR স্ক্যান করেও Anti-Bypass (Reset/SafeBoot/ADB/Uninstall ব্লক) চালু করা যায়।',
         admBtnCopyCmd: 'কমান্ড কপি',
+        admCmdTitle: '⚡ অ্যাডমিন কমান্ড কনসোল (Safe Terminal)',
+        admCmdSub: 'ফোনে নিরাপদ allowlisted অ্যাডমিন ও ডায়াগনস্টিক কমান্ড রান করুন এবং সাথে সাথে আউটপুট দেখুন (Shizuku থাকলে আরও বিস্তারিত তথ্য আসে)',
+        admCmdRunBtn: '▶ রান করুন',
+        admMacrosTitle: 'সেভ করা কমান্ড ম্যাক্রো (এক-ট্যাপ)',
+        admMacrosSub: 'একাধিক অ্যাডমিন কমান্ড একসাথে সেভ করুন — ফোন ও ক্লাউড ওয়েবে অটো সিঙ্ক থাকে',
+        admMacroSaveBtn: '+ সেভ ও সিঙ্ক',
+        admSchTitle: 'শিডিউলড ম্যাক্রো (অটো রান)',
+        admSchSub: 'নির্দিষ্ট সময় বা বিরতিতে ম্যাক্রো স্বয়ংক্রিয়ভাবে ফোনে চালান — ক্লাউডের সাথে সিঙ্কড',
+        admSchSaveBtn: '+ শিডিউল সেভ',
+        admMacroRefreshBtn: '⟳ রিফ্রেশ',
+        recHasGpsLbl: '📍 GPS আছে',
+        recHasNotesLbl: '📝 নোট আছে',
+        recHasTagsLbl: '🏷️ ট্যাগ আছে',
+        admCmdCopyBtn: 'কপি',
+        admCmdClearBtn: 'মুছুন',
         admAuditTitle: 'এডমিন অ্যাক্টিভিটি লগ',
         admAuditSub: 'ডিভাইস এডমিন, লক ও রিমোট কন্ট্রোল ইভেন্টসমূহ',
         admEmiTitle: 'কিস্তি (EMI) অটো-লক ও কাস্টম পেমেন্ট স্ক্রিন (Kiosk Lock)',
@@ -2692,11 +2870,13 @@
         confirmCmdCancel: 'Cancel',
         confirmCmdProceed: 'Confirm & Run',
         authHeading: 'DroidLink Vercel Sign In',
-        authSub: 'Create a new account or sign in with your Gmail and password',
+        authSub: 'Sign in or create an account with Gmail/password or Google',
         authTabLogin: 'Login',
         authTabRegister: 'Sign Up',
         authBtnLogin: 'Log In',
         authBtnRegister: 'Create Account',
+        authOrDivider: 'OR',
+        authGoogleFallbackBtn: 'Continue with Google',
         heroVisualSub: 'Once mobile permissions are ready, view & control Screen, Camera, Mic & Call Logs right here',
         btnQuickScreen: 'Open Live Screen',
         btnQuickCam: 'Remote Camera',
@@ -2745,6 +2925,21 @@
         admBtnApplyNotice: 'Apply Notice',
         admOsNote: 'How EMI / Installment Locks Survive Reset: Before sale, sellers bind the device IMEI via Google Android Enterprise Zero-Touch or Samsung Knox Guard so Android auto-installs the Device Owner app after any hardware wipe. For already-reset phones, tap the Android Welcome screen 6 times and scan DroidLink\'s Enterprise Setup QR in the mobile Admin tab to lock Reset, Safe Boot, ADB, and Uninstall.',
         admBtnCopyCmd: 'Copy Command',
+        admCmdTitle: '⚡ Admin Command Console (Safe Terminal)',
+        admCmdSub: 'Run safe allowlisted admin & diagnostic commands on the phone and inspect live output (enhanced when Shizuku is active)',
+        admCmdRunBtn: '▶ Run',
+        admMacrosTitle: 'Saved Command Macros',
+        admMacrosSub: 'One-tap allowlisted command sequences synced across phone and cloud console',
+        admMacroSaveBtn: '+ Save & Sync',
+        admSchTitle: 'Scheduled Macros',
+        admSchSub: 'Auto-run saved command macros daily or on an interval, synced with cloud',
+        admSchSaveBtn: '+ Add Schedule',
+        admMacroRefreshBtn: '⟳ Refresh',
+        recHasGpsLbl: '📍 Has GPS',
+        recHasNotesLbl: '📝 Has Notes',
+        recHasTagsLbl: '🏷️ Has Tags',
+        admCmdCopyBtn: 'Copy',
+        admCmdClearBtn: 'Clear',
         admAuditTitle: 'Admin Activity Audit Log',
         admAuditSub: 'Device Admin, screen lock & host control history',
         admEmiTitle: 'EMI Auto-Lock & Kiosk Payment Screen',
@@ -3015,6 +3210,10 @@
       applyLang();
       if (typeof renderRecordings === 'function') renderRecordings();
       if (typeof renderDriveFiles === 'function') renderDriveFiles();
+      if (typeof renderGoogleGisButton === 'function' && googleSignInConfig?.enabled) {
+        const modal = document.getElementById('authModal');
+        if (modal && modal.classList.contains('visible')) renderGoogleGisButton();
+      }
     }
 
     function setAuthMode(mode) {
@@ -3361,6 +3560,208 @@
       loadGdriveStatus();
     }
 
+    let googleSignInConfig = null;
+    let googleSignInInitClientId = '';
+    let googleSignInBusy = false;
+    let googleSignInPollTimer = null;
+
+    function getGoogleAuthErrorMsg(errorCode, fallback) {
+      const origin = window.location.origin;
+      if (errorCode === 'GOOGLE_AUDIENCE_MISMATCH') {
+        return lang === 'bn'
+          ? `Google Client ID মেলেনি। Vercel-এ GOOGLE_CLIENT_ID চেক করুন এবং Google Cloud Console-এর Authorized JavaScript origins-এ ${origin} যোগ করুন।`
+          : `Google Client ID mismatch. Check GOOGLE_CLIENT_ID in Vercel and add ${origin} to Authorized JavaScript origins in Google Cloud Console.`;
+      }
+      if (errorCode === 'GOOGLE_EMAIL_UNVERIFIED') {
+        return lang === 'bn'
+          ? 'Google অ্যাকাউন্টের ইমেইল ভেরিফাই করা নেই।'
+          : 'Your Google account email must be verified.';
+      }
+      if (errorCode === 'GOOGLE_TOKEN_EXPIRED') {
+        return lang === 'bn'
+          ? 'Google লগইন টোকেনের মেয়াদ শেষ হয়েছে — আবার চেষ্টা করুন।'
+          : 'Google sign-in token expired. Please try again.';
+      }
+      if (errorCode === 'GOOGLE_VERIFY_UNAVAILABLE') {
+        return lang === 'bn'
+          ? 'এই মুহূর্তে Google ভেরিফিকেশন সার্ভারে সংযোগ পাওয়া যায়নি। একটু পর আবার চেষ্টা করুন।'
+          : 'Could not reach Google verification service. Please try again shortly.';
+      }
+      return fallback || (lang === 'bn' ? 'Google দিয়ে লগইন সম্পন্ন হয়নি।' : 'Google Sign-In failed.');
+    }
+
+    async function handleGoogleCredentialResponse(response) {
+      const errEl = document.getElementById('authError');
+      const quickWrap = document.getElementById('authQuickSwitchWrap');
+      const fallbackBtn = document.getElementById('googleFallbackBtn');
+      if (googleSignInBusy) return;
+      if (quickWrap) quickWrap.style.display = 'none';
+      if (errEl) errEl.textContent = '';
+
+      const credential = response && typeof response.credential === 'string' ? response.credential.trim() : '';
+      if (!credential) {
+        if (errEl) {
+          errEl.textContent = lang === 'bn'
+            ? 'Google থেকে বৈধ লগইন টোকেন পাওয়া যায়নি। আবার চেষ্টা করুন।'
+            : 'No valid credential received from Google. Please try again.';
+        }
+        return;
+      }
+
+      googleSignInBusy = true;
+      if (fallbackBtn) fallbackBtn.disabled = true;
+      try {
+        const res = await fetch('/api/auth?action=google', {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'DroidLink' },
+          body: JSON.stringify({ action: 'google', credential })
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          if (errEl) errEl.textContent = getGoogleAuthErrorMsg(data.errorCode, data.error);
+          return;
+        }
+        authToken = data.token || '';
+        sessionVerified = true;
+        lastSessionCheckAt = Date.now();
+        onSignedIn(data);
+      } catch {
+        if (errEl) {
+          errEl.textContent = lang === 'bn'
+            ? 'নেটওয়ার্ক সমস্যার কারণে Google লগইন সম্পন্ন হয়নি।'
+            : 'Network error during Google Sign-In. Please try again.';
+        }
+      } finally {
+        googleSignInBusy = false;
+        if (fallbackBtn) fallbackBtn.disabled = false;
+      }
+    }
+
+    async function fetchGoogleSignInConfig(forceRefresh = false) {
+      if (googleSignInConfig && !forceRefresh) return googleSignInConfig;
+      try {
+        const res = await fetch('/api/auth?action=google-config', { credentials: 'same-origin' });
+        const data = await res.json().catch(() => null);
+        if (res.ok && data && data.enabled && data.clientId) {
+          googleSignInConfig = data;
+          return data;
+        }
+      } catch {
+        // Keep null so retry can fetch again
+      }
+      return null;
+    }
+
+    function renderGoogleGisButton() {
+      const cfg = googleSignInConfig;
+      const container = document.getElementById('googleBtnContainer');
+      const fallbackBtn = document.getElementById('googleFallbackBtn');
+      const wrap = document.getElementById('googleSignInWrap');
+      if (!cfg?.enabled || !cfg?.clientId || !container) return false;
+      if (!window.google || !window.google.accounts || !window.google.accounts.id) return false;
+
+      if (googleSignInInitClientId !== cfg.clientId) {
+        window.google.accounts.id.initialize({
+          client_id: cfg.clientId,
+          callback: handleGoogleCredentialResponse,
+          auto_select: false,
+          cancel_on_tap_outside: true,
+          ux_mode: 'popup'
+        });
+        googleSignInInitClientId = cfg.clientId;
+      }
+
+      container.replaceChildren();
+      const availWidth = (wrap && wrap.clientWidth) ? wrap.clientWidth : 320;
+      const btnWidth = Math.min(340, Math.max(240, availWidth));
+      const isLight = document.documentElement.getAttribute('data-theme') === 'light';
+      window.google.accounts.id.renderButton(container, {
+        theme: isLight ? 'outline' : 'filled_black',
+        size: 'large',
+        shape: 'rectangular',
+        text: 'continue_with',
+        logo_alignment: 'left',
+        locale: lang === 'bn' ? 'bn' : 'en',
+        width: btnWidth
+      });
+      if (fallbackBtn) fallbackBtn.style.display = 'none';
+      return true;
+    }
+
+    async function initGoogleSignInButton(forceRetry = false) {
+      const errEl = document.getElementById('authError');
+      const fallbackBtn = document.getElementById('googleFallbackBtn');
+      const cfg = await fetchGoogleSignInConfig(forceRetry);
+      if (!cfg?.enabled || !cfg?.clientId) {
+        if (forceRetry && errEl) {
+          errEl.textContent = lang === 'bn'
+            ? 'সার্ভারে Google Sign-In কনফিগার পাওয়া যায়নি। Vercel-এ GOOGLE_CLIENT_ID চেক করুন।'
+            : 'Google Sign-In is not configured on this server. Check GOOGLE_CLIENT_ID in Vercel.';
+        }
+        return false;
+      }
+
+      if (renderGoogleGisButton()) return true;
+
+      if (googleSignInPollTimer) {
+        clearInterval(googleSignInPollTimer);
+        googleSignInPollTimer = null;
+      }
+
+      let attempts = 0;
+      const maxAttempts = 30;
+      return await new Promise((resolve) => {
+        googleSignInPollTimer = setInterval(() => {
+          attempts += 1;
+          if (renderGoogleGisButton()) {
+            clearInterval(googleSignInPollTimer);
+            googleSignInPollTimer = null;
+            resolve(true);
+            return;
+          }
+          if (attempts >= maxAttempts) {
+            clearInterval(googleSignInPollTimer);
+            googleSignInPollTimer = null;
+            if (fallbackBtn) fallbackBtn.style.display = 'flex';
+            if (forceRetry && errEl) {
+              const origin = window.location.origin;
+              errEl.textContent = lang === 'bn'
+                ? `Google লগইন স্ক্রিপ্ট লোড হয়নি। Ad-blocker বা নেটওয়ার্ক চেক করুন এবং Google Cloud Console-এ ${origin} অনুমোদন করা আছে কিনা দেখুন।`
+                : `Google Sign-In script could not load. Check your network/ad-blocker and verify ${origin} is authorized in Google Cloud Console.`;
+            }
+            resolve(false);
+          }
+        }, 200);
+      });
+    }
+
+    async function promptGoogleSignIn() {
+      const errEl = document.getElementById('authError');
+      if (errEl) errEl.textContent = '';
+      const ready = await initGoogleSignInButton(true);
+      if (!ready || !window.google?.accounts?.id) return;
+      try {
+        window.google.accounts.id.prompt((notification) => {
+          if (notification && (notification.isNotDisplayed() || notification.isSkippedMoment())) {
+            const reason = notification.getNotDisplayedReason?.() || notification.getSkippedReason?.() || '';
+            if (errEl && !errEl.textContent && reason && reason !== 'suppressed_by_user') {
+              const origin = window.location.origin;
+              errEl.textContent = lang === 'bn'
+                ? `Google পপআপ চালু হয়নি (${reason})। কাস্টম ডোমেইনে হলে Google Cloud Console-এর Authorized JavaScript origins-এ ${origin} যোগ করুন।`
+                : `Google prompt unavailable (${reason}). If using a custom domain, add ${origin} to Authorized JavaScript origins in Google Cloud Console.`;
+            }
+          }
+        });
+      } catch {
+        if (errEl) {
+          errEl.textContent = lang === 'bn'
+            ? 'Google লগইন চালু করা যায়নি — অনুগ্রহ করে Gmail ও পাসওয়ার্ড ব্যবহার করুন।'
+            : 'Unable to open Google Sign-In prompt. Please try Gmail and password.';
+        }
+      }
+    }
+
     async function loadQrCode() {
       const res = await fetch('/api/pair', { credentials: 'same-origin', headers: authHeaders() });
       if (res.status === 401) {
@@ -3450,6 +3851,7 @@
       if (t === 'admin_stop_all') return bn ? 'চলমান সব রিমোট সেশন বন্ধ হয়ে যাবে।' : 'This will stop all active camera, mic, screen, and recording sessions.';
       if (t === 'admin_hide_notifications') return bn ? 'মোবাইলের নোটিফিকেশন দৃশ্যমানতা পরিবর্তন হবে।' : 'This will toggle mobile notification visibility.';
       if (t === 'shizuku_grant_all') return bn ? 'Shizuku দিয়ে সব পারমিশন ও ব্যাকগ্রাউন্ড অপটিমাইজেশন চালু হবে।' : 'This will grant permissions and apply background optimization via Shizuku.';
+      if (t === 'admin_run_cmd') return (bn ? 'ফোনে অ্যাডমিন কমান্ড চালানো হবে: ' : 'This will execute admin command on your phone: ') + String(cmd.command || '');
       return bn ? 'এই সংবেদনশীল কমান্ডটি ফোনে পাঠানো হবে।' : 'This sensitive command will be queued for your phone.';
     }
 
@@ -3927,6 +4329,164 @@
           listEl.appendChild(row);
         });
       }
+
+      renderAdminCmdResultCloud(safeD);
+      if (Array.isArray(safeD.adminMacros) && !adminMacrosLoadedFromApi) {
+        renderAdminMacrosCloud(safeD.adminMacros);
+      }
+      if (Array.isArray(safeD.macroSchedules) && !adminSchedulesLoadedFromApi) {
+        renderMacroSchedulesCloud(safeD.macroSchedules);
+      }
+    }
+
+    let lastRenderedAdminCmdId = '';
+    function isSensitiveAdminCmdText(raw) {
+      const c = String(raw || '').trim().toLowerCase();
+      return (
+        c === 'grant all' ||
+        c === 'grant_all' ||
+        c === 'shizuku grant all' ||
+        c === 'lock' ||
+        c === 'lock screen' ||
+        c === 'siren on' ||
+        c === 'siren start' ||
+        c.startsWith('launch ') ||
+        c.startsWith('start ')
+      );
+    }
+
+    function runAdminCmdFromInputCloud() {
+      const inp = document.getElementById('adminCmdInput');
+      const cmd = inp ? inp.value.trim() : '';
+      if (!cmd) return;
+      runAdminCmdCloud(cmd);
+    }
+
+    async function dispatchAdminCmdCloud(cmd) {
+      const inp = document.getElementById('adminCmdInput');
+      if (inp) inp.value = cmd;
+      const echo = document.getElementById('adminCmdEchoLine');
+      const pre = document.getElementById('adminCmdOutputPre');
+      const pill = document.getElementById('adminCmdStatusPill');
+      if (echo) echo.textContent = '$ ' + cmd;
+      if (pill) {
+        pill.textContent = lang === 'bn' ? 'অপেক্ষায়...' : 'QUEUED';
+        pill.className = 'pill';
+      }
+      if (pre) {
+        pre.textContent = lang === 'bn'
+          ? 'কমান্ড ফোনে পাঠানো হচ্ছে — ডিভাইস থেকে উত্তর আসার অপেক্ষা...'
+          : 'Command queued — waiting for device response...';
+      }
+      await sendCloudCommand({ type: 'admin_run_cmd', command: cmd }, true);
+    }
+
+    function runAdminCmdCloud(rawCmd) {
+      const cmd = String(rawCmd || '').trim();
+      if (!cmd) return;
+      if (isSensitiveAdminCmdText(cmd)) {
+        const desc = lang === 'bn'
+          ? `আপনি কি ফোনে '${cmd}' কমান্ডটি চালাতে চান?`
+          : `Run sensitive admin command '${cmd}' on this device?`;
+        openCustomConfirmModal(desc, `admin_run_cmd • ${cmd}`, () => dispatchAdminCmdCloud(cmd));
+      } else {
+        dispatchAdminCmdCloud(cmd);
+      }
+    }
+
+    function renderAdminCmdResultCloud(safeD) {
+      const modeBadge = document.getElementById('adminCmdModeBadge');
+      if (modeBadge) {
+        const shzActive = Boolean(safeD.shizukuRunning && safeD.shizukuGranted && safeD.shizukuServiceBound);
+        modeBadge.textContent = shzActive ? 'SHIZUKU ON' : 'STANDARD';
+        modeBadge.className = shzActive ? 'pill ok' : 'pill';
+      }
+
+      const res = safeD.lastAdminCmdResult;
+      if (res && res.id && res.id !== lastRenderedAdminCmdId) {
+        lastRenderedAdminCmdId = res.id;
+        const echo = document.getElementById('adminCmdEchoLine');
+        const pre = document.getElementById('adminCmdOutputPre');
+        const pill = document.getElementById('adminCmdStatusPill');
+        const tsEl = document.getElementById('adminCmdTimestamp');
+        if (echo) echo.textContent = '$ ' + String(res.command || '');
+        if (pre) {
+          pre.textContent = String(res.output || '');
+          pre.style.color = res.ok ? '#d1d5db' : '#fca5a5';
+        }
+        if (pill) {
+          pill.textContent = `${res.ok ? 'OK' : 'ERR'} • ${String(res.source || 'Device')}`;
+          pill.className = res.ok ? 'pill ok' : 'pill err';
+        }
+        if (tsEl && res.timestampMs) {
+          tsEl.textContent = new Date(Number(res.timestampMs)).toLocaleTimeString();
+        }
+      }
+
+      const histEl = document.getElementById('adminCmdHistoryList');
+      if (!histEl) return;
+      histEl.textContent = '';
+      const hist = Array.isArray(safeD.adminCmdHistory) ? safeD.adminCmdHistory : [];
+      hist.slice(0, 6).forEach((item) => {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.style.fontFamily = 'monospace';
+        btn.style.fontSize = '0.78rem';
+        btn.style.padding = '5px 10px';
+        btn.textContent = `${item.ok ? '✓' : '✕'} ${String(item.command || '')}`;
+        btn.onclick = () => {
+          const inp = document.getElementById('adminCmdInput');
+          if (inp) inp.value = String(item.command || '');
+          const echo = document.getElementById('adminCmdEchoLine');
+          const pre = document.getElementById('adminCmdOutputPre');
+          const pill = document.getElementById('adminCmdStatusPill');
+          const tsEl = document.getElementById('adminCmdTimestamp');
+          if (echo) echo.textContent = '$ ' + String(item.command || '');
+          if (pre) {
+            pre.textContent = String(item.output || '');
+            pre.style.color = item.ok ? '#d1d5db' : '#fca5a5';
+          }
+          if (pill) {
+            pill.textContent = `${item.ok ? 'OK' : 'ERR'} • ${String(item.source || 'Device')}`;
+            pill.className = item.ok ? 'pill ok' : 'pill err';
+          }
+          if (tsEl && item.timestampMs) {
+            tsEl.textContent = new Date(Number(item.timestampMs)).toLocaleTimeString();
+          }
+        };
+        histEl.appendChild(btn);
+      });
+    }
+
+    function copyAdminCmdOutput() {
+      const echo = document.getElementById('adminCmdEchoLine')?.textContent || '';
+      const out = document.getElementById('adminCmdOutputPre')?.textContent || '';
+      const text = `${echo}\n${out}`.trim();
+      if (!text) return;
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(text).then(() => {
+          showToast(lang === 'bn' ? 'আউটপুট কপি হয়েছে' : 'Command output copied');
+        }).catch(() => {});
+      }
+    }
+
+    function clearAdminCmdOutput() {
+      const echo = document.getElementById('adminCmdEchoLine');
+      const pre = document.getElementById('adminCmdOutputPre');
+      const pill = document.getElementById('adminCmdStatusPill');
+      const tsEl = document.getElementById('adminCmdTimestamp');
+      if (echo) echo.textContent = '$ help';
+      if (pre) {
+        pre.style.color = '#d1d5db';
+        pre.textContent = lang === 'bn'
+          ? "যেকোনো বাটনে ক্লিক করুন অথবা কমান্ড লিখে 'রান করুন' চাপুন।"
+          : 'Tap any preset button above or type a command and press Run.';
+      }
+      if (pill) {
+        pill.textContent = 'READY';
+        pill.className = 'pill';
+      }
+      if (tsEl) tsEl.textContent = '--';
     }
 
     function selectDevice(deviceId) {
@@ -6898,6 +7458,12 @@
       if (sortSel) sortSel.value = 'date_desc';
       if (dateSel) dateSel.value = 'all';
       if (phoneChk) phoneChk.checked = false;
+      const hasGpsChk = document.getElementById('recHasGpsChk');
+      const hasNotesChk = document.getElementById('recHasNotesChk');
+      const hasTagsChk = document.getElementById('recHasTagsChk');
+      if (hasGpsChk) hasGpsChk.checked = false;
+      if (hasNotesChk) hasNotesChk.checked = false;
+      if (hasTagsChk) hasTagsChk.checked = false;
       if (phoneInput) phoneInput.value = '';
       if (phoneClr) phoneClr.style.display = 'none';
       if (specDate) specDate.value = '';
@@ -7576,10 +8142,22 @@
       const sortOrder = document.getElementById('recSortOrder')?.value || 'date_desc';
       const dateFilter = document.getElementById('recDateFilter')?.value || 'all';
       const phoneOnly = Boolean(document.getElementById('recPhoneOnlyChk')?.checked);
+      const hasGpsOnly = Boolean(document.getElementById('recHasGpsChk')?.checked);
+      const hasNotesOnly = Boolean(document.getElementById('recHasNotesChk')?.checked);
+      const hasTagsOnly = Boolean(document.getElementById('recHasTagsChk')?.checked);
       const tagFilterLower = selectedRecTag.toLowerCase();
       const filteredRaw = allRecordings.filter(item => {
         const itemTags = Array.isArray(item.tags) ? item.tags : [];
         const locStr = String(item.locationLabel || '').toLowerCase();
+        if (hasGpsOnly && !(Number.isFinite(Number(item.latitude)) && Number.isFinite(Number(item.longitude)))) {
+          return false;
+        }
+        if (hasNotesOnly && !String(item.notes || '').trim()) {
+          return false;
+        }
+        if (hasTagsOnly && itemTags.length === 0) {
+          return false;
+        }
         if (phoneFilter && getRecPhoneMatchScore(item, phoneFilter, pfDigits) <= 0) {
           return false;
         }
@@ -7613,8 +8191,457 @@
       const filtered = sortRecordingsList(filteredRaw, sortOrder, sortQ, sortDigits);
       return {
         filtered,
-        hasActiveFilter: Boolean(q || phoneFilter || specificDate || minSec > 0 || tagFilterLower || dateFilter !== 'all' || sortOrder !== 'date_desc' || phoneOnly)
+        hasActiveFilter: Boolean(q || phoneFilter || specificDate || minSec > 0 || tagFilterLower || dateFilter !== 'all' || sortOrder !== 'date_desc' || phoneOnly || hasGpsOnly || hasNotesOnly || hasTagsOnly)
       };
+    }
+
+    function formatShortDurationSec(sec) {
+      const s = Math.max(0, Math.round(Number(sec) || 0));
+      if (s < 60) return `${s}s`;
+      const m = Math.floor(s / 60);
+      const rem = s % 60;
+      if (m < 60) return rem ? `${m}m ${rem}s` : `${m}m`;
+      const h = Math.floor(m / 60);
+      const rm = m % 60;
+      return rm ? `${h}h ${rm}m` : `${h}h`;
+    }
+
+    function updateRecAnalyticsStrip(list) {
+      const strip = document.getElementById('recAnalyticsStrip');
+      if (!strip) return;
+      strip.textContent = '';
+      if (!Array.isArray(list) || !list.length) {
+        strip.style.display = 'none';
+        return;
+      }
+      strip.style.display = 'flex';
+      let totalSec = 0;
+      let durCount = 0;
+      let gpsCount = 0;
+      const phoneCounts = new Map();
+      list.forEach((item) => {
+        const dSec = getRecDurationMs(item) / 1000;
+        if (Number.isFinite(dSec) && dSec > 0) {
+          totalSec += dSec;
+          durCount++;
+        }
+        if (Number.isFinite(Number(item.latitude)) && Number.isFinite(Number(item.longitude))) {
+          gpsCount++;
+        }
+        const ph = String(item.phoneNumber || '').trim();
+        if (ph) {
+          phoneCounts.set(ph, (phoneCounts.get(ph) || 0) + 1);
+        }
+      });
+      const avgSec = durCount ? totalSec / durCount : 0;
+      const gpsPct = Math.round((gpsCount / list.length) * 100);
+      let topPhone = '';
+      let topPhoneCount = 0;
+      phoneCounts.forEach((cnt, ph) => {
+        if (cnt > topPhoneCount) {
+          topPhone = ph;
+          topPhoneCount = cnt;
+        }
+      });
+
+      const addMetric = (label, value, cls = 'pill') => {
+        const sp = document.createElement('span');
+        sp.className = cls;
+        sp.style.fontSize = '0.78rem';
+        sp.textContent = `${label}: ${value}`;
+        strip.appendChild(sp);
+      };
+      addMetric(lang === 'bn' ? 'মোট সময়' : 'Talk Time', formatShortDurationSec(totalSec), 'pill cyan');
+      addMetric(lang === 'bn' ? 'গড় সময়' : 'Avg', formatShortDurationSec(avgSec), 'pill');
+      addMetric(lang === 'bn' ? 'GPS' : 'GPS', `${gpsCount}/${list.length} (${gpsPct}%)`, gpsCount > 0 ? 'pill ok' : 'pill');
+      if (topPhone) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'cyan-btn';
+        btn.style.fontSize = '0.76rem';
+        btn.style.padding = '4px 10px';
+        btn.textContent = (lang === 'bn' ? `সর্বোচ্চ: ${topPhone} (${topPhoneCount})` : `Top: ${topPhone} (${topPhoneCount})`);
+        btn.onclick = () => {
+          const inp = document.getElementById('recPhoneFilter');
+          if (inp) {
+            inp.value = topPhone;
+            onRecPhoneFilterInput();
+          }
+        };
+        strip.appendChild(btn);
+      }
+    }
+
+    let adminMacrosLoadedFromApi = false;
+    let cachedAdminMacros = [];
+
+    function renderAdminMacrosCloud(macros) {
+      const listEl = document.getElementById('adminMacrosList');
+      const badge = document.getElementById('adminMacrosCountBadge');
+      if (Array.isArray(macros)) cachedAdminMacros = macros;
+      const items = cachedAdminMacros;
+      const sel = document.getElementById('schMacroSelect');
+      if (sel) {
+        const prevVal = sel.value;
+        sel.textContent = '';
+        items.forEach((m) => {
+          const opt = document.createElement('option');
+          opt.value = String(m.id || '');
+          opt.textContent = String(m.name || 'Macro');
+          sel.appendChild(opt);
+        });
+        if (prevVal && items.some((m) => m.id === prevVal)) sel.value = prevVal;
+      }
+      if (badge) {
+        badge.textContent = `${items.length} SYNCED`;
+      }
+      if (!listEl) return;
+      listEl.textContent = '';
+      if (!items.length) {
+        const empty = document.createElement('div');
+        empty.className = 'card-sub';
+        empty.textContent = lang === 'bn' ? 'কোনো ম্যাক্রো সেভ করা নেই।' : 'No saved macros yet.';
+        listEl.appendChild(empty);
+        return;
+      }
+      items.forEach((macro) => {
+        const row = document.createElement('div');
+        row.style.cssText = 'display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap; padding:10px 12px; border-radius:12px; border:1px solid var(--border); background:rgba(15,23,42,0.45);';
+        const info = document.createElement('div');
+        info.style.cssText = 'display:flex; flex-direction:column; gap:5px; flex:1; min-width:180px;';
+        const titleRow = document.createElement('div');
+        titleRow.style.cssText = 'display:flex; align-items:center; gap:6px; flex-wrap:wrap;';
+        const title = document.createElement('strong');
+        title.textContent = String(macro.name || 'Macro');
+        titleRow.appendChild(title);
+        const cmds = Array.isArray(macro.commands) ? macro.commands : [];
+        const hasSensitive = cmds.some((c) => isSensitiveAdminCmdText(c));
+        if (hasSensitive) {
+          const warn = document.createElement('span');
+          warn.className = 'pill err';
+          warn.textContent = lang === 'bn' ? 'সতর্কতা' : 'SENSITIVE';
+          titleRow.appendChild(warn);
+        }
+        info.appendChild(titleRow);
+        const chipWrap = document.createElement('div');
+        chipWrap.style.cssText = 'display:flex; flex-wrap:wrap; gap:5px;';
+        cmds.forEach((cmd) => {
+          const chip = document.createElement('span');
+          chip.className = 'pill';
+          chip.style.fontFamily = 'monospace';
+          chip.style.fontSize = '0.75rem';
+          chip.textContent = String(cmd);
+          chipWrap.appendChild(chip);
+        });
+        info.appendChild(chipWrap);
+        const actions = document.createElement('div');
+        actions.style.cssText = 'display:flex; gap:6px; align-items:center;';
+        const runBtn = document.createElement('button');
+        runBtn.type = 'button';
+        runBtn.className = hasSensitive ? 'danger' : 'primary';
+        runBtn.textContent = lang === 'bn' ? '▶ রান' : '▶ Run';
+        runBtn.onclick = () => runAdminMacroCloud(macro);
+        const delBtn = document.createElement('button');
+        delBtn.type = 'button';
+        delBtn.textContent = lang === 'bn' ? 'মুছুন' : 'Delete';
+        delBtn.onclick = () => deleteAdminMacroCloud(macro.id);
+        actions.appendChild(runBtn);
+        actions.appendChild(delBtn);
+        row.appendChild(info);
+        row.appendChild(actions);
+        listEl.appendChild(row);
+      });
+    }
+
+    async function loadAdminMacrosCloud(showToastMsg = false) {
+      try {
+        const res = await fetch('/api/control?action=macros', { credentials: 'include' });
+        if (!res.ok) return;
+        const data = await res.json();
+        if (Array.isArray(data.macros)) {
+          adminMacrosLoadedFromApi = true;
+          renderAdminMacrosCloud(data.macros);
+          if (showToastMsg && typeof showToast === 'function') {
+            showToast(lang === 'bn' ? `${data.macros.length}টি ম্যাক্রো সিঙ্ক হয়েছে` : `Synced ${data.macros.length} macro(s)`);
+          }
+        }
+      } catch (_e) {}
+    }
+
+    async function saveAdminMacroCloud() {
+      const nameEl = document.getElementById('macroNameInput');
+      const cmdsEl = document.getElementById('macroCmdsInput');
+      const name = String(nameEl?.value || '').trim();
+      const cmds = String(cmdsEl?.value || '')
+        .split(/[\n,]+/)
+        .map((c) => c.trim())
+        .filter(Boolean)
+        .slice(0, 6);
+      if (!name || !cmds.length) {
+        if (typeof showToast === 'function') {
+          showToast(lang === 'bn' ? 'নাম এবং কমপক্ষে ১টি কমান্ড লিখুন' : 'Enter a macro name and at least 1 command', true);
+        }
+        return;
+      }
+      try {
+        const res = await fetch('/api/control?action=macros', {
+          method: 'POST',
+          credentials: 'include',
+          headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'DroidLink' },
+          body: JSON.stringify({ mode: 'save', macro: { name, commands: cmds, updatedAt: Date.now() }, deviceId: selectedDeviceId || undefined })
+        });
+        const data = await res.json();
+        if (res.ok && Array.isArray(data.macros)) {
+          adminMacrosLoadedFromApi = true;
+          renderAdminMacrosCloud(data.macros);
+          if (nameEl) nameEl.value = '';
+          if (cmdsEl) cmdsEl.value = '';
+          if (typeof showToast === 'function') {
+            showToast(lang === 'bn' ? `ম্যাক্রো '${name}' সেভ ও সিঙ্ক হয়েছে` : `Macro '${name}' saved & synced`);
+          }
+        }
+      } catch (_e) {}
+    }
+
+    async function deleteAdminMacroCloud(id) {
+      if (!id) return;
+      try {
+        const res = await fetch('/api/control?action=macros', {
+          method: 'POST',
+          credentials: 'include',
+          headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'DroidLink' },
+          body: JSON.stringify({ mode: 'delete', id, deviceId: selectedDeviceId || undefined })
+        });
+        const data = await res.json();
+        if (res.ok && Array.isArray(data.macros)) {
+          adminMacrosLoadedFromApi = true;
+          renderAdminMacrosCloud(data.macros);
+          if (typeof showToast === 'function') {
+            showToast(lang === 'bn' ? 'ম্যাক্রো মুছে ফেলা হয়েছে' : 'Macro deleted');
+          }
+        }
+      } catch (_e) {}
+    }
+
+    async function dispatchAdminMacroCloud(macro) {
+      const pre = document.getElementById('adminCmdOutputPre');
+      const echo = document.getElementById('adminCmdEchoLine');
+      const pill = document.getElementById('adminCmdStatusPill');
+      if (echo) echo.textContent = `$ macro:${macro.name}`;
+      if (pill) {
+        pill.textContent = 'QUEUED';
+        pill.className = 'pill warn';
+      }
+      if (pre) {
+        pre.textContent = lang === 'bn'
+          ? `ম্যাক্রো '${macro.name}' ফোনে পাঠানো হয়েছে — উত্তরের অপেক্ষা...`
+          : `Macro '${macro.name}' queued — waiting for device response...`;
+      }
+      await sendCloudCommand({ type: 'admin_run_macro', name: macro.name, commands: macro.commands }, true);
+    }
+
+    function runAdminMacroCloud(macro) {
+      const cmds = Array.isArray(macro?.commands) ? macro.commands : [];
+      if (!cmds.length) return;
+      if (cmds.some((c) => isSensitiveAdminCmdText(c))) {
+        const desc = lang === 'bn'
+          ? `'${macro.name}' ম্যাক্রোতে সংবেদনশীল কমান্ড রয়েছে:\n${cmds.join(' -> ')}\nএখনই চালাবেন?`
+          : `'${macro.name}' contains sensitive commands:\n${cmds.join(' -> ')}\nRun this macro now?`;
+        openCustomConfirmModal(desc, `admin_run_macro • ${macro.name}`, () => dispatchAdminMacroCloud(macro));
+      } else {
+        dispatchAdminMacroCloud(macro);
+      }
+    }
+
+    document.addEventListener('DOMContentLoaded', () => {
+      initGoogleSignInButton();
+      setTimeout(() => {
+        loadAdminMacrosCloud(false);
+        loadMacroSchedulesCloud(false);
+      }, 900);
+    });
+
+    let adminSchedulesLoadedFromApi = false;
+    let cachedMacroSchedules = [];
+
+    function toggleSchModeInputsCloud() {
+      const mode = document.getElementById('schModeSelect')?.value || 'daily';
+      const timeEl = document.getElementById('schDailyTimeInput');
+      const intEl = document.getElementById('schIntervalSelect');
+      if (timeEl) timeEl.style.display = mode === 'daily' ? '' : 'none';
+      if (intEl) intEl.style.display = mode === 'interval' ? '' : 'none';
+    }
+
+    function formatScheduleRuleLabel(sch) {
+      if (sch.mode === 'interval') {
+        const mins = Number(sch.intervalMinutes || 60);
+        if (mins >= 60 && mins % 60 === 0) {
+          const hrs = mins / 60;
+          return lang === 'bn' ? `প্রতি ${hrs} ঘন্টা পর` : `Every ${hrs}h`;
+        }
+        return lang === 'bn' ? `প্রতি ${mins} মিনিট পর` : `Every ${mins}m`;
+      }
+      return lang === 'bn' ? `প্রতিদিন ${sch.dailyTime || '09:00'}` : `Daily at ${sch.dailyTime || '09:00'}`;
+    }
+
+    function renderMacroSchedulesCloud(schedules) {
+      const listEl = document.getElementById('adminSchedulesList');
+      const badge = document.getElementById('adminSchedulesCountBadge');
+      if (Array.isArray(schedules)) cachedMacroSchedules = schedules;
+      const items = cachedMacroSchedules;
+      const activeCount = items.filter((s) => s.enabled !== false).length;
+      if (badge) {
+        badge.textContent = lang === 'bn' ? `${activeCount} চালু` : `${activeCount} ACTIVE`;
+        badge.className = activeCount > 0 ? 'pill ok' : 'pill';
+      }
+      if (!listEl) return;
+      listEl.textContent = '';
+      if (!items.length) {
+        const empty = document.createElement('div');
+        empty.className = 'card-sub';
+        empty.textContent = lang === 'bn'
+          ? 'কোনো শিডিউল সেভ করা নেই। প্রতিদিন বা বিরতিতে ম্যাক্রো চালাতে উপরে থেকে যোগ করুন।'
+          : 'No scheduled macros yet. Pick a macro and time or interval above.';
+        listEl.appendChild(empty);
+        return;
+      }
+      items.forEach((sch) => {
+        const row = document.createElement('div');
+        row.style.cssText = 'display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap; padding:10px 12px; border-radius:12px; border:1px solid var(--border); background:rgba(15,23,42,0.45);';
+        const info = document.createElement('div');
+        info.style.cssText = 'display:flex; flex-direction:column; gap:4px; flex:1; min-width:180px;';
+        const titleRow = document.createElement('div');
+        titleRow.style.cssText = 'display:flex; align-items:center; gap:6px; flex-wrap:wrap;';
+        const title = document.createElement('strong');
+        title.textContent = String(sch.macroName || 'Macro');
+        titleRow.appendChild(title);
+        const rulePill = document.createElement('span');
+        rulePill.className = 'pill cyan';
+        rulePill.style.fontFamily = 'monospace';
+        rulePill.style.fontSize = '0.75rem';
+        rulePill.textContent = formatScheduleRuleLabel(sch);
+        titleRow.appendChild(rulePill);
+        info.appendChild(titleRow);
+
+        const lastEl = document.createElement('div');
+        lastEl.className = 'card-sub';
+        lastEl.style.fontSize = '0.76rem';
+        if (Number(sch.lastRunAt) > 0) {
+          const ts = new Date(Number(sch.lastRunAt)).toLocaleString();
+          const st = String(sch.lastRunStatus || 'RUN');
+          lastEl.textContent = lang === 'bn' ? `শেষ: ${ts} (${st})` : `Last: ${ts} (${st})`;
+        } else {
+          lastEl.textContent = lang === 'bn' ? 'এখনও চলেনি' : 'Not run yet';
+        }
+        info.appendChild(lastEl);
+
+        const actions = document.createElement('div');
+        actions.style.cssText = 'display:flex; gap:6px; align-items:center;';
+        const toggleBtn = document.createElement('button');
+        toggleBtn.type = 'button';
+        toggleBtn.className = sch.enabled !== false ? 'cyan-btn' : '';
+        toggleBtn.textContent = sch.enabled !== false
+          ? (lang === 'bn' ? 'চালু' : 'Enabled')
+          : (lang === 'bn' ? 'বন্ধ' : 'Paused');
+        toggleBtn.onclick = () => toggleMacroScheduleCloud(sch.id, sch.enabled === false);
+        const delBtn = document.createElement('button');
+        delBtn.type = 'button';
+        delBtn.textContent = lang === 'bn' ? 'মুছুন' : 'Delete';
+        delBtn.onclick = () => deleteMacroScheduleCloud(sch.id);
+        actions.appendChild(toggleBtn);
+        actions.appendChild(delBtn);
+
+        row.appendChild(info);
+        row.appendChild(actions);
+        listEl.appendChild(row);
+      });
+    }
+
+    async function loadMacroSchedulesCloud(showToastMsg = false) {
+      try {
+        const res = await fetch('/api/control?action=schedules', { credentials: 'include' });
+        if (!res.ok) return;
+        const data = await res.json();
+        if (Array.isArray(data.schedules)) {
+          adminSchedulesLoadedFromApi = true;
+          renderMacroSchedulesCloud(data.schedules);
+          if (showToastMsg && typeof showToast === 'function') {
+            showToast(lang === 'bn' ? `${data.schedules.length}টি শিডিউল সিঙ্ক হয়েছে` : `Synced ${data.schedules.length} schedule(s)`);
+          }
+        }
+      } catch (_e) {}
+    }
+
+    async function saveMacroScheduleCloud() {
+      const sel = document.getElementById('schMacroSelect');
+      const mode = document.getElementById('schModeSelect')?.value || 'daily';
+      const dailyTime = String(document.getElementById('schDailyTimeInput')?.value || '09:00').trim();
+      const intervalMinutes = Number(document.getElementById('schIntervalSelect')?.value || 60);
+      const macroId = String(sel?.value || '').trim();
+      const macroName = String(sel?.options?.[sel.selectedIndex]?.text || 'Macro').trim();
+      if (!macroId) {
+        if (typeof showToast === 'function') {
+          showToast(lang === 'bn' ? 'আগে একটি ম্যাক্রো নির্বাচন করুন' : 'Select a macro first', true);
+        }
+        return;
+      }
+      try {
+        const res = await fetch('/api/control?action=schedules', {
+          method: 'POST',
+          credentials: 'include',
+          headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'DroidLink' },
+          body: JSON.stringify({
+            mode: 'save',
+            deviceId: selectedDeviceId || undefined,
+            schedule: { macroId, macroName, mode, dailyTime, intervalMinutes, enabled: true, updatedAt: Date.now() }
+          })
+        });
+        const data = await res.json();
+        if (res.ok && Array.isArray(data.schedules)) {
+          adminSchedulesLoadedFromApi = true;
+          renderMacroSchedulesCloud(data.schedules);
+          if (typeof showToast === 'function') {
+            showToast(lang === 'bn' ? `'${macroName}' এর শিডিউল সেভ ও সিঙ্ক হয়েছে` : `Schedule saved & synced for '${macroName}'`);
+          }
+        }
+      } catch (_e) {}
+    }
+
+    async function toggleMacroScheduleCloud(id, enabled) {
+      if (!id) return;
+      try {
+        const res = await fetch('/api/control?action=schedules', {
+          method: 'POST',
+          credentials: 'include',
+          headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'DroidLink' },
+          body: JSON.stringify({ mode: 'toggle', id, enabled, deviceId: selectedDeviceId || undefined })
+        });
+        const data = await res.json();
+        if (res.ok && Array.isArray(data.schedules)) {
+          adminSchedulesLoadedFromApi = true;
+          renderMacroSchedulesCloud(data.schedules);
+        }
+      } catch (_e) {}
+    }
+
+    async function deleteMacroScheduleCloud(id) {
+      if (!id) return;
+      try {
+        const res = await fetch('/api/control?action=schedules', {
+          method: 'POST',
+          credentials: 'include',
+          headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'DroidLink' },
+          body: JSON.stringify({ mode: 'delete', id, deviceId: selectedDeviceId || undefined })
+        });
+        const data = await res.json();
+        if (res.ok && Array.isArray(data.schedules)) {
+          adminSchedulesLoadedFromApi = true;
+          renderMacroSchedulesCloud(data.schedules);
+          if (typeof showToast === 'function') {
+            showToast(lang === 'bn' ? 'শিডিউল মুছে ফেলা হয়েছে' : 'Schedule deleted');
+          }
+        }
+      } catch (_e) {}
     }
 
     function escapeCsvField(val) {
@@ -7704,6 +8731,7 @@
         }
       }
 
+      updateRecAnalyticsStrip(filtered);
       updateRecOverviewMap(filtered);
 
       const container = document.getElementById('recList');

@@ -711,6 +711,170 @@ class DroidLinkViewModel(application: Application) : AndroidViewModel(applicatio
         ServiceStateBus.clearAdminAudits()
     }
 
+    fun runAdminCommand(rawCommand: String, onComplete: () -> Unit = {}) {
+        viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            try {
+                com.example.service.AdminCommandRunner.execute(
+                    context = app,
+                    rawCommand = rawCommand,
+                    origin = "MobileAdmin",
+                    onSyncNow = { syncAllPending() },
+                    onRestartHost = { restartWebPortalHost() },
+                    onSirenControl = { start ->
+                        if (start) startAntiTheftSiren() else stopAntiTheftSiren()
+                    }
+                )
+            } finally {
+                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                    onComplete()
+                }
+            }
+        }
+    }
+
+    fun clearAdminCommandHistory() {
+        ServiceStateBus.clearAdminCmdHistory()
+    }
+
+    fun runAdminMacro(macro: com.example.service.AdminMacro, onComplete: () -> Unit = {}) {
+        viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            try {
+                com.example.service.AdminCommandRunner.runSequence(
+                    context = app,
+                    name = macro.name,
+                    commands = macro.commands,
+                    origin = "MobileAdmin",
+                    onSyncNow = { syncAllPending() },
+                    onRestartHost = { restartWebPortalHost() },
+                    onSirenControl = { start ->
+                        if (start) startAntiTheftSiren() else stopAntiTheftSiren()
+                    }
+                )
+            } finally {
+                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                    onComplete()
+                }
+            }
+        }
+    }
+
+    fun saveAdminMacro(name: String, commands: List<String>) {
+        val cleaned = com.example.service.AdminMacroStore.sanitizeMacro(
+            id = null,
+            name = name,
+            commands = commands
+        ) ?: return
+        viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            val current = com.example.service.AdminMacroStore.parseFromJson(repo.getSettings().adminMacrosJson)
+            val next = com.example.service.AdminMacroStore.upsert(current, cleaned)
+            repo.saveAdminMacrosJson(com.example.service.AdminMacroStore.toJsonString(next))
+            com.example.data.remote.VercelRelayClient.requestMacrosPush()
+            showMessage(
+                if (settings.value.useBengaliUi) {
+                    "ম্যাক্রো '${cleaned.name}' সেভ ও ক্লাউড সিঙ্ক শুরু হয়েছে"
+                } else {
+                    "Macro '${cleaned.name}' saved & queued for cloud sync"
+                }
+            )
+        }
+    }
+
+    fun deleteAdminMacro(id: String) {
+        viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            val current = com.example.service.AdminMacroStore.parseFromJson(repo.getSettings().adminMacrosJson)
+            val next = com.example.service.AdminMacroStore.remove(current, id)
+            repo.saveAdminMacrosJson(com.example.service.AdminMacroStore.toJsonString(next))
+            com.example.data.remote.VercelRelayClient.requestMacrosPush()
+            showMessage(
+                if (settings.value.useBengaliUi) {
+                    "ম্যাক্রো মুছে ফেলা হয়েছে ও ক্লাউডে সিঙ্ক হচ্ছে"
+                } else {
+                    "Macro deleted & syncing with cloud"
+                }
+            )
+        }
+    }
+
+    fun syncAdminMacrosNow() {
+        com.example.data.remote.VercelRelayClient.requestMacrosPush()
+        showMessage(
+            if (settings.value.useBengaliUi) {
+                "অ্যাডমিন ম্যাক্রো ক্লাউডের সাথে সিঙ্ক হচ্ছে..."
+            } else {
+                "Syncing admin macros with cloud..."
+            }
+        )
+    }
+
+    fun saveMacroSchedule(
+        macro: com.example.service.AdminMacro,
+        mode: String,
+        dailyTime: String,
+        intervalMinutes: Int
+    ) {
+        val nowMs = System.currentTimeMillis()
+        val cleaned = com.example.service.MacroScheduleStore.sanitizeSchedule(
+            id = null,
+            macroId = macro.id,
+            macroName = macro.name,
+            mode = mode,
+            dailyTime = dailyTime,
+            intervalMinutes = intervalMinutes,
+            enabled = true,
+            lastRunAt = if (mode == "interval") nowMs else 0L,
+            updatedAt = nowMs
+        ) ?: return
+        viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            val current = com.example.service.MacroScheduleStore.parseFromJson(repo.getSettings().macroSchedulesJson)
+            val next = com.example.service.MacroScheduleStore.upsert(current, cleaned)
+            repo.saveMacroSchedulesJson(com.example.service.MacroScheduleStore.toJsonString(next))
+            com.example.data.remote.VercelRelayClient.requestSchedulesPush()
+            showMessage(
+                if (settings.value.useBengaliUi) {
+                    "'${macro.name}' এর শিডিউল সেভ ও ক্লাউড সিঙ্ক শুরু হয়েছে"
+                } else {
+                    "Schedule for '${macro.name}' saved & syncing"
+                }
+            )
+        }
+    }
+
+    fun toggleMacroSchedule(id: String, enabled: Boolean) {
+        viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            val current = com.example.service.MacroScheduleStore.parseFromJson(repo.getSettings().macroSchedulesJson)
+            val next = com.example.service.MacroScheduleStore.toggleEnabled(current, id, enabled)
+            repo.saveMacroSchedulesJson(com.example.service.MacroScheduleStore.toJsonString(next))
+            com.example.data.remote.VercelRelayClient.requestSchedulesPush()
+        }
+    }
+
+    fun deleteMacroSchedule(id: String) {
+        viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            val current = com.example.service.MacroScheduleStore.parseFromJson(repo.getSettings().macroSchedulesJson)
+            val next = com.example.service.MacroScheduleStore.remove(current, id)
+            repo.saveMacroSchedulesJson(com.example.service.MacroScheduleStore.toJsonString(next))
+            com.example.data.remote.VercelRelayClient.requestSchedulesPush()
+            showMessage(
+                if (settings.value.useBengaliUi) {
+                    "শিডিউল মুছে ফেলা হয়েছে ও ক্লাউডে সিঙ্ক হচ্ছে"
+                } else {
+                    "Schedule deleted & syncing with cloud"
+                }
+            )
+        }
+    }
+
+    fun syncMacroSchedulesNow() {
+        com.example.data.remote.VercelRelayClient.requestSchedulesPush()
+        showMessage(
+            if (settings.value.useBengaliUi) {
+                "ম্যাক্রো শিডিউল ক্লাউডের সাথে সিঙ্ক হচ্ছে..."
+            } else {
+                "Syncing macro schedules with cloud..."
+            }
+        )
+    }
+
     fun detectDeviceImei(): String {
         val imei = DroidLinkDeviceAdminReceiver.readDeviceImeiIfPermitted(app)
         if (imei.isBlank()) {
@@ -1401,6 +1565,12 @@ class DroidLinkViewModel(application: Application) : AndroidViewModel(applicatio
                     matchingSims = matched
                 )
             }
+        }
+    }
+
+    fun setActiveAppPartition(partition: String) {
+        viewModelScope.launch(Dispatchers.IO + vmExceptionHandler) {
+            repo.setActiveAppPartition(partition)
         }
     }
 

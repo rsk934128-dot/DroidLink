@@ -74,7 +74,18 @@ data class AppSettings(
     val customTurnUrls: String = "",
     val customTurnUsername: String = "",
     val customTurnCredential: String = "",
-    val forceTurnRelay: Boolean = false
+    val forceTurnRelay: Boolean = false,
+    val adminMacrosJson: String = "",
+    val macroSchedulesJson: String = "",
+    val activeAppPartition: String = "HOST",
+    val controllerVercelUrl: String = "",
+    val controllerLastEmail: String = "",
+    val controllerDataSaverEnabled: Boolean = false,
+    val controllerLockEnabled: Boolean = false,
+    val controllerPinHash: String = "",
+    val controllerPinSalt: String = "",
+    val controllerBiometricEnabled: Boolean = false,
+    val controllerAutoLockOnBg: Boolean = true
 )
 
 class SettingsPreferences(private val context: Context) {
@@ -126,6 +137,17 @@ class SettingsPreferences(private val context: Context) {
         val CUSTOM_TURN_USERNAME = stringPreferencesKey("custom_turn_username")
         val CUSTOM_TURN_CREDENTIAL = stringPreferencesKey("custom_turn_credential")
         val FORCE_TURN_RELAY = booleanPreferencesKey("force_turn_relay")
+        val ADMIN_MACROS_JSON = stringPreferencesKey("admin_macros_json")
+        val MACRO_SCHEDULES_JSON = stringPreferencesKey("macro_schedules_json")
+        val ACTIVE_APP_PARTITION = stringPreferencesKey("active_app_partition")
+        val CONTROLLER_VERCEL_URL = stringPreferencesKey("controller_vercel_url")
+        val CONTROLLER_LAST_EMAIL = stringPreferencesKey("controller_last_email")
+        val CONTROLLER_DATA_SAVER_ENABLED = booleanPreferencesKey("controller_data_saver_enabled")
+        val CONTROLLER_LOCK_ENABLED = booleanPreferencesKey("controller_lock_enabled")
+        val CONTROLLER_PIN_HASH = stringPreferencesKey("controller_pin_hash")
+        val CONTROLLER_PIN_SALT = stringPreferencesKey("controller_pin_salt")
+        val CONTROLLER_BIOMETRIC_ENABLED = booleanPreferencesKey("controller_biometric_enabled")
+        val CONTROLLER_AUTO_LOCK_ON_BG = booleanPreferencesKey("controller_auto_lock_on_bg")
     }
 
     private fun defaultDeviceName(): String =
@@ -199,7 +221,18 @@ class SettingsPreferences(private val context: Context) {
             customTurnUrls = prefs[Keys.CUSTOM_TURN_URLS] ?: "",
             customTurnUsername = prefs[Keys.CUSTOM_TURN_USERNAME] ?: "",
             customTurnCredential = prefs[Keys.CUSTOM_TURN_CREDENTIAL] ?: "",
-            forceTurnRelay = prefs[Keys.FORCE_TURN_RELAY] ?: false
+            forceTurnRelay = prefs[Keys.FORCE_TURN_RELAY] ?: false,
+            adminMacrosJson = prefs[Keys.ADMIN_MACROS_JSON] ?: "",
+            macroSchedulesJson = prefs[Keys.MACRO_SCHEDULES_JSON] ?: "",
+            activeAppPartition = if (prefs[Keys.ACTIVE_APP_PARTITION] == "CONTROLLER") "CONTROLLER" else "HOST",
+            controllerVercelUrl = prefs[Keys.CONTROLLER_VERCEL_URL] ?: "",
+            controllerLastEmail = prefs[Keys.CONTROLLER_LAST_EMAIL] ?: "",
+            controllerDataSaverEnabled = prefs[Keys.CONTROLLER_DATA_SAVER_ENABLED] ?: false,
+            controllerLockEnabled = prefs[Keys.CONTROLLER_LOCK_ENABLED] ?: false,
+            controllerPinHash = prefs[Keys.CONTROLLER_PIN_HASH] ?: "",
+            controllerPinSalt = prefs[Keys.CONTROLLER_PIN_SALT] ?: "",
+            controllerBiometricEnabled = prefs[Keys.CONTROLLER_BIOMETRIC_ENABLED] ?: false,
+            controllerAutoLockOnBg = prefs[Keys.CONTROLLER_AUTO_LOCK_ON_BG] ?: true
         )
     }
 
@@ -430,6 +463,54 @@ class SettingsPreferences(private val context: Context) {
             prefs[Keys.CUSTOM_TURN_USERNAME] = username.trim().take(256)
             prefs[Keys.CUSTOM_TURN_CREDENTIAL] = credential.trim().take(512)
             prefs[Keys.FORCE_TURN_RELAY] = forceRelay
+        }
+    }
+
+    suspend fun saveAdminMacrosJson(json: String) {
+        context.dataStore.edit { prefs ->
+            prefs[Keys.ADMIN_MACROS_JSON] = json.take(16_000)
+        }
+    }
+
+    suspend fun saveMacroSchedulesJson(json: String) {
+        context.dataStore.edit { prefs ->
+            prefs[Keys.MACRO_SCHEDULES_JSON] = json.take(16_000)
+        }
+    }
+
+    suspend fun setActiveAppPartition(partition: String) {
+        val clean = if (partition.equals("CONTROLLER", ignoreCase = true)) "CONTROLLER" else "HOST"
+        context.dataStore.edit { prefs ->
+            prefs[Keys.ACTIVE_APP_PARTITION] = clean
+        }
+    }
+
+    suspend fun saveControllerDefaults(vercelUrl: String, email: String) {
+        context.dataStore.edit { prefs ->
+            if (vercelUrl.isNotBlank()) prefs[Keys.CONTROLLER_VERCEL_URL] = vercelUrl.trim().trimEnd('/')
+            if (email.isNotBlank()) prefs[Keys.CONTROLLER_LAST_EMAIL] = email.trim().lowercase()
+        }
+    }
+
+    suspend fun setControllerDataSaverEnabled(enabled: Boolean) {
+        context.dataStore.edit { prefs ->
+            prefs[Keys.CONTROLLER_DATA_SAVER_ENABLED] = enabled
+        }
+    }
+
+    suspend fun saveControllerLockConfig(
+        enabled: Boolean? = null,
+        pinSalt: String? = null,
+        pinHash: String? = null,
+        biometricEnabled: Boolean? = null,
+        autoLockOnBg: Boolean? = null
+    ) {
+        context.dataStore.edit { prefs ->
+            if (enabled != null) prefs[Keys.CONTROLLER_LOCK_ENABLED] = enabled
+            if (pinSalt != null) prefs[Keys.CONTROLLER_PIN_SALT] = pinSalt.trim()
+            if (pinHash != null) prefs[Keys.CONTROLLER_PIN_HASH] = pinHash.trim()
+            if (biometricEnabled != null) prefs[Keys.CONTROLLER_BIOMETRIC_ENABLED] = biometricEnabled
+            if (autoLockOnBg != null) prefs[Keys.CONTROLLER_AUTO_LOCK_ON_BG] = autoLockOnBg
         }
     }
 }

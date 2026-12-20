@@ -20,7 +20,36 @@ function resolveRoute(req) {
   return match ? match[1].toLowerCase() : 'health';
 }
 
+function mergeQueryParams(req) {
+  const merged = { ...(req.query || {}) };
+  const rawRoute = Array.isArray(merged.route) ? merged.route[0] : merged.route;
+  if (typeof rawRoute === 'string' && rawRoute.includes('?')) {
+    const embeddedQs = rawRoute.slice(rawRoute.indexOf('?') + 1);
+    const sp = new URLSearchParams(embeddedQs);
+    for (const [k, v] of sp.entries()) {
+      if (merged[k] === undefined || merged[k] === '') {
+        merged[k] = v;
+      }
+    }
+  }
+  const rawUrl = String(req.url || '');
+  if (rawUrl.includes('?')) {
+    try {
+      const parsed = new URL(rawUrl, 'http://localhost');
+      for (const [k, v] of parsed.searchParams.entries()) {
+        if (merged[k] === undefined || merged[k] === '') {
+          merged[k] = v;
+        }
+      }
+    } catch {
+      // Ignore malformed URLs
+    }
+  }
+  req.query = merged;
+}
+
 module.exports = async function handler(req, res) {
+  mergeQueryParams(req);
   const route = resolveRoute(req);
   const fn = routes[route];
   if (!fn) {

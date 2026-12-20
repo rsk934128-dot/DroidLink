@@ -128,6 +128,24 @@ class DroidLinkRepository(
     suspend fun updateCloudAccountProof(proof: String) = prefs.setCloudAccountProof(proof)
     suspend fun clearLoggedInAccount() = prefs.clearLoggedInAccount()
     suspend fun updateAdminLockPin(pin: String) = prefs.setAdminLockPin(pin)
+    suspend fun setActiveAppPartition(partition: String) = prefs.setActiveAppPartition(partition)
+    suspend fun saveControllerDefaults(vercelUrl: String, email: String) =
+        prefs.saveControllerDefaults(vercelUrl, email)
+    suspend fun setControllerDataSaverEnabled(enabled: Boolean) =
+        prefs.setControllerDataSaverEnabled(enabled)
+    suspend fun saveControllerLockConfig(
+        enabled: Boolean? = null,
+        pinSalt: String? = null,
+        pinHash: String? = null,
+        biometricEnabled: Boolean? = null,
+        autoLockOnBg: Boolean? = null
+    ) = prefs.saveControllerLockConfig(
+        enabled = enabled,
+        pinSalt = pinSalt,
+        pinHash = pinHash,
+        biometricEnabled = biometricEnabled,
+        autoLockOnBg = autoLockOnBg
+    )
 
     suspend fun saveEmiConfig(
         enabled: Boolean,
@@ -182,6 +200,12 @@ class DroidLinkRepository(
 
     suspend fun setEcoBatteryOptimizationEnabled(enabled: Boolean) =
         prefs.setEcoBatteryOptimizationEnabled(enabled)
+
+    suspend fun saveAdminMacrosJson(json: String) =
+        prefs.saveAdminMacrosJson(json)
+
+    suspend fun saveMacroSchedulesJson(json: String) =
+        prefs.saveMacroSchedulesJson(json)
 
     suspend fun setRemoteControlEnabled(enabled: Boolean) =
         prefs.setRemoteControlEnabled(enabled)

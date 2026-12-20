@@ -106,6 +106,16 @@ fun AdminScreen(
     onClearSimAlerts: () -> Unit,
     onStartSiren: () -> Unit,
     onStopSiren: () -> Unit,
+    onRunAdminCommand: (String, (Unit) -> Unit) -> Unit = { _, done -> done(Unit) },
+    onClearAdminCmdHistory: () -> Unit = {},
+    onRunAdminMacro: (com.example.service.AdminMacro, (Unit) -> Unit) -> Unit = { _, done -> done(Unit) },
+    onSaveAdminMacro: (String, List<String>) -> Unit = { _, _ -> },
+    onDeleteAdminMacro: (String) -> Unit = {},
+    onSyncAdminMacros: () -> Unit = {},
+    onSaveMacroSchedule: (com.example.service.AdminMacro, String, String, Int) -> Unit = { _, _, _, _ -> },
+    onToggleMacroSchedule: (String, Boolean) -> Unit = { _, _ -> },
+    onDeleteMacroSchedule: (String) -> Unit = {},
+    onSyncMacroSchedules: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -133,6 +143,7 @@ fun AdminScreen(
         )
     }
     var showEnterpriseQr by remember { mutableStateOf(false) }
+    var isRunningAdminCmd by remember { mutableStateOf(false) }
 
     val provisionCmd = remember(context) {
         DroidLinkDeviceAdminReceiver.enterpriseProvisionCommand(context)
@@ -241,6 +252,67 @@ fun AdminScreen(
             contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
+            // Card 0: Interactive Admin Command Console
+            item {
+                AdminCommandConsoleCard(
+                    useBengali = settings.useBengaliUi,
+                    shizukuActive = liveState.shizukuRunning && liveState.shizukuGranted && liveState.shizukuServiceBound,
+                    lastResult = liveState.lastAdminCmdResult,
+                    history = liveState.adminCmdHistory,
+                    isRunning = isRunningAdminCmd,
+                    onRunCommand = { cmd ->
+                        isRunningAdminCmd = true
+                        onRunAdminCommand(cmd) {
+                            isRunningAdminCmd = false
+                        }
+                    },
+                    onClearHistory = onClearAdminCmdHistory,
+                    onCopiedMessage = onCopiedMessage
+                )
+            }
+
+            // Card 0.5: Synced Admin Command Macros
+            item {
+                val parsedMacros = remember(settings.adminMacrosJson) {
+                    com.example.service.AdminMacroStore.parseFromJson(settings.adminMacrosJson)
+                }
+                AdminMacrosCard(
+                    useBengali = settings.useBengaliUi,
+                    macros = parsedMacros,
+                    isCloudConnected = liveState.vercelConnected,
+                    isRunning = isRunningAdminCmd,
+                    onRunMacro = { macro ->
+                        isRunningAdminCmd = true
+                        onRunAdminMacro(macro) {
+                            isRunningAdminCmd = false
+                        }
+                    },
+                    onSaveMacro = onSaveAdminMacro,
+                    onDeleteMacro = onDeleteAdminMacro,
+                    onSyncMacros = onSyncAdminMacros
+                )
+            }
+
+            // Card 0.6: Scheduled Macros (Daily / Interval)
+            item {
+                val parsedMacros = remember(settings.adminMacrosJson) {
+                    com.example.service.AdminMacroStore.parseFromJson(settings.adminMacrosJson)
+                }
+                val parsedSchedules = remember(settings.macroSchedulesJson) {
+                    com.example.service.MacroScheduleStore.parseFromJson(settings.macroSchedulesJson)
+                }
+                AdminMacroSchedulesCard(
+                    useBengali = settings.useBengaliUi,
+                    macros = parsedMacros,
+                    schedules = parsedSchedules,
+                    isCloudConnected = liveState.vercelConnected,
+                    onSaveSchedule = onSaveMacroSchedule,
+                    onToggleSchedule = onToggleMacroSchedule,
+                    onDeleteSchedule = onDeleteMacroSchedule,
+                    onSyncSchedules = onSyncMacroSchedules
+                )
+            }
+
             // Card 1: Device Admin & Uninstall Guard
             item {
                 ConsoleCard(

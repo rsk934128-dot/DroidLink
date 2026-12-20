@@ -14,4 +14,5 @@ interface IShizukuShellService {
     boolean setScreenBrightness(int level);
     boolean launchApp(String packageName);
     byte[] captureScreenshotPng();
+    String runSafeDiagnostic(String commandKey, String argument);
 }

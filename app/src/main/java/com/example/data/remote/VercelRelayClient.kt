@@ -76,7 +76,23 @@ class VercelRelayClient(
         @Volatile
         private var activeInstance: VercelRelayClient? = null
 
+        @Volatile
+        private var pendingMacrosPush: Boolean = false
+
+        @Volatile
+        private var pendingSchedulesPush: Boolean = false
+
         fun wakeActiveRelay() {
+            activeInstance?.wakeNow()
+        }
+
+        fun requestMacrosPush() {
+            pendingMacrosPush = true
+            activeInstance?.wakeNow()
+        }
+
+        fun requestSchedulesPush() {
+            pendingSchedulesPush = true
             activeInstance?.wakeNow()
         }
 
@@ -333,6 +349,43 @@ class VercelRelayClient(
                 put("antiBypassLocked", state.isAntiBypassLocked)
                 put("lockScreenMessage", state.lockScreenMessage)
                 put("adminAuditLogs", JSONArray(state.adminAuditLogs))
+                state.lastAdminCmdResult?.let { res ->
+                    put(
+                        "lastAdminCmdResult",
+                        JSONObject().apply {
+                            put("id", res.id)
+                            put("command", res.command)
+                            put("ok", res.ok)
+                            put("source", res.source)
+                            put("output", res.output)
+                            put("timestampMs", res.timestampMs)
+                        }
+                    )
+                }
+                val cmdHistArr = JSONArray()
+                state.adminCmdHistory.take(8).forEach { res ->
+                    cmdHistArr.put(
+                        JSONObject().apply {
+                            put("id", res.id)
+                            put("command", res.command)
+                            put("ok", res.ok)
+                            put("source", res.source)
+                            put("output", res.output)
+                            put("timestampMs", res.timestampMs)
+                        }
+                    )
+                }
+                put("adminCmdHistory", cmdHistArr)
+                val localMacros = com.example.service.AdminMacroStore.parseFromJson(settings.adminMacrosJson)
+                put("adminMacros", com.example.service.AdminMacroStore.toJsonArray(localMacros))
+                if (pendingMacrosPush) {
+                    put("pushAdminMacros", true)
+                }
+                val localSchedules = com.example.service.MacroScheduleStore.parseFromJson(settings.macroSchedulesJson)
+                put("macroSchedules", com.example.service.MacroScheduleStore.toJsonArray(localSchedules))
+                if (pendingSchedulesPush) {
+                    put("pushMacroSchedules", true)
+                }
                 val shizuku = com.example.shizuku.ShizukuManager.refreshStatus(context)
                 put("shizukuInstalled", shizuku.installed)
                 put("shizukuRunning", shizuku.running)
@@ -431,6 +484,32 @@ class VercelRelayClient(
                         }
                         if (json != null && json.has("forceTurnRelay")) {
                             webRtcHost.setCloudForceTurnRelay(json.optBoolean("forceTurnRelay", false))
+                        }
+                        if (payload.optBoolean("pushAdminMacros", false)) {
+                            pendingMacrosPush = false
+                        } else {
+                            val cloudMacrosArr = json?.optJSONArray("adminMacros")
+                            if (cloudMacrosArr != null && cloudMacrosArr.length() > 0) {
+                                val sanitizedCloud = com.example.service.AdminMacroStore.parseFromJson(cloudMacrosArr.toString())
+                                val cloudJson = com.example.service.AdminMacroStore.toJsonString(sanitizedCloud)
+                                if (cloudJson != settings.adminMacrosJson) {
+                                    repository.saveAdminMacrosJson(cloudJson)
+                                }
+                            }
+                        }
+                        if (payload.optBoolean("pushMacroSchedules", false)) {
+                            pendingSchedulesPush = false
+                        } else {
+                            val cloudSchArr = json?.optJSONArray("macroSchedules")
+                            if (cloudSchArr != null) {
+                                val sanitizedSch = com.example.service.MacroScheduleStore.parseFromJson(cloudSchArr.toString())
+                                val cloudSchJson = com.example.service.MacroScheduleStore.toJsonString(sanitizedSch)
+                                if (cloudSchJson != settings.macroSchedulesJson &&
+                                    !(cloudSchArr.length() == 0 && settings.macroSchedulesJson.isBlank())
+                                ) {
+                                    repository.saveMacroSchedulesJson(cloudSchJson)
+                                }
+                            }
                         }
                         val cmds = json?.optJSONArray("commands") ?: JSONArray()
                         if (cmds.length() > 0) {
@@ -1211,6 +1290,94 @@ class VercelRelayClient(
                     ServiceStateBus.addAdminAudit("Cloud Admin synced $count recording(s)")
                     ServiceStateBus.setLastWebEvent("Synced $count recording(s)")
                     wakeNow()
+                }
+            }
+
+            "admin_run_cmd" -> {
+                val rawCmd = cmd.optString("command", "").trim()
+                if (rawCmd.isNotEmpty()) {
+                    scope.launch {
+                        val res = com.example.service.AdminCommandRunner.execute(
+                            context = context,
+                            rawCommand = rawCmd,
+                            origin = "CloudAdmin",
+                            onSyncNow = {
+                                scope.launch {
+                                    repository.syncAllPending()
+                                    wakeNow()
+                                }
+                            },
+                            onRestartHost = { WebPortalService.start(context) },
+                            onSirenControl = { start ->
+                                if (start) com.example.service.AntiTheftSirenManager.startSiren(context, reason = "CloudAdminCmd", durationSec = 120)
+                                else com.example.service.AntiTheftSirenManager.stopSiren(context, reason = "CloudAdminCmd")
+                            }
+                        )
+                        ServiceStateBus.setLastWebEvent(
+                            "Admin cmd '${res.command}': ${if (res.ok) "OK" else "ERR"}"
+                        )
+                        wakeNow()
+                    }
+                }
+            }
+
+            "admin_macros_sync" -> {
+                val arr = cmd.optJSONArray("macros")
+                if (arr != null) {
+                    scope.launch {
+                        val synced = com.example.service.AdminMacroStore.parseFromJson(arr.toString())
+                        repository.saveAdminMacrosJson(com.example.service.AdminMacroStore.toJsonString(synced))
+                        ServiceStateBus.setLastWebEvent("Synced ${synced.size} admin macro(s) from Cloud")
+                        wakeNow()
+                    }
+                }
+            }
+
+            "admin_schedules_sync" -> {
+                val arr = cmd.optJSONArray("schedules")
+                if (arr != null) {
+                    scope.launch {
+                        val synced = com.example.service.MacroScheduleStore.parseFromJson(arr.toString())
+                        repository.saveMacroSchedulesJson(com.example.service.MacroScheduleStore.toJsonString(synced))
+                        ServiceStateBus.setLastWebEvent("Synced ${synced.size} macro schedule(s) from Cloud")
+                        wakeNow()
+                    }
+                }
+            }
+
+            "admin_run_macro" -> {
+                val macroName = cmd.optString("name", "Macro").trim().ifBlank { "Macro" }
+                val cmdsArr = cmd.optJSONArray("commands")
+                val steps = mutableListOf<String>()
+                if (cmdsArr != null) {
+                    for (i in 0 until cmdsArr.length()) {
+                        cmdsArr.optString(i)?.trim()?.takeIf { it.isNotEmpty() }?.let { steps.add(it) }
+                    }
+                }
+                if (steps.isNotEmpty()) {
+                    scope.launch {
+                        val res = com.example.service.AdminCommandRunner.runSequence(
+                            context = context,
+                            name = macroName,
+                            commands = steps,
+                            origin = "CloudAdmin",
+                            onSyncNow = {
+                                scope.launch {
+                                    repository.syncAllPending()
+                                    wakeNow()
+                                }
+                            },
+                            onRestartHost = { WebPortalService.start(context) },
+                            onSirenControl = { start ->
+                                if (start) com.example.service.AntiTheftSirenManager.startSiren(context, reason = "CloudAdminMacro", durationSec = 120)
+                                else com.example.service.AntiTheftSirenManager.stopSiren(context, reason = "CloudAdminMacro")
+                            }
+                        )
+                        ServiceStateBus.setLastWebEvent(
+                            "Macro '$macroName': ${if (res.ok) "OK" else "PARTIAL/ERR"}"
+                        )
+                        wakeNow()
+                    }
                 }
             }
 

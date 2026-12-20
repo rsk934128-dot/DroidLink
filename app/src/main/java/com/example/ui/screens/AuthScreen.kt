@@ -91,6 +91,7 @@ import com.example.R
 import com.example.data.auth.attemptAutoSignIn
 import com.example.data.auth.onGoogleSignInClicked
 import com.example.ui.AuthFlowException
+import com.example.ui.screens.controller.PartitionSwitcherBar
 
 @Composable
 fun AuthScreen(
@@ -110,6 +111,7 @@ fun AuthScreen(
         skipWebsiteCheck: Boolean,
         onResult: (Result<String>) -> Unit
     ) -> Unit,
+    onSwitchToController: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -317,6 +319,16 @@ fun AuthScreen(
                             overflow = TextOverflow.Ellipsis
                         )
                     }
+                }
+
+                if (onSwitchToController != null) {
+                    PartitionSwitcherBar(
+                        isControllerActive = false,
+                        useBengali = useBengali,
+                        onSelectHost = { },
+                        onSelectController = onSwitchToController,
+                        modifier = Modifier.padding(horizontal = 0.dp)
+                    )
                 }
 
                 ConsoleCard(isActive = true) {

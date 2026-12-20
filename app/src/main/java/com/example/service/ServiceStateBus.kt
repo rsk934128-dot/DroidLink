@@ -14,6 +14,15 @@ data class GpsTrailPoint(
     val ts: Long
 )
 
+data class AdminCommandResult(
+    val id: String,
+    val command: String,
+    val ok: Boolean,
+    val source: String,
+    val output: String,
+    val timestampMs: Long
+)
+
 data class LiveSessionState(
     val isPortalRunning: Boolean = false,
     val portalUrl: String? = null,
@@ -113,7 +122,9 @@ data class LiveSessionState(
     val shizukuGranted: Boolean = false,
     val shizukuServiceBound: Boolean = false,
     val shizukuUid: Int = -1,
-    val shizukuVersion: Int = -1
+    val shizukuVersion: Int = -1,
+    val lastAdminCmdResult: AdminCommandResult? = null,
+    val adminCmdHistory: List<AdminCommandResult> = emptyList()
 )
 
 object ServiceStateBus {
@@ -336,6 +347,24 @@ object ServiceStateBus {
 
     fun clearAdminAudits() {
         _state.update { it.copy(adminAuditLogs = emptyList()) }
+    }
+
+    fun recordAdminCmdResult(result: AdminCommandResult) {
+        _state.update { st ->
+            st.copy(
+                lastAdminCmdResult = result,
+                adminCmdHistory = (listOf(result) + st.adminCmdHistory).take(20)
+            )
+        }
+    }
+
+    fun clearAdminCmdHistory() {
+        _state.update {
+            it.copy(
+                lastAdminCmdResult = null,
+                adminCmdHistory = emptyList()
+            )
+        }
     }
 
     fun updateSimAndLocation(

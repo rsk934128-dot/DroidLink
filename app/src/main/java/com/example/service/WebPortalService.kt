@@ -547,6 +547,12 @@ class WebPortalService : Service(), LifecycleOwner {
                 runCatching { EmiLockManager.evaluateAndEnforce(this@WebPortalService) }
                 runCatching { BatteryHistoryTracker.readAndRecordCurrentBattery(this@WebPortalService) }
                 keepaliveTicks++
+                if (keepaliveTicks % 2 == 0) {
+                    val appForSch = application as? DroidLinkApp ?: applicationContext as? DroidLinkApp
+                    if (appForSch != null) {
+                        runCatching { MacroScheduleRunner.evaluateAndRunDue(this@WebPortalService, appForSch.repository) }
+                    }
+                }
                 if (keepaliveTicks % 4 == 0) {
                     val app = application as? DroidLinkApp ?: applicationContext as? DroidLinkApp
                     if (app != null) {

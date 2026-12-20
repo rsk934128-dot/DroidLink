@@ -22,9 +22,121 @@ const {
 
 const SESSION_TTL_MS = 1000 * SESSION_TTL_SEC;
 const SESSION_REFRESH_THRESHOLD_MS = 1000 * 60 * 60 * 24 * 10;
+const DEFAULT_GOOGLE_WEB_CLIENT_ID = '294181068680-mliodfu948emogrclrj8u78urf1qodhh.apps.googleusercontent.com';
+
+function resolveGoogleClientConfig() {
+  const rawEnv = String(process.env.GOOGLE_CLIENT_ID || '').trim();
+  const envIds = rawEnv
+    ? rawEnv.split(',').map((s) => s.trim()).filter((s) => s.endsWith('.apps.googleusercontent.com'))
+    : [];
+  const primary = envIds[0] || DEFAULT_GOOGLE_WEB_CLIENT_ID;
+  const allowed = new Set(envIds);
+  if (process.env.GOOGLE_CLIENT_ID_STRICT !== '1') {
+    allowed.add(DEFAULT_GOOGLE_WEB_CLIENT_ID);
+  }
+  return {
+    clientId: primary,
+    allowedClientIds: allowed,
+    source: envIds.length ? 'env' : 'project-default'
+  };
+}
+
+async function verifyGoogleIdToken(idToken, allowedClientIds) {
+  const token = String(idToken || '').trim();
+  if (!token || token.split('.').length !== 3 || token.length > 4096) {
+    return { ok: false, errorCode: 'INVALID_GOOGLE_TOKEN', error: 'Invalid Google credential token.' };
+  }
+  const url = `https://oauth2.googleapis.com/tokeninfo?id_token=${encodeURIComponent(token)}`;
+  let resp;
+  try {
+    resp = await fetch(url, { method: 'GET' });
+  } catch {
+    return { ok: false, errorCode: 'GOOGLE_VERIFY_UNAVAILABLE', error: 'Could not reach Google verification service.' };
+  }
+  const info = await resp.json().catch(() => null);
+  if (!resp.ok || !info || typeof info !== 'object') {
+    return { ok: false, errorCode: 'INVALID_GOOGLE_TOKEN', error: 'Google token verification failed.' };
+  }
+  const iss = String(info.iss || '').trim();
+  if (iss !== 'accounts.google.com' && iss !== 'https://accounts.google.com') {
+    return { ok: false, errorCode: 'INVALID_GOOGLE_ISSUER', error: 'Unexpected Google token issuer.' };
+  }
+  const aud = String(info.aud || '').trim();
+  if (!aud || !allowedClientIds.has(aud)) {
+    return {
+      ok: false,
+      errorCode: 'GOOGLE_AUDIENCE_MISMATCH',
+      error: 'Google Client ID mismatch. Verify GOOGLE_CLIENT_ID in Vercel settings.'
+    };
+  }
+  const expSec = Number(info.exp || 0);
+  if (!Number.isFinite(expSec) || expSec * 1000 <= Date.now()) {
+    return { ok: false, errorCode: 'GOOGLE_TOKEN_EXPIRED', error: 'Google sign-in token expired. Please try again.' };
+  }
+  const emailVerified = info.email_verified === true || String(info.email_verified).toLowerCase() === 'true';
+  const email = normalizeEmail(info.email);
+  if (!email || !email.includes('@') || !emailVerified) {
+    return { ok: false, errorCode: 'GOOGLE_EMAIL_UNVERIFIED', error: 'Google account email must be verified.' };
+  }
+  const rawPic = String(info.picture || '').trim().slice(0, 512);
+  const safePic = rawPic.startsWith('https://') ? rawPic : '';
+  return {
+    ok: true,
+    email,
+    name: String(info.name || info.given_name || email.split('@')[0]).trim().slice(0, 64),
+    sub: String(info.sub || '').trim().slice(0, 128),
+    picture: safePic
+  };
+}
+
+function resolveAuthAction(req, bodyAction) {
+  const qRaw = req.query?.action;
+  const fromQuery = Array.isArray(qRaw) ? qRaw[0] : qRaw;
+  if (typeof fromQuery === 'string' && fromQuery.trim()) {
+    return fromQuery.trim().toLowerCase();
+  }
+  const routeRaw = Array.isArray(req.query?.route) ? req.query.route[0] : req.query?.route;
+  if (typeof routeRaw === 'string') {
+    const cleanRoute = routeRaw.split('?')[0].replace(/^\/+/, '');
+    const parts = cleanRoute.split('/').filter(Boolean);
+    if (parts.length >= 2 && parts[0].toLowerCase() === 'auth') {
+      return parts[1].trim().toLowerCase();
+    }
+  }
+  const rawUrl = String(req.url || '');
+  if (rawUrl) {
+    try {
+      const parsed = new URL(rawUrl, 'http://localhost');
+      const spAction = parsed.searchParams.get('action');
+      if (spAction && spAction.trim()) {
+        return spAction.trim().toLowerCase();
+      }
+      const pathMatch = /^\/api\/auth\/([^/?]+)/i.exec(parsed.pathname);
+      if (pathMatch && pathMatch[1]) {
+        return pathMatch[1].trim().toLowerCase();
+      }
+    } catch {
+      // Ignore malformed URLs
+    }
+  }
+  if (typeof bodyAction === 'string' && bodyAction.trim()) {
+    return bodyAction.trim().toLowerCase();
+  }
+  return '';
+}
 
 module.exports = async function handler(req, res) {
-  const action = (req.query?.action || '').toLowerCase();
+  let action = resolveAuthAction(req, '');
+
+  if (req.method === 'GET' && action === 'google-config') {
+    const cfg = resolveGoogleClientConfig();
+    return res.status(200).json({
+      ok: true,
+      enabled: Boolean(cfg.clientId),
+      clientId: cfg.clientId,
+      source: cfg.source
+    });
+  }
 
   if (req.method === 'GET') {
     const rawToken = extractToken(req);
@@ -85,6 +197,11 @@ module.exports = async function handler(req, res) {
     return res.status(405).json({ error: 'Method not allowed' });
   }
 
+  const body = await readJsonBody(req);
+  if (!action) {
+    action = resolveAuthAction(req, body?.action);
+  }
+
   if (action === 'logout') {
     if (!hasSameOriginOrCsrfHeader(req)) {
       return res.status(403).json({ error: 'Missing CSRF header' });
@@ -93,7 +210,65 @@ module.exports = async function handler(req, res) {
     return res.status(200).json({ ok: true });
   }
 
-  const body = await readJsonBody(req);
+  if (action === 'google') {
+    if (!hasSameOriginOrCsrfHeader(req)) {
+      return res.status(403).json({ error: 'Missing CSRF header' });
+    }
+    const cfg = resolveGoogleClientConfig();
+    const verified = await verifyGoogleIdToken(body.credential || body.idToken, cfg.allowedClientIds);
+    if (!verified.ok) {
+      return res.status(401).json({
+        error: verified.error,
+        errorCode: verified.errorCode,
+        storageMode: getStorageMode()
+      });
+    }
+
+    const storageMode = getStorageMode();
+    let existing = await getJson(`user:${verified.email}`);
+    if (!existing) {
+      existing = await rehydrateUserFromProof(body.accountProof || readAccountProofCookie(req), verified.email);
+    }
+
+    const displayName = existing?.displayName || verified.name || verified.email.split('@')[0];
+    const requestedPin = String(body.pairCode || '').replace(/\D/g, '').slice(0, 8);
+    const pairCode = existing?.pairCode || (requestedPin.length >= 4 ? requestedPin : String(crypto.randomInt(100000, 999999)));
+    const user = {
+      ...(existing || {}),
+      email: verified.email,
+      displayName,
+      pairCode,
+      passwordHash: existing?.passwordHash || hashPassword(crypto.randomBytes(24).toString('hex')),
+      googleLinked: true,
+      googleSub: verified.sub || existing?.googleSub || '',
+      picture: verified.picture || existing?.picture || '',
+      authProvider: existing?.passwordHash && !existing?.googleLinked ? 'email+google' : 'google',
+      createdAt: existing?.createdAt || Date.now()
+    };
+    await setJson(`user:${verified.email}`, user);
+
+    const token = signSession({
+      email: user.email,
+      displayName: user.displayName,
+      pairCode: user.pairCode,
+      exp: Date.now() + SESSION_TTL_MS
+    });
+    const accountProof = buildAccountProof(user);
+    setSessionCookie(res, token, req);
+    if (accountProof) {
+      setAccountProofCookie(res, accountProof, req);
+    }
+    return res.status(200).json({
+      token,
+      email: user.email,
+      displayName: user.displayName,
+      pairCode: user.pairCode,
+      accountProof,
+      authProvider: user.authProvider,
+      picture: user.picture,
+      storageMode
+    });
+  }
 
   if (action === 'set-pin') {
     const session = requireUser(req);

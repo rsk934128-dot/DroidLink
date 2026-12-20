@@ -647,6 +647,45 @@ class LocalWebPortalServer(
                             put("antiBypassLocked", adminState.isAntiBypassLocked)
                             put("lockScreenMessage", adminState.lockScreenMessage)
                             put("adminAuditLogs", JSONArray(adminState.adminAuditLogs))
+                            adminState.lastAdminCmdResult?.let { res ->
+                                put(
+                                    "lastAdminCmdResult",
+                                    JSONObject().apply {
+                                        put("id", res.id)
+                                        put("command", res.command)
+                                        put("ok", res.ok)
+                                        put("source", res.source)
+                                        put("output", res.output)
+                                        put("timestampMs", res.timestampMs)
+                                    }
+                                )
+                            }
+                            val cmdHistArr = JSONArray()
+                            adminState.adminCmdHistory.take(8).forEach { res ->
+                                cmdHistArr.put(
+                                    JSONObject().apply {
+                                        put("id", res.id)
+                                        put("command", res.command)
+                                        put("ok", res.ok)
+                                        put("source", res.source)
+                                        put("output", res.output)
+                                        put("timestampMs", res.timestampMs)
+                                    }
+                                )
+                            }
+                            put("adminCmdHistory", cmdHistArr)
+                            put(
+                                "adminMacros",
+                                com.example.service.AdminMacroStore.toJsonArray(
+                                    com.example.service.AdminMacroStore.parseFromJson(settings.adminMacrosJson)
+                                )
+                            )
+                            put(
+                                "macroSchedules",
+                                com.example.service.MacroScheduleStore.toJsonArray(
+                                    com.example.service.MacroScheduleStore.parseFromJson(settings.macroSchedulesJson)
+                                )
+                            )
                             val shizuku = com.example.shizuku.ShizukuManager.refreshStatus(context)
                             put("shizukuInstalled", shizuku.installed)
                             put("shizukuRunning", shizuku.running)
@@ -1946,6 +1985,218 @@ class LocalWebPortalServer(
                     method == "POST" && path == "/api/admin/sim/clear-alerts" -> {
                         SimChangeMonitor.clearAlerts(context)
                         sendJson(output, 200, JSONObject().put("message", "SIM alerts cleared"))
+                    }
+
+                    method == "POST" && path == "/api/admin/run-cmd" -> {
+                        val json = runCatching {
+                            JSONObject(String(bodyBytes, StandardCharsets.UTF_8))
+                        }.getOrNull() ?: JSONObject()
+                        val rawCmd = json.optString("command", "").trim()
+                        if (rawCmd.isEmpty() || rawCmd.length > 240) {
+                            sendJson(output, 400, JSONObject().put("ok", false).put("error", "Command must be 1-240 characters"))
+                        } else {
+                            val res = com.example.service.AdminCommandRunner.execute(
+                                context = context,
+                                rawCommand = rawCmd,
+                                origin = "LocalWebAdmin",
+                                onSyncNow = { runCatching { runBlocking { repository.syncAllPending() } } },
+                                onRestartHost = { WebPortalService.start(context) },
+                                onSirenControl = { start ->
+                                    if (start) AntiTheftSirenManager.startSiren(context, reason = "LocalWebAdminCmd", durationSec = 120)
+                                    else AntiTheftSirenManager.stopSiren(context, reason = "LocalWebAdminCmd")
+                                }
+                            )
+                            sendJson(
+                                output,
+                                200,
+                                JSONObject().apply {
+                                    put("ok", res.ok)
+                                    put("id", res.id)
+                                    put("command", res.command)
+                                    put("source", res.source)
+                                    put("output", res.output)
+                                    put("timestampMs", res.timestampMs)
+                                    put("message", if (res.ok) "Command executed (${res.source})" else "Command failed (${res.source})")
+                                }
+                            )
+                        }
+                    }
+
+                    method == "GET" && path == "/api/admin/macros" -> {
+                        val settingsNow = runBlocking { repository.getSettings() }
+                        val list = com.example.service.AdminMacroStore.parseFromJson(settingsNow.adminMacrosJson)
+                        sendJson(
+                            output,
+                            200,
+                            JSONObject()
+                                .put("ok", true)
+                                .put("macros", com.example.service.AdminMacroStore.toJsonArray(list))
+                        )
+                    }
+
+                    method == "POST" && path == "/api/admin/macros" -> {
+                        val json = runCatching {
+                            JSONObject(String(bodyBytes, StandardCharsets.UTF_8))
+                        }.getOrNull() ?: JSONObject()
+                        val mode = json.optString("mode", "save").lowercase(java.util.Locale.US)
+                        val settingsNow = runBlocking { repository.getSettings() }
+                        val existing = com.example.service.AdminMacroStore.parseFromJson(settingsNow.adminMacrosJson)
+                        val next = when (mode) {
+                            "delete" -> {
+                                val targetId = json.optString("id", "").trim()
+                                if (targetId.isEmpty()) {
+                                    sendJson(output, 400, JSONObject().put("ok", false).put("error", "Macro id required"))
+                                    return
+                                }
+                                com.example.service.AdminMacroStore.remove(existing, targetId)
+                            }
+                            "replace" -> {
+                                val arr = json.optJSONArray("macros") ?: JSONArray()
+                                com.example.service.AdminMacroStore.parseFromJson(arr.toString())
+                            }
+                            else -> {
+                                val obj = json.optJSONObject("macro") ?: json
+                                val cmdsArr = obj.optJSONArray("commands") ?: JSONArray()
+                                val cmds = mutableListOf<String>()
+                                for (i in 0 until cmdsArr.length()) {
+                                    cmdsArr.optString(i)?.let { cmds.add(it) }
+                                }
+                                val cleaned = com.example.service.AdminMacroStore.sanitizeMacro(
+                                    id = obj.optString("id").takeIf { it.isNotBlank() },
+                                    name = obj.optString("name", ""),
+                                    commands = cmds
+                                )
+                                if (cleaned == null) {
+                                    sendJson(output, 400, JSONObject().put("ok", false).put("error", "Macro name and 1-6 valid commands required"))
+                                    return
+                                }
+                                com.example.service.AdminMacroStore.upsert(existing, cleaned)
+                            }
+                        }
+                        runBlocking {
+                            repository.saveAdminMacrosJson(com.example.service.AdminMacroStore.toJsonString(next))
+                        }
+                        com.example.data.remote.VercelRelayClient.requestMacrosPush()
+                        sendJson(
+                            output,
+                            200,
+                            JSONObject()
+                                .put("ok", true)
+                                .put("macros", com.example.service.AdminMacroStore.toJsonArray(next))
+                        )
+                    }
+
+                    method == "POST" && path == "/api/admin/run-macro" -> {
+                        val json = runCatching {
+                            JSONObject(String(bodyBytes, StandardCharsets.UTF_8))
+                        }.getOrNull() ?: JSONObject()
+                        val macroName = json.optString("name", "Macro").trim().ifBlank { "Macro" }
+                        val cmdsArr = json.optJSONArray("commands") ?: JSONArray()
+                        val steps = mutableListOf<String>()
+                        for (i in 0 until cmdsArr.length()) {
+                            cmdsArr.optString(i)?.trim()?.takeIf { it.isNotEmpty() }?.let { steps.add(it) }
+                        }
+                        if (steps.isEmpty()) {
+                            sendJson(output, 400, JSONObject().put("ok", false).put("error", "Macro must include 1-6 commands"))
+                        } else {
+                            val res = com.example.service.AdminCommandRunner.runSequence(
+                                context = context,
+                                name = macroName,
+                                commands = steps,
+                                origin = "LocalWebAdmin",
+                                onSyncNow = { runCatching { runBlocking { repository.syncAllPending() } } },
+                                onRestartHost = { WebPortalService.start(context) },
+                                onSirenControl = { start ->
+                                    if (start) AntiTheftSirenManager.startSiren(context, reason = "LocalWebAdminMacro", durationSec = 120)
+                                    else AntiTheftSirenManager.stopSiren(context, reason = "LocalWebAdminMacro")
+                                }
+                            )
+                            sendJson(
+                                output,
+                                200,
+                                JSONObject().apply {
+                                    put("ok", res.ok)
+                                    put("id", res.id)
+                                    put("command", res.command)
+                                    put("source", res.source)
+                                    put("output", res.output)
+                                    put("timestampMs", res.timestampMs)
+                                    put("message", if (res.ok) "Macro executed" else "Macro finished with errors")
+                                }
+                            )
+                        }
+                    }
+
+                    method == "GET" && path == "/api/admin/schedules" -> {
+                        val settingsNow = runBlocking { repository.getSettings() }
+                        val list = com.example.service.MacroScheduleStore.parseFromJson(settingsNow.macroSchedulesJson)
+                        sendJson(
+                            output,
+                            200,
+                            JSONObject()
+                                .put("ok", true)
+                                .put("schedules", com.example.service.MacroScheduleStore.toJsonArray(list))
+                        )
+                    }
+
+                    method == "POST" && path == "/api/admin/schedules" -> {
+                        val json = runCatching {
+                            JSONObject(String(bodyBytes, StandardCharsets.UTF_8))
+                        }.getOrNull() ?: JSONObject()
+                        val mode = json.optString("mode", "save").lowercase(java.util.Locale.US)
+                        val settingsNow = runBlocking { repository.getSettings() }
+                        val existing = com.example.service.MacroScheduleStore.parseFromJson(settingsNow.macroSchedulesJson)
+                        val next = when (mode) {
+                            "delete" -> {
+                                val targetId = json.optString("id", "").trim()
+                                if (targetId.isEmpty()) {
+                                    sendJson(output, 400, JSONObject().put("ok", false).put("error", "Schedule id required"))
+                                    return
+                                }
+                                com.example.service.MacroScheduleStore.remove(existing, targetId)
+                            }
+                            "toggle" -> {
+                                val targetId = json.optString("id", "").trim()
+                                if (targetId.isEmpty()) {
+                                    sendJson(output, 400, JSONObject().put("ok", false).put("error", "Schedule id required"))
+                                    return
+                                }
+                                com.example.service.MacroScheduleStore.toggleEnabled(existing, targetId, json.optBoolean("enabled", true))
+                            }
+                            else -> {
+                                val obj = json.optJSONObject("schedule") ?: json
+                                val schMode = obj.optString("mode", "daily")
+                                val rawLast = obj.optLong("lastRunAt", 0L)
+                                val cleaned = com.example.service.MacroScheduleStore.sanitizeSchedule(
+                                    id = obj.optString("id").takeIf { it.isNotBlank() },
+                                    macroId = obj.optString("macroId", ""),
+                                    macroName = obj.optString("macroName", "Macro"),
+                                    mode = schMode,
+                                    dailyTime = obj.optString("dailyTime", "09:00"),
+                                    intervalMinutes = obj.optInt("intervalMinutes", 60),
+                                    enabled = obj.optBoolean("enabled", true),
+                                    lastRunAt = if (schMode.lowercase(java.util.Locale.US) == "interval" && rawLast <= 0L) {
+                                        System.currentTimeMillis()
+                                    } else rawLast
+                                )
+                                if (cleaned == null) {
+                                    sendJson(output, 400, JSONObject().put("ok", false).put("error", "Valid macroId and schedule required"))
+                                    return
+                                }
+                                com.example.service.MacroScheduleStore.upsert(existing, cleaned)
+                            }
+                        }
+                        runBlocking {
+                            repository.saveMacroSchedulesJson(com.example.service.MacroScheduleStore.toJsonString(next))
+                        }
+                        com.example.data.remote.VercelRelayClient.requestSchedulesPush()
+                        sendJson(
+                            output,
+                            200,
+                            JSONObject()
+                                .put("ok", true)
+                                .put("schedules", com.example.service.MacroScheduleStore.toJsonArray(next))
+                        )
                     }
 
                     method == "POST" && path == "/api/admin/hide-notifications" -> {

@@ -128,6 +128,7 @@ import com.example.data.remote.FirebaseCloudRepository
 import com.example.ui.AppStrings
 import com.example.ui.CloudSyncViewModel
 import com.example.ui.DroidLinkViewModel
+import com.example.ui.RemoteControllerViewModel
 import com.example.ui.screens.AdminScreen
 import com.example.ui.screens.AuthScreen
 import com.example.ui.screens.DashboardScreen
@@ -138,6 +139,8 @@ import com.example.ui.screens.RecordingsScreen
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.WebRtcSignalDialog
 import com.example.ui.screens.WebRtcSignalIndicator
+import com.example.ui.screens.controller.PartitionSwitcherBar
+import com.example.ui.screens.controller.RemoteControllerShell
 import com.example.ui.theme.DroidLinkTheme
 import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
@@ -462,6 +465,21 @@ fun DroidLinkRoot(viewModel: DroidLinkViewModel = viewModel()) {
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
+    val controllerVm: RemoteControllerViewModel = viewModel()
+    val isControllerPartition = settings.activeAppPartition == "CONTROLLER"
+
+    if (isControllerPartition) {
+        RemoteControllerShell(
+            controllerVm = controllerVm,
+            useBengali = settings.useBengaliUi,
+            useDarkTheme = settings.useDarkTheme,
+            onToggleTheme = { viewModel.toggleTheme() },
+            onToggleLanguage = { viewModel.toggleLanguage() },
+            onSwitchToHost = { viewModel.setActiveAppPartition("HOST") }
+        )
+        return
+    }
+
     val user = currentUser
     val isSignedIn = user != null || settings.loggedInAccountEmail.isNotBlank()
     if (!isSignedIn) {
@@ -485,7 +503,8 @@ fun DroidLinkRoot(viewModel: DroidLinkViewModel = viewModel()) {
                     skipWebsiteCheck = skipWebsiteCheck,
                     onResult = onResult
                 )
-            }
+            },
+            onSwitchToController = { viewModel.setActiveAppPartition("CONTROLLER") }
         )
     } else {
         val sessionKey = user?.uid ?: "local:${settings.loggedInAccountEmail}"
@@ -1234,6 +1253,12 @@ private fun DroidLinkAuthenticatedShell(
                     .fillMaxSize()
                     .padding(innerPadding)
             ) {
+                PartitionSwitcherBar(
+                    isControllerActive = false,
+                    useBengali = settings.useBengaliUi,
+                    onSelectHost = { },
+                    onSelectController = { viewModel.setActiveAppPartition("CONTROLLER") }
+                )
                 AnimatedVisibility(
                     visible = isLowBatteryAlertActive && dismissedBatThreshold != settings.lowBatteryThresholdPercent,
                     enter = fadeIn(animationSpec = tween(240)) + expandVertically(animationSpec = tween(260)),
@@ -1547,7 +1572,35 @@ private fun DroidLinkAuthenticatedShell(
                             onTrustCurrentSims = { viewModel.trustCurrentSimBaseline() },
                             onClearSimAlerts = { viewModel.clearSimAlerts() },
                             onStartSiren = { viewModel.startAntiTheftSiren() },
-                            onStopSiren = { viewModel.stopAntiTheftSiren() }
+                            onStopSiren = { viewModel.stopAntiTheftSiren() },
+                            onRunAdminCommand = { cmd, done ->
+                                viewModel.runAdminCommand(cmd) { done(Unit) }
+                            },
+                            onClearAdminCmdHistory = { viewModel.clearAdminCommandHistory() },
+                            onRunAdminMacro = { macro, done ->
+                                viewModel.runAdminMacro(macro) { done(Unit) }
+                            },
+                            onSaveAdminMacro = { name, cmds ->
+                                viewModel.saveAdminMacro(name, cmds)
+                            },
+                            onDeleteAdminMacro = { id ->
+                                viewModel.deleteAdminMacro(id)
+                            },
+                            onSyncAdminMacros = {
+                                viewModel.syncAdminMacrosNow()
+                            },
+                            onSaveMacroSchedule = { macro, mode, dailyTime, intervalMin ->
+                                viewModel.saveMacroSchedule(macro, mode, dailyTime, intervalMin)
+                            },
+                            onToggleMacroSchedule = { id, enabled ->
+                                viewModel.toggleMacroSchedule(id, enabled)
+                            },
+                            onDeleteMacroSchedule = { id ->
+                                viewModel.deleteMacroSchedule(id)
+                            },
+                            onSyncMacroSchedules = {
+                                viewModel.syncMacroSchedulesNow()
+                            }
                         )
                     }
 

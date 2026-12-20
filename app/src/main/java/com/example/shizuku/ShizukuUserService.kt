@@ -222,6 +222,83 @@ class ShizukuUserService() : IShizukuShellService.Stub() {
         }.getOrNull()
     }
 
+    override fun runSafeDiagnostic(commandKey: String, argument: String): String {
+        val key = commandKey.trim().lowercase()
+        val cap = 3600
+        return when (key) {
+            "battery" -> {
+                val res = runCmd("dumpsys", "battery", timeoutSec = 4L)
+                if (res.ok) res.stdout.trim().take(cap) else "ERROR: dumpsys battery failed"
+            }
+            "device_props" -> {
+                val model = runCmd("getprop", "ro.product.model", timeoutSec = 2L).stdout.trim()
+                val release = runCmd("getprop", "ro.build.version.release", timeoutSec = 2L).stdout.trim()
+                val patch = runCmd("getprop", "ro.build.version.security_patch", timeoutSec = 2L).stdout.trim()
+                val abi = runCmd("getprop", "ro.product.cpu.abi", timeoutSec = 2L).stdout.trim()
+                val up = runCmd("uptime", timeoutSec = 2L).stdout.trim()
+                buildString {
+                    appendLine("Model: ${model.ifBlank { "unknown" }}")
+                    appendLine("Android: ${release.ifBlank { "unknown" }} (Patch: ${patch.ifBlank { "unknown" }})")
+                    appendLine("ABI: ${abi.ifBlank { "unknown" }}")
+                    if (up.isNotBlank()) append("Uptime: $up")
+                }.trim().take(cap)
+            }
+            "dpm" -> {
+                val res = runCmd("dumpsys", "device_policy", timeoutSec = 4L)
+                if (!res.ok) {
+                    "ERROR: dumpsys device_policy failed"
+                } else {
+                    res.stdout.lineSequence()
+                        .map { it.trimEnd() }
+                        .filter { it.isNotBlank() }
+                        .take(36)
+                        .joinToString("\n")
+                        .take(cap)
+                }
+            }
+            "apps" -> {
+                val res = runCmd("pm", "list", "packages", "-3", timeoutSec = 5L)
+                if (!res.ok) {
+                    "ERROR: pm list packages failed"
+                } else {
+                    val pkgs = res.stdout.lineSequence()
+                        .map { it.removePrefix("package:").trim() }
+                        .filter { it.isNotEmpty() && SAFE_PKG_RE.matches(it) }
+                        .sorted()
+                        .toList()
+                    val shown = pkgs.take(60)
+                    buildString {
+                        appendLine("User apps (${pkgs.size} total, showing ${shown.size}):")
+                        shown.forEach { appendLine("- $it") }
+                    }.trim().take(cap)
+                }
+            }
+            "network" -> {
+                val res = runCmd("ip", "-brief", "addr", timeoutSec = 3L)
+                if (res.ok && res.stdout.isNotBlank()) {
+                    res.stdout.trim().take(cap)
+                } else {
+                    val fallback = runCmd("ip", "addr", timeoutSec = 3L)
+                    if (fallback.ok) fallback.stdout.trim().take(cap) else "ERROR: ip addr failed"
+                }
+            }
+            "top_activity" -> {
+                val res = runCmd("dumpsys", "activity", "top", timeoutSec = 4L)
+                if (!res.ok) {
+                    "ERROR: dumpsys activity top failed"
+                } else {
+                    val lines = res.stdout.lineSequence()
+                        .filter { it.contains("ACTIVITY ") || it.contains("TASK ") }
+                        .take(12)
+                        .map { it.trim() }
+                        .toList()
+                    if (lines.isEmpty()) "No top activity reported." else lines.joinToString("\n").take(cap)
+                }
+            }
+            else -> "ERROR: disallowed command key '$key'"
+        }
+    }
+
     private data class CmdResult(val ok: Boolean, val stdout: String)
 
     private fun runCmd(vararg args: String, timeoutSec: Long = 5L): CmdResult {
