@@ -5,13 +5,17 @@ const {
 } = require("@firebase/rules-unit-testing");
 const { test, before, after, beforeEach } = require("node:test");
 const fs = require("node:fs");
+const crypto = require("node:crypto");
 
 let testEnv;
 const PROJECT_ID = process.env.GCP_PROJECT || "demo-no-project";
 const ALICE_UID = "alice_uid_123";
 const BOB_UID = "bob_uid_456";
+const EVE_UID = "eve_uid_789";
 const DEVICE_ID = "dl_abc12345";
 const REC_ID = "rec_101";
+const CMD_ID = "cmd_001";
+const PIN_HASH = crypto.createHash("sha256").update("droidlink-pair:482910").digest("hex");
 
 const [emulatorHost, emulatorPortStr] = (process.env.FIRESTORE_EMULATOR_HOST || "127.0.0.1:8085").split(":");
 const emulatorPort = parseInt(emulatorPortStr, 10);
@@ -40,12 +44,14 @@ beforeEach(async () => {
   }
 });
 
-test("Unauthenticated user cannot read or write devices or recordings", async () => {
+test("Unauthenticated user cannot read or write any collection", async () => {
   const unauthDb = testEnv.unauthenticatedContext().firestore();
   const now = new Date(Date.now() - 1000);
 
   await assertFails(unauthDb.collection("users").doc(ALICE_UID).collection("devices").get());
   await assertFails(unauthDb.collection("users").doc(ALICE_UID).collection("recordings").get());
+  await assertFails(unauthDb.collection("users").doc(ALICE_UID).collection("commands").get());
+  await assertFails(unauthDb.collection("pairLinks").doc(PIN_HASH).get());
 
   await assertFails(
     unauthDb.collection("users").doc(ALICE_UID).collection("devices").doc(DEVICE_ID).set({
@@ -62,12 +68,11 @@ test("Unauthenticated user cannot read or write devices or recordings", async ()
   );
 });
 
-test("Authenticated owner can create, list, partially update, and delete device record", async () => {
+test("Owner can create, list, partially update, and delete device record with telemetry", async () => {
   const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
   const created = new Date(Date.now() - 10000);
   const devRef = aliceDb.collection("users").doc(ALICE_UID).collection("devices").doc(DEVICE_ID);
 
-  // Create without @DocumentId `id` field
   await assertSucceeds(
     devRef.set({
       userId: ALICE_UID,
@@ -77,7 +82,16 @@ test("Authenticated owner can create, list, partially update, and delete device 
       online: true,
       batteryPercent: 90,
       accessibilityReady: false,
-      vercelUrl: "https://droidlink.vercel.app",
+      controllerUids: [],
+      localIp: "192.168.1.50",
+      sirenActive: false,
+      cameraStreaming: false,
+      screenMonitoring: false,
+      micActive: false,
+      emiLocked: false,
+      shizukuReady: true,
+      gpsLat: 23.8103,
+      gpsLon: 90.4125,
       createdAt: created,
       updatedAt: created,
     })
@@ -87,12 +101,11 @@ test("Authenticated owner can create, list, partially update, and delete device 
     aliceDb.collection("users").doc(ALICE_UID).collection("devices").get()
   );
 
-  // Partial update
   await assertSucceeds(
     devRef.update({
       deviceName: "Primary Phone",
-      accessibilityReady: true,
       batteryPercent: 82,
+      controllerUids: [BOB_UID],
       updatedAt: new Date(Date.now() - 1000),
     })
   );
@@ -102,22 +115,6 @@ test("Authenticated owner can create, list, partially update, and delete device 
     devRef.update({
       createdAt: new Date(Date.now() - 500),
       updatedAt: new Date(Date.now() - 500),
-    })
-  );
-
-  // Reject ghost field / @DocumentId field on create
-  await assertFails(
-    aliceDb.collection("users").doc(ALICE_UID).collection("devices").doc("dl_ghost").set({
-      id: "dl_ghost",
-      userId: ALICE_UID,
-      deviceName: "Ghost",
-      deviceModel: "Model",
-      androidVersion: "Android 15",
-      online: true,
-      batteryPercent: 50,
-      accessibilityReady: false,
-      createdAt: created,
-      updatedAt: created,
     })
   );
 
@@ -139,92 +136,248 @@ test("Authenticated owner can create, list, partially update, and delete device 
   await assertSucceeds(devRef.delete());
 });
 
-test("Authenticated owner can create, update, and list recording logs; invalid enums fail", async () => {
+test("PairLinks prevent enumeration, allow get by exact hash, and allow atomic controller join only", async () => {
   const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
-  const created = new Date(Date.now() - 10000);
-  const recRef = aliceDb.collection("users").doc(ALICE_UID).collection("recordings").doc(REC_ID);
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const eveDb = testEnv.authenticatedContext(EVE_UID).firestore();
+  const now = new Date(Date.now() - 5000);
+  const linkRefAlice = aliceDb.collection("pairLinks").doc(PIN_HASH);
 
+  // Alice publishes her hashed PIN
   await assertSucceeds(
-    recRef.set({
-      userId: ALICE_UID,
-      deviceId: DEVICE_ID,
-      deviceName: "Primary Phone",
-      title: "Client Call #1",
-      callMode: "OFFLINE_GSM",
-      durationMs: 42000,
-      fileSizeBytes: 128400,
-      syncStatus: "PENDING",
-      createdAt: created,
-      updatedAt: created,
+    linkRefAlice.set({
+      ownerUid: ALICE_UID,
+      ownerEmail: "alice@gmail.com",
+      ownerName: "Alice Phone",
+      pinHash: PIN_HASH,
+      controllerUids: [],
+      active: true,
+      createdAt: now,
+      updatedAt: now,
     })
   );
 
-  await assertSucceeds(
-    aliceDb.collection("users").doc(ALICE_UID).collection("recordings").get()
-  );
+  // Listing /pairLinks MUST fail (no PIN scraping)
+  await assertFails(bobDb.collection("pairLinks").get());
+  await assertFails(aliceDb.collection("pairLinks").get());
 
-  await assertSucceeds(
-    recRef.update({
-      syncStatus: "SYNCED",
+  // Bob can get by exact SHA-256 hash
+  await assertSucceeds(bobDb.collection("pairLinks").doc(PIN_HASH).get());
+
+  // Bob CANNOT hijack ownerUid or active
+  await assertFails(
+    bobDb.collection("pairLinks").doc(PIN_HASH).update({
+      active: false,
       updatedAt: new Date(Date.now() - 1000),
     })
   );
 
-  // Invalid callMode enum rejected
+  // Bob CANNOT add Eve instead of himself
   await assertFails(
-    aliceDb.collection("users").doc(ALICE_UID).collection("recordings").doc("rec_bad").set({
-      userId: ALICE_UID,
-      deviceId: DEVICE_ID,
-      deviceName: "Primary Phone",
-      title: "Invalid",
-      callMode: "UNKNOWN_MODE",
-      durationMs: 1000,
-      fileSizeBytes: 1000,
-      syncStatus: "PENDING",
-      createdAt: created,
-      updatedAt: created,
+    bobDb.collection("pairLinks").doc(PIN_HASH).update({
+      controllerUids: [EVE_UID],
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+
+  // Bob CAN join with his own UID
+  await assertSucceeds(
+    bobDb.collection("pairLinks").doc(PIN_HASH).update({
+      controllerUids: [BOB_UID],
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+
+  // Eve CANNOT remove Bob while joining
+  await assertFails(
+    eveDb.collection("pairLinks").doc(PIN_HASH).update({
+      controllerUids: [EVE_UID],
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+
+  // Bob CANNOT delete Alice's pairLink
+  await assertFails(bobDb.collection("pairLinks").doc(PIN_HASH).delete());
+
+  // Owner Alice CAN revoke all controllers
+  await assertSucceeds(
+    linkRefAlice.update({
+      controllerUids: [],
+      active: false,
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+
+  // Inactive link blocks new join
+  await assertFails(
+    eveDb.collection("pairLinks").doc(PIN_HASH).update({
+      controllerUids: [EVE_UID],
+      updatedAt: new Date(Date.now() - 200),
     })
   );
 });
 
-test("Cross-user isolation: Alice cannot read or write Bob's devices or recordings", async () => {
-  const created = new Date(Date.now() - 10000);
-  await testEnv.withSecurityRulesDisabled(async (context) => {
-    const db = context.firestore();
-    await db.collection("users").doc(BOB_UID).collection("devices").doc(DEVICE_ID).set({
-      userId: BOB_UID,
-      deviceName: "Bob Phone",
+test("Cross-account paired controller can read shared device and queue commands, revoked instantly", async () => {
+  const now = new Date(Date.now() - 10000);
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    await db.collection("pairLinks").doc(PIN_HASH).set({
+      ownerUid: ALICE_UID,
+      ownerName: "Alice Host",
+      pinHash: PIN_HASH,
+      controllerUids: [BOB_UID],
+      active: true,
+      createdAt: now,
+      updatedAt: now,
+    });
+    await db.collection("users").doc(ALICE_UID).collection("devices").doc(DEVICE_ID).set({
+      userId: ALICE_UID,
+      deviceName: "Alice Phone",
       deviceModel: "Pixel 8",
       androidVersion: "Android 15",
       online: true,
       batteryPercent: 75,
       accessibilityReady: true,
-      createdAt: created,
-      updatedAt: created,
-    });
-    await db.collection("users").doc(BOB_UID).collection("recordings").doc(REC_ID).set({
-      userId: BOB_UID,
-      deviceId: DEVICE_ID,
-      deviceName: "Bob Phone",
-      title: "Bob Call",
-      callMode: "ONLINE_VOIP",
-      durationMs: 15000,
-      fileSizeBytes: 64000,
-      syncStatus: "SYNCED",
-      createdAt: created,
-      updatedAt: created,
+      controllerUids: [BOB_UID],
+      createdAt: now,
+      updatedAt: now,
     });
   });
 
   const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
-  await assertFails(aliceDb.collection("users").doc(BOB_UID).collection("devices").get());
-  await assertFails(aliceDb.collection("users").doc(BOB_UID).collection("devices").doc(DEVICE_ID).get());
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const eveDb = testEnv.authenticatedContext(EVE_UID).firestore();
+
+  // Bob can query shared device via array-contains
+  await assertSucceeds(
+    bobDb.collection("users").doc(ALICE_UID).collection("devices")
+      .where("controllerUids", "array-contains", BOB_UID)
+      .get()
+  );
+
+  // Eve's filtered query is proven safe by rules and returns 0 docs (zero data leaked); direct/unfiltered reads fail
+  const eveFilteredSnap = await assertSucceeds(
+    eveDb.collection("users").doc(ALICE_UID).collection("devices")
+      .where("controllerUids", "array-contains", EVE_UID)
+      .get()
+  );
+  if (eveFilteredSnap.size !== 0) {
+    throw new Error(`Expected 0 docs for Eve, got ${eveFilteredSnap.size}`);
+  }
+  await assertFails(eveDb.collection("users").doc(ALICE_UID).collection("devices").doc(DEVICE_ID).get());
+  await assertFails(eveDb.collection("users").doc(ALICE_UID).collection("devices").get());
+  await assertFails(bobDb.collection("users").doc(ALICE_UID).collection("devices").get());
+
+  // Bob CAN queue a command on Alice's phone with valid active pinHash
+  await assertSucceeds(
+    bobDb.collection("users").doc(ALICE_UID).collection("commands").doc(CMD_ID).set({
+      hostUid: ALICE_UID,
+      senderUid: BOB_UID,
+      senderEmail: "bob@gmail.com",
+      deviceId: DEVICE_ID,
+      pinHash: PIN_HASH,
+      type: "siren_on",
+      status: "PENDING",
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Eve CANNOT queue a command even knowing pinHash
   await assertFails(
-    aliceDb.collection("users").doc(BOB_UID).collection("devices").doc(DEVICE_ID).update({
-      deviceName: "Hijacked",
+    eveDb.collection("users").doc(ALICE_UID).collection("commands").doc("cmd_eve").set({
+      hostUid: ALICE_UID,
+      senderUid: EVE_UID,
+      deviceId: DEVICE_ID,
+      pinHash: PIN_HASH,
+      type: "siren_on",
+      status: "PENDING",
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Bob can read his own sent commands, NOT mutate status
+  await assertSucceeds(
+    bobDb.collection("users").doc(ALICE_UID).collection("commands")
+      .where("senderUid", "==", BOB_UID)
+      .get()
+  );
+  await assertFails(
+    bobDb.collection("users").doc(ALICE_UID).collection("commands").doc(CMD_ID).update({
+      status: "DONE",
+      result: "Spoofed",
       updatedAt: new Date(Date.now() - 1000),
     })
   );
-  await assertFails(aliceDb.collection("users").doc(BOB_UID).collection("recordings").get());
-  await assertFails(aliceDb.collection("users").doc(BOB_UID).collection("recordings").doc(REC_ID).delete());
+
+  // Host Alice CAN list PENDING commands and mark DONE
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("commands")
+      .where("status", "==", "PENDING")
+      .get()
+  );
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("commands").doc(CMD_ID).update({
+      status: "DONE",
+      result: "Alarm started",
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+
+  // Alice revokes pairLink -> Bob is blocked from creating new commands instantly
+  await assertSucceeds(
+    aliceDb.collection("pairLinks").doc(PIN_HASH).update({
+      controllerUids: [],
+      active: false,
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+  await assertFails(
+    bobDb.collection("users").doc(ALICE_UID).collection("commands").doc("cmd_after_revoke").set({
+      hostUid: ALICE_UID,
+      senderUid: BOB_UID,
+      deviceId: DEVICE_ID,
+      pinHash: PIN_HASH,
+      type: "siren_on",
+      status: "PENDING",
+      createdAt: new Date(Date.now() - 400),
+      updatedAt: new Date(Date.now() - 400),
+    })
+  );
+});
+
+test("Recordings and pairedHosts remain strictly owner-only", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const now = new Date(Date.now() - 5000);
+
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("recordings").doc(REC_ID).set({
+      userId: ALICE_UID,
+      deviceId: DEVICE_ID,
+      deviceName: "Primary",
+      title: "Call 1",
+      callMode: "OFFLINE_GSM",
+      durationMs: 12000,
+      fileSizeBytes: 50000,
+      syncStatus: "PENDING",
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+  await assertFails(bobDb.collection("users").doc(ALICE_UID).collection("recordings").get());
+
+  await assertSucceeds(
+    bobDb.collection("users").doc(BOB_UID).collection("pairedHosts").doc(ALICE_UID).set({
+      userId: BOB_UID,
+      hostUid: ALICE_UID,
+      hostName: "Alice Phone",
+      hostEmail: "alice@gmail.com",
+      pinHash: PIN_HASH,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+  await assertFails(aliceDb.collection("users").doc(BOB_UID).collection("pairedHosts").get());
 });

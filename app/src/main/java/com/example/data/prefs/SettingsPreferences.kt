@@ -85,7 +85,11 @@ data class AppSettings(
     val controllerPinHash: String = "",
     val controllerPinSalt: String = "",
     val controllerBiometricEnabled: Boolean = false,
-    val controllerAutoLockOnBg: Boolean = true
+    val controllerAutoLockOnBg: Boolean = true,
+    val calculatorLockEnabled: Boolean = false,
+    val calculatorPinHash: String = "",
+    val calculatorPinSalt: String = "",
+    val calculatorAutoLockOnBg: Boolean = true
 )
 
 class SettingsPreferences(private val context: Context) {
@@ -148,6 +152,10 @@ class SettingsPreferences(private val context: Context) {
         val CONTROLLER_PIN_SALT = stringPreferencesKey("controller_pin_salt")
         val CONTROLLER_BIOMETRIC_ENABLED = booleanPreferencesKey("controller_biometric_enabled")
         val CONTROLLER_AUTO_LOCK_ON_BG = booleanPreferencesKey("controller_auto_lock_on_bg")
+        val CALCULATOR_LOCK_ENABLED = booleanPreferencesKey("calculator_lock_enabled")
+        val CALCULATOR_PIN_HASH = stringPreferencesKey("calculator_pin_hash")
+        val CALCULATOR_PIN_SALT = stringPreferencesKey("calculator_pin_salt")
+        val CALCULATOR_AUTO_LOCK_ON_BG = booleanPreferencesKey("calculator_auto_lock_on_bg")
     }
 
     private fun defaultDeviceName(): String =
@@ -232,7 +240,11 @@ class SettingsPreferences(private val context: Context) {
             controllerPinHash = prefs[Keys.CONTROLLER_PIN_HASH] ?: "",
             controllerPinSalt = prefs[Keys.CONTROLLER_PIN_SALT] ?: "",
             controllerBiometricEnabled = prefs[Keys.CONTROLLER_BIOMETRIC_ENABLED] ?: false,
-            controllerAutoLockOnBg = prefs[Keys.CONTROLLER_AUTO_LOCK_ON_BG] ?: true
+            controllerAutoLockOnBg = prefs[Keys.CONTROLLER_AUTO_LOCK_ON_BG] ?: true,
+            calculatorLockEnabled = prefs[Keys.CALCULATOR_LOCK_ENABLED] ?: false,
+            calculatorPinHash = prefs[Keys.CALCULATOR_PIN_HASH] ?: "",
+            calculatorPinSalt = prefs[Keys.CALCULATOR_PIN_SALT] ?: "",
+            calculatorAutoLockOnBg = prefs[Keys.CALCULATOR_AUTO_LOCK_ON_BG] ?: true
         )
     }
 
@@ -511,6 +523,20 @@ class SettingsPreferences(private val context: Context) {
             if (pinHash != null) prefs[Keys.CONTROLLER_PIN_HASH] = pinHash.trim()
             if (biometricEnabled != null) prefs[Keys.CONTROLLER_BIOMETRIC_ENABLED] = biometricEnabled
             if (autoLockOnBg != null) prefs[Keys.CONTROLLER_AUTO_LOCK_ON_BG] = autoLockOnBg
+        }
+    }
+
+    suspend fun saveCalculatorLockConfig(
+        enabled: Boolean? = null,
+        pinSalt: String? = null,
+        pinHash: String? = null,
+        autoLockOnBg: Boolean? = null
+    ) {
+        context.dataStore.edit { prefs ->
+            if (enabled != null) prefs[Keys.CALCULATOR_LOCK_ENABLED] = enabled
+            if (pinSalt != null) prefs[Keys.CALCULATOR_PIN_SALT] = pinSalt.trim()
+            if (pinHash != null) prefs[Keys.CALCULATOR_PIN_HASH] = pinHash.trim()
+            if (autoLockOnBg != null) prefs[Keys.CALCULATOR_AUTO_LOCK_ON_BG] = autoLockOnBg
         }
     }
 }

@@ -2,41 +2,32 @@
   "entities": {
     "CloudDeviceRecord": {
       "title": "CloudDeviceRecord",
-      "description": "Paired Android host device profile and telemetry summary synced to Firestore",
+      "description": "Paired Android host device profile and live telemetry synced to Firestore",
       "type": "object",
       "properties": {
-        "userId": {
-          "type": "string",
-          "description": "Owner Firebase Auth UID"
+        "userId": { "type": "string", "description": "Owner Firebase Auth UID" },
+        "deviceName": { "type": "string", "description": "User-facing device alias" },
+        "deviceModel": { "type": "string", "description": "Hardware manufacturer and model" },
+        "androidVersion": { "type": "string", "description": "Android OS version string" },
+        "online": { "type": "boolean", "description": "Whether the host device is online" },
+        "batteryPercent": { "type": "integer", "description": "Current battery percentage (0-100)" },
+        "accessibilityReady": { "type": "boolean", "description": "Whether remote Accessibility control is enabled" },
+        "vercelUrl": { "type": "string", "description": "Optional Vercel Cloud Console URL" },
+        "controllerUids": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "Denormalized Firebase Auth UIDs of cross-account controllers paired via PIN (max 20)"
         },
-        "deviceName": {
-          "type": "string",
-          "description": "User-facing device alias"
-        },
-        "deviceModel": {
-          "type": "string",
-          "description": "Hardware manufacturer and model"
-        },
-        "androidVersion": {
-          "type": "string",
-          "description": "Android OS version string"
-        },
-        "online": {
-          "type": "boolean",
-          "description": "Whether the host device is online"
-        },
-        "batteryPercent": {
-          "type": "integer",
-          "description": "Current battery percentage (0-100)"
-        },
-        "accessibilityReady": {
-          "type": "boolean",
-          "description": "Whether remote Accessibility control is enabled"
-        },
-        "vercelUrl": {
-          "type": "string",
-          "description": "Optional Vercel Cloud Console URL"
-        },
+        "localIp": { "type": "string", "description": "Device LAN IP address" },
+        "lastEvent": { "type": "string", "description": "Latest status or command event summary" },
+        "sirenActive": { "type": "boolean", "description": "Whether anti-theft siren is currently active" },
+        "cameraStreaming": { "type": "boolean", "description": "Whether remote camera stream is active" },
+        "screenMonitoring": { "type": "boolean", "description": "Whether screen monitoring is active" },
+        "micActive": { "type": "boolean", "description": "Whether remote mic is active" },
+        "emiLocked": { "type": "boolean", "description": "Whether EMI kiosk lock is active" },
+        "shizukuReady": { "type": "boolean", "description": "Whether Shizuku privileged helper is active" },
+        "gpsLat": { "type": "number", "description": "Latest latitude (-90..90)" },
+        "gpsLon": { "type": "number", "description": "Latest longitude (-180..180)" },
         "createdAt": {
           "type": "string",
           "format": "date-time",
@@ -65,35 +56,17 @@
       "description": "Call recording metadata and sync state mirrored to Firestore per user",
       "type": "object",
       "properties": {
-        "userId": {
-          "type": "string",
-          "description": "Owner Firebase Auth UID"
-        },
-        "deviceId": {
-          "type": "string",
-          "description": "Source Android device identifier"
-        },
-        "deviceName": {
-          "type": "string",
-          "description": "Source Android device alias"
-        },
-        "title": {
-          "type": "string",
-          "description": "Recording title or label"
-        },
+        "userId": { "type": "string", "description": "Owner Firebase Auth UID" },
+        "deviceId": { "type": "string", "description": "Source Android device identifier" },
+        "deviceName": { "type": "string", "description": "Source Android device alias" },
+        "title": { "type": "string", "description": "Recording title or label" },
         "callMode": {
           "type": "string",
           "enum": ["OFFLINE_GSM", "ONLINE_VOIP"],
           "description": "Call recording source mode"
         },
-        "durationMs": {
-          "type": "integer",
-          "description": "Recording duration in milliseconds"
-        },
-        "fileSizeBytes": {
-          "type": "integer",
-          "description": "Audio file size in bytes"
-        },
+        "durationMs": { "type": "integer", "description": "Recording duration in milliseconds" },
+        "fileSizeBytes": { "type": "integer", "description": "Audio file size in bytes" },
         "syncStatus": {
           "type": "string",
           "enum": ["PENDING", "SYNCED", "FAILED"],
@@ -122,16 +95,109 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "PairLinkRecord": {
+      "title": "PairLinkRecord",
+      "description": "Get-only pairing directory entry keyed by SHA-256 hash of a host's Pairing PIN for Vercel-free account-to-account linking",
+      "type": "object",
+      "properties": {
+        "ownerUid": { "type": "string", "description": "Host Firebase Auth UID" },
+        "ownerEmail": { "type": "string", "description": "Optional host Gmail label" },
+        "ownerName": { "type": "string", "description": "Host display label" },
+        "pinHash": { "type": "string", "description": "Lowercase hex SHA-256 of droidlink-pair:<pin>" },
+        "controllerUids": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "Authorized controller Firebase Auth UIDs (max 20)"
+        },
+        "active": { "type": "boolean", "description": "Whether new controllers and commands are allowed" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "ownerUid",
+        "ownerName",
+        "pinHash",
+        "controllerUids",
+        "active",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "PairedHostRecord": {
+      "title": "PairedHostRecord",
+      "description": "Saved host account reference remembered on the controller's own profile",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Controller Firebase Auth UID" },
+        "hostUid": { "type": "string", "description": "Linked host Firebase Auth UID" },
+        "hostEmail": { "type": "string", "description": "Optional host Gmail label" },
+        "hostName": { "type": "string", "description": "Host display label" },
+        "pinHash": { "type": "string", "description": "SHA-256 hash of the Pairing PIN used to link" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "userId",
+        "hostUid",
+        "hostName",
+        "pinHash",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "DirectCommandRecord": {
+      "title": "DirectCommandRecord",
+      "description": "Real-time direct remote command queued under a host account without Vercel",
+      "type": "object",
+      "properties": {
+        "hostUid": { "type": "string", "description": "Target host Firebase Auth UID" },
+        "senderUid": { "type": "string", "description": "Controller Firebase Auth UID" },
+        "senderEmail": { "type": "string", "description": "Optional controller email label" },
+        "deviceId": { "type": "string", "description": "Target device document ID or ALL" },
+        "pinHash": { "type": "string", "description": "SHA-256 Pairing PIN hash for cross-account auth check" },
+        "type": { "type": "string", "description": "Allowlisted command type" },
+        "commandText": { "type": "string", "description": "Optional command argument text" },
+        "status": {
+          "type": "string",
+          "enum": ["PENDING", "DONE", "FAILED"],
+          "description": "Execution state on host device"
+        },
+        "result": { "type": "string", "description": "Execution result returned by host" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "hostUid",
+        "senderUid",
+        "deviceId",
+        "type",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
     "/users/{userId}/devices/{deviceId}": {
       "schema": { "$ref": "#/entities/CloudDeviceRecord" },
-      "description": "Per-user paired Android devices and live status summaries"
+      "description": "Per-user paired Android devices and live status summaries (readable by paired controllerUids)"
     },
     "/users/{userId}/recordings/{recordingId}": {
       "schema": { "$ref": "#/entities/CloudRecordingLog" },
       "description": "Per-user call recording cloud metadata logs"
+    },
+    "/pairLinks/{pinHash}": {
+      "schema": { "$ref": "#/entities/PairLinkRecord" },
+      "description": "Get-only hashed Pairing PIN lookup table for direct account-to-account pairing"
+    },
+    "/users/{userId}/pairedHosts/{hostUid}": {
+      "schema": { "$ref": "#/entities/PairedHostRecord" },
+      "description": "Owner-only list of host accounts linked via Pairing PIN"
+    },
+    "/users/{userId}/commands/{cmdId}": {
+      "schema": { "$ref": "#/entities/DirectCommandRecord" },
+      "description": "Direct real-time command queue for host devices (owner or verified paired controller)"
     }
   }
 }

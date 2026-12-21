@@ -10,6 +10,7 @@ const {
   hasSameOriginOrCsrfHeader,
   readJsonBody,
   normalizeEmail,
+  indexPairCode,
   isPersistentStorageEnabled,
   getStorageMode
 } = require('../_lib/store');
@@ -314,6 +315,7 @@ async function verifyDeviceAuth(email, pin, accountProofToken = '') {
   }
   if (user) {
     if (user.pairCode === pin) {
+      await indexPairCode(email, pin).catch(() => {});
       return { ok: true };
     }
     return {

@@ -31,6 +31,7 @@ import androidx.compose.material.icons.filled.DevicesOther
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.GraphicEq
+import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Mic
@@ -91,7 +92,8 @@ fun ControllerFleetTab(
     onRemoveOffline: () -> Unit,
     onQuickCommand: (String, Map<String, Any?>) -> Unit,
     onRefresh: () -> Unit,
-    onToggleDataSaver: () -> Unit = {}
+    onToggleDataSaver: () -> Unit = {},
+    onGenerateOtp: () -> Unit = {}
 ) {
     val context = LocalContext.current
     var showRenameDialog by remember { mutableStateOf(false) }
@@ -247,6 +249,22 @@ fun ControllerFleetTab(
                             }
                         )
                     }
+                    OutlinedButton(
+                        onClick = onGenerateOtp,
+                        enabled = !state.isCreatingOtp,
+                        modifier = Modifier.testTag("ctrl_fleet_generate_otp_btn")
+                    ) {
+                        Icon(Icons.Filled.Key, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            when {
+                                state.isCreatingOtp && useBengali -> "তৈরি হচ্ছে..."
+                                state.isCreatingOtp -> "Generating..."
+                                useBengali -> "OTP তৈরি"
+                                else -> "New OTP"
+                            }
+                        )
+                    }
                     if (offlineCount > 0) {
                         OutlinedButton(
                             onClick = onRemoveOffline,
@@ -255,6 +273,65 @@ fun ControllerFleetTab(
                             Icon(Icons.Filled.CleaningServices, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(6.dp))
                             Text(if (useBengali) "অফলাইন মুছুন ($offlineCount)" else "Clean Offline ($offlineCount)")
+                        }
+                    }
+                }
+
+                if (state.loginOtpCode.isNotBlank() && state.loginOtpExpiresAtMs > System.currentTimeMillis()) {
+                    var remainingSec by remember(state.loginOtpExpiresAtMs) {
+                        mutableStateOf(((state.loginOtpExpiresAtMs - System.currentTimeMillis()) / 1000L).coerceAtLeast(0L))
+                    }
+                    androidx.compose.runtime.LaunchedEffect(state.loginOtpExpiresAtMs) {
+                        while (remainingSec > 0L) {
+                            kotlinx.coroutines.delay(1000L)
+                            remainingSec = ((state.loginOtpExpiresAtMs - System.currentTimeMillis()) / 1000L).coerceAtLeast(0L)
+                        }
+                    }
+                    if (remainingSec > 0L) {
+                        val mm = remainingSec / 60L
+                        val ss = remainingSec % 60L
+                        val timeText = String.format(Locale.US, "%d:%02d", mm, ss)
+                        androidx.compose.material3.Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.secondaryContainer,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.45f)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Text(
+                                        text = if (useBengali) "ওয়ান-টাইম লগইন OTP (${timeText})" else "One-Time Login OTP ($timeText)",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSecondaryContainer
+                                    )
+                                    Text(
+                                        text = state.loginOtpCode,
+                                        style = MaterialTheme.typography.titleLarge,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = MaterialTheme.colorScheme.secondary
+                                    )
+                                }
+                                OutlinedButton(
+                                    onClick = {
+                                        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                        cm?.setPrimaryClip(ClipData.newPlainText("DroidLink OTP", state.loginOtpCode))
+                                        Toast.makeText(
+                                            context,
+                                            if (useBengali) "OTP কপি হয়েছে: ${state.loginOtpCode}" else "OTP copied: ${state.loginOtpCode}",
+                                            Toast.LENGTH_SHORT
+                                        ).show()
+                                    },
+                                    modifier = Modifier.testTag("ctrl_fleet_copy_otp_btn")
+                                ) {
+                                    Icon(Icons.Filled.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(if (useBengali) "কপি" else "Copy")
+                                }
+                            }
                         }
                     }
                 }

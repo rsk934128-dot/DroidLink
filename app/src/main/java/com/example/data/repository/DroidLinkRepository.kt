@@ -147,6 +147,18 @@ class DroidLinkRepository(
         autoLockOnBg = autoLockOnBg
     )
 
+    suspend fun saveCalculatorLockConfig(
+        enabled: Boolean? = null,
+        pinSalt: String? = null,
+        pinHash: String? = null,
+        autoLockOnBg: Boolean? = null
+    ) = prefs.saveCalculatorLockConfig(
+        enabled = enabled,
+        pinSalt = pinSalt,
+        pinHash = pinHash,
+        autoLockOnBg = autoLockOnBg
+    )
+
     suspend fun saveEmiConfig(
         enabled: Boolean,
         customerName: String,

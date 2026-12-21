@@ -1,5 +1,6 @@
 package com.example.shizuku
 
+import android.os.Build
 import android.os.Process
 import android.view.KeyEvent
 import androidx.annotation.Keep
@@ -208,14 +209,14 @@ class ShizukuUserService() : IShizukuShellService.Stub() {
                 if (n <= 0) break
                 total += n
                 if (total > MAX_SCREENSHOT_BYTES) {
-                    proc.destroyForcibly()
+                    destroyCompat(proc)
                     return null
                 }
                 out.write(buf, 0, n)
             }
-            val finished = proc.waitFor(4L, TimeUnit.SECONDS)
+            val finished = waitForCompat(proc, 4L)
             if (!finished) {
-                proc.destroyForcibly()
+                destroyCompat(proc)
                 return null
             }
             if (proc.exitValue() == 0 && out.size() > 64) out.toByteArray() else null
@@ -307,12 +308,37 @@ class ShizukuUserService() : IShizukuShellService.Stub() {
                 .redirectErrorStream(true)
                 .start()
             val stdout = proc.inputStream.bufferedReader().use { it.readText() }
-            val finished = proc.waitFor(timeoutSec, TimeUnit.SECONDS)
+            val finished = waitForCompat(proc, timeoutSec)
             if (!finished) {
-                proc.destroyForcibly()
+                destroyCompat(proc)
                 return CmdResult(false, "")
             }
             CmdResult(proc.exitValue() == 0, stdout)
         }.getOrDefault(CmdResult(false, ""))
+    }
+
+    private fun waitForCompat(proc: java.lang.Process, timeoutSec: Long): Boolean {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            proc.waitFor(timeoutSec, TimeUnit.SECONDS)
+        } else {
+            val deadlineMs = System.currentTimeMillis() + (timeoutSec * 1000L)
+            while (System.currentTimeMillis() < deadlineMs) {
+                try {
+                    proc.exitValue()
+                    return true
+                } catch (_: IllegalThreadStateException) {
+                    Thread.sleep(50L)
+                }
+            }
+            false
+        }
+    }
+
+    private fun destroyCompat(proc: java.lang.Process) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            proc.destroyForcibly()
+        } else {
+            proc.destroy()
+        }
     }
 }

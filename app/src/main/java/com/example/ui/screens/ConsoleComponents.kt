@@ -227,16 +227,21 @@ fun rememberSampledDrawableBitmap(
 ): ImageBitmap? {
     val context = LocalContext.current
     return remember(resId, inSampleSize) {
-        runCatching {
-            val opts = BitmapFactory.Options().apply {
-                this.inScaled = false
-                this.inSampleSize = inSampleSize
-                this.inPreferredConfig = android.graphics.Bitmap.Config.RGB_565
-            }
-            context.resources.openRawResource(resId).use { stream ->
-                BitmapFactory.decodeStream(stream, null, opts)?.asImageBitmap()
-            }
-        }.getOrNull()
+        val opts = BitmapFactory.Options().apply {
+            this.inScaled = false
+            this.inSampleSize = inSampleSize
+            this.inPreferredConfig = android.graphics.Bitmap.Config.RGB_565
+        }
+        try {
+            BitmapFactory.decodeResource(context.resources, resId, opts)?.asImageBitmap()
+        } catch (_: OutOfMemoryError) {
+            runCatching {
+                opts.inSampleSize = (inSampleSize * 2).coerceAtLeast(4)
+                BitmapFactory.decodeResource(context.resources, resId, opts)?.asImageBitmap()
+            }.getOrNull()
+        } catch (_: Throwable) {
+            null
+        }
     }
 }
 

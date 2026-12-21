@@ -67,7 +67,9 @@ class RemoteControllerViewModel(application: Application) : AndroidViewModel(app
             storedPinHash = settings.controllerPinHash
             val hasPin = storedPinSalt.isNotBlank() && storedPinHash.isNotBlank()
             val lockActive = settings.controllerLockEnabled && (hasPin || settings.controllerBiometricEnabled)
-            val savedUrl = settings.controllerVercelUrl.ifBlank { settings.vercelRelayUrl }
+            val savedUrl = settings.controllerVercelUrl
+                .ifBlank { settings.vercelRelayUrl }
+                .ifBlank { RemoteControllerClient.DEFAULT_CLOUD_URL }
             val savedEmail = settings.controllerLastEmail.ifBlank {
                 settings.pairedAccountEmail.ifBlank { settings.loggedInAccountEmail }
             }
@@ -232,7 +234,9 @@ class RemoteControllerViewModel(application: Application) : AndroidViewModel(app
         displayName: String = "",
         useBn: Boolean = true
     ) {
-        val cleanUrl = RemoteControllerClient.normalizeOriginUrl(rawUrl)
+        val cleanUrl = RemoteControllerClient.normalizeOriginUrl(
+            rawUrl.ifBlank { _state.value.vercelUrl }.ifBlank { RemoteControllerClient.DEFAULT_CLOUD_URL }
+        )
         val cleanEmail = email.trim().lowercase()
         if (cleanUrl.isBlank()) {
             _state.update {
@@ -262,6 +266,10 @@ class RemoteControllerViewModel(application: Application) : AndroidViewModel(app
                 val ex = err as? ControllerAuthException
                 val rawMsg = err.localizedMessage.orEmpty()
                 val msg = when {
+                    ex?.errorCode == "DATABASE_PLAN_LIMIT" || rawMsg.contains("planLimitReached", ignoreCase = true) -> {
+                        if (useBn) "ডাটাবেসের প্ল্যান লিমিট শেষ হয়েছে (Prisma planLimitReached)। Prisma Console-এ প্ল্যান আপগ্রেড করুন অথবা Vercel-এ Upstash Redis / Neon Postgres যুক্ত করুন।"
+                        else "Database plan limit reached (Prisma planLimitReached). Upgrade in Prisma Console or switch Vercel Storage to Upstash Redis / Neon Postgres."
+                    }
                     rawMsg.contains("unknown auth action", ignoreCase = true) -> {
                         if (useBn) "Vercel সার্ভারটি পুরোনো ভার্সনে আছে — অনুগ্রহ করে নতুন vercel-web রিডিপ্লয় করুন।"
                         else "Your Vercel deployment is outdated — please redeploy vercel-web."
@@ -278,7 +286,9 @@ class RemoteControllerViewModel(application: Application) : AndroidViewModel(app
     }
 
     fun loginWithGoogleIdToken(rawUrl: String, idToken: String, useBn: Boolean = true) {
-        val cleanUrl = RemoteControllerClient.normalizeOriginUrl(rawUrl)
+        val cleanUrl = RemoteControllerClient.normalizeOriginUrl(
+            rawUrl.ifBlank { _state.value.vercelUrl }.ifBlank { RemoteControllerClient.DEFAULT_CLOUD_URL }
+        )
         if (cleanUrl.isBlank()) {
             _state.update {
                 it.copy(authError = if (useBn) "প্রথমে Vercel ওয়েবসাইট URL দিন।" else "Enter the Vercel website URL first.")
@@ -295,6 +305,10 @@ class RemoteControllerViewModel(application: Application) : AndroidViewModel(app
                 val code = ex?.errorCode.orEmpty()
                 val rawMsg = err.localizedMessage.orEmpty()
                 val msg = when {
+                    code == "DATABASE_PLAN_LIMIT" || rawMsg.contains("planLimitReached", ignoreCase = true) -> {
+                        if (useBn) "ডাটাবেসের প্ল্যান লিমিট শেষ হয়েছে (Prisma planLimitReached)। Prisma Console-এ প্ল্যান আপগ্রেড করুন অথবা Vercel-এ Upstash Redis / Neon Postgres যুক্ত করুন।"
+                        else "Database plan limit reached (Prisma planLimitReached). Upgrade in Prisma Console or switch Vercel Storage to Upstash Redis / Neon Postgres."
+                    }
                     rawMsg.contains("unknown auth action", ignoreCase = true) -> {
                         if (useBn) "এই Vercel ওয়েবসাইটটি পুরোনো ভার্সনে আছে (Google লগইন নেই)। vercel-web রিডিপ্লয় করুন অথবা Gmail ও পাসওয়ার্ড দিয়ে লগইন করুন।"
                         else "This Vercel site is outdated (missing Google Sign-In endpoint). Redeploy vercel-web or sign in with Gmail & password."
@@ -308,6 +322,122 @@ class RemoteControllerViewModel(application: Application) : AndroidViewModel(app
                 }
                 _state.update { it.copy(isAuthLoading = false, authError = msg, authErrorCode = code) }
             }
+        }
+    }
+
+    fun loginWithPin(rawUrl: String, email: String, pin: String, useBn: Boolean = true) {
+        val cleanUrl = RemoteControllerClient.normalizeOriginUrl(
+            rawUrl.ifBlank { _state.value.vercelUrl }.ifBlank { RemoteControllerClient.DEFAULT_CLOUD_URL }
+        )
+        val cleanEmail = email.trim().lowercase()
+        val cleanPin = pin.filter { it.isDigit() }.take(8)
+        if (cleanUrl.isBlank()) {
+            _state.update {
+                it.copy(authError = if (useBn) "সঠিক সার্ভার URL দিন (Vercel অথবা লোকাল http://192.168.x.x:8080)।" else "Enter a valid server URL (Vercel or local http://192.168.x.x:8080).")
+            }
+            return
+        }
+        if (cleanPin.length < 4) {
+            _state.update {
+                it.copy(authError = if (useBn) "৪–৮ সংখ্যার OTP অথবা পেয়ারিং PIN লিখুন।" else "Enter a 4-8 digit OTP or Pairing PIN.")
+            }
+            return
+        }
+        val isLocal = RemoteControllerClient.isLocalHostUrl(cleanUrl)
+        _state.update { it.copy(isAuthLoading = true, authError = null, authErrorCode = "", vercelUrl = cleanUrl, email = cleanEmail.ifBlank { it.email }) }
+        viewModelScope.launch(errorHandler) {
+            RemoteControllerClient.loginWithPin(cleanUrl, cleanPin, cleanEmail)
+                .onSuccess { session ->
+                    onAuthenticated(session)
+                }
+                .onFailure { err ->
+                    val ex = err as? ControllerAuthException
+                    val code = ex?.errorCode.orEmpty()
+                    val rawMsg = err.localizedMessage.orEmpty()
+                    val msg = when {
+                        code == "DATABASE_PLAN_LIMIT" || rawMsg.contains("planLimitReached", ignoreCase = true) -> {
+                            if (useBn) "ডাটাবেসের প্ল্যান লিমিট শেষ হয়েছে (Prisma planLimitReached)। Prisma Console-এ প্ল্যান আপগ্রেড করুন অথবা Vercel-এ Upstash Redis / Neon Postgres যুক্ত করুন।"
+                            else "Database plan limit reached (Prisma planLimitReached). Upgrade in Prisma Console or switch Vercel Storage to Upstash Redis / Neon Postgres."
+                        }
+                        rawMsg.contains("unknown auth action", ignoreCase = true) -> {
+                            if (useBn) "এই Vercel সার্ভারটি পুরোনো ভার্সনে আছে (OTP/PIN লগইন নেই)। vercel-web রিডিপ্লয় করুন।"
+                            else "This Vercel deployment is outdated (missing OTP/PIN endpoint). Please redeploy vercel-web."
+                        }
+                        code == "PIN_RATE_LIMITED" -> {
+                            if (useBn) "অনেকবার ভুল PIN দেওয়া হয়েছে। কিছুক্ষণ পরে আবার চেষ্টা করুন।"
+                            else rawMsg.ifBlank { "Too many failed PIN attempts. Try again later." }
+                        }
+                        code == "INVALID_OTP" -> {
+                            if (useBn) "OTP সঠিক নয় বা মেয়াদ শেষ হয়েছে। নতুন ৬-সংখ্যার OTP তৈরি করুন অথবা Gmail ও পেয়ারিং PIN দিন।"
+                            else "Invalid or expired OTP. Generate a new 6-digit OTP or enter Gmail with your Pairing PIN."
+                        }
+                        code == "WRONG_PIN" || (!isLocal && ex?.httpCode == 401 && code.isBlank()) || (isLocal && ex?.httpCode == 401) -> {
+                            if (useBn) "পিন মেলেনি — সঠিক OTP অথবা পেয়ারিং PIN দিয়ে আবার চেষ্টা করুন।"
+                            else "Incorrect OTP or Pairing PIN."
+                        }
+                        code == "ACCOUNT_NOT_FOUND" -> {
+                            if (useBn) "এই Gmail-এ কোনো একাউন্ট পাওয়া যায়নি।"
+                            else "No account found for this Gmail."
+                        }
+                        code == "INVALID_PIN_FORMAT" -> {
+                            if (useBn) "৪–৮ সংখ্যার OTP অথবা পেয়ারিং PIN লিখুন।"
+                            else "Enter a 4-8 digit OTP or Pairing PIN."
+                        }
+                        else -> rawMsg.takeIf { it.isNotBlank() }
+                            ?: if (useBn) "OTP/PIN লগইন ব্যর্থ হয়েছে।" else "OTP/PIN sign-in failed."
+                    }
+                    _state.update { it.copy(isAuthLoading = false, authError = msg, authErrorCode = code) }
+                }
+        }
+    }
+
+    fun generateLoginOtp(useBn: Boolean = true) {
+        val s = _state.value
+        val tok = sessionToken
+        if (!s.isAuthenticated || tok.isBlank() || s.vercelUrl.isBlank()) return
+        if (RemoteControllerClient.isLocalHostUrl(s.vercelUrl)) {
+            showMsg(
+                if (useBn) "লোকাল হোস্টে সরাসরি আপনার পেয়ারিং PIN (${s.pairCode}) দিয়েই লগইন করতে পারবেন।"
+                else "On localhost, sign in directly using your Pairing PIN (${s.pairCode})."
+            )
+            return
+        }
+        _state.update { it.copy(isCreatingOtp = true) }
+        viewModelScope.launch(errorHandler) {
+            RemoteControllerClient.createLoginOtp(s.vercelUrl, tok)
+                .onSuccess { res ->
+                    _state.update {
+                        it.copy(
+                            isCreatingOtp = false,
+                            loginOtpCode = res.otp,
+                            loginOtpExpiresAtMs = res.expiresAtMs
+                        )
+                    }
+                    showMsg(
+                        if (useBn) "OTP তৈরি হয়েছে: ${res.otp} (৫ মিনিট মেয়াদ, একবার ব্যবহারযোগ্য)"
+                        else "OTP ready: ${res.otp} (valid 5 min, single-use)"
+                    )
+                }
+                .onFailure { err ->
+                    _state.update { it.copy(isCreatingOtp = false) }
+                    val ex = err as? ControllerAuthException
+                    if (ex?.httpCode == 401) {
+                        handleSessionExpired()
+                        return@onFailure
+                    }
+                    val rawMsg = err.localizedMessage.orEmpty()
+                    showMsg(
+                        when {
+                            rawMsg.contains("unknown auth action", ignoreCase = true) -> {
+                                if (useBn) "OTP তৈরির জন্য vercel-web রিডিপ্লয় করুন।"
+                                else "Redeploy vercel-web to enable one-time OTP generation."
+                            }
+                            else -> rawMsg.ifBlank {
+                                if (useBn) "OTP তৈরি করা যায়নি।" else "Could not generate OTP."
+                            }
+                        }
+                    )
+                }
         }
     }
 

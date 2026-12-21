@@ -19,6 +19,7 @@ import androidx.lifecycle.LifecycleRegistry
 import android.util.Log
 import com.example.DroidLinkApp
 import com.example.data.model.CallMode
+import com.example.data.remote.DirectPairHostBridge
 import com.example.data.remote.VercelRelayClient
 import com.example.web.LocalWebPortalServer
 import kotlinx.coroutines.CoroutineExceptionHandler
@@ -294,6 +295,7 @@ class WebPortalService : Service(), LifecycleOwner {
 
     private var webServer: LocalWebPortalServer? = null
     private var vercelRelay: VercelRelayClient? = null
+    private var directPairBridge: DirectPairHostBridge? = null
     private val coroutineExceptionHandler = CoroutineExceptionHandler { _, err ->
         Log.w("WebPortalService", "Unhandled service coroutine error", err)
     }
@@ -511,9 +513,18 @@ class WebPortalService : Service(), LifecycleOwner {
                             ).also {
                                 vercelRelay = it
                             }
-                            GeofenceMonitor.onBreachUrgentSync = { relay.wakeNow() }
-                            SimChangeMonitor.onUrgentSync = { relay.wakeNow() }
-                            AntiTheftSirenManager.onUrgentSync = { relay.wakeNow() }
+                            GeofenceMonitor.onBreachUrgentSync = {
+                                relay.wakeNow()
+                                DirectPairHostBridge.wakeNow()
+                            }
+                            SimChangeMonitor.onUrgentSync = {
+                                relay.wakeNow()
+                                DirectPairHostBridge.wakeNow()
+                            }
+                            AntiTheftSirenManager.onUrgentSync = {
+                                relay.wakeNow()
+                                DirectPairHostBridge.wakeNow()
+                            }
                             runCatching { SimChangeMonitor.registerSystemCallbacks(this@WebPortalService) }
                             SimChangeMonitor.evaluateAsync(this@WebPortalService)
                             if (loadedSettings.keepAlwaysOn) {
@@ -522,6 +533,11 @@ class WebPortalService : Service(), LifecycleOwner {
                                 cancelKeepaliveAlarm(applicationContext)
                             }
                             relay.start()
+                            val bridge = directPairBridge ?: DirectPairHostBridge(
+                                this@WebPortalService,
+                                app.repository
+                            ).also { directPairBridge = it }
+                            bridge.start()
                             runCatching { DeviceTelemetryHelper.startLiveLocationTracking(this@WebPortalService) }
                             startEmiWatchdog()
                             NotificationHelper.refreshActivePortalNotification(this@WebPortalService)
@@ -771,6 +787,8 @@ class WebPortalService : Service(), LifecycleOwner {
         DeviceTelemetryHelper.stopLiveLocationTracking(this)
         vercelRelay?.stop()
         vercelRelay = null
+        directPairBridge?.stop()
+        directPairBridge = null
         webServer?.stop()
         webServer = null
         (application as? DroidLinkApp)?.webRtcHost?.closeAll()

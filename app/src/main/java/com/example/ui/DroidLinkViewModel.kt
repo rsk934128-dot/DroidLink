@@ -17,6 +17,7 @@ import com.example.data.model.CallMode
 import com.example.data.model.CallRecordingEntity
 import com.example.data.prefs.AppSettings
 import com.example.data.remote.CloudHttpClient
+import com.example.data.remote.ControllerLockSecurity
 import com.example.data.remote.UploadResult
 import com.example.data.remote.VercelRelayClient
 import com.example.service.AntiTheftSirenManager
@@ -1341,6 +1342,7 @@ class DroidLinkViewModel(application: Application) : AndroidViewModel(applicatio
             val newPin = repo.regeneratePin()
             runCatching { WebPortalService.start(app) }
             VercelRelayClient.wakeActiveRelay()
+            com.example.data.remote.DirectPairHostBridge.wakeNow()
             showMessage("New PIN: $newPin")
         }
     }
@@ -1571,6 +1573,61 @@ class DroidLinkViewModel(application: Application) : AndroidViewModel(applicatio
     fun setActiveAppPartition(partition: String) {
         viewModelScope.launch(Dispatchers.IO + vmExceptionHandler) {
             repo.setActiveAppPartition(partition)
+        }
+    }
+
+    fun saveCalculatorPin(newPin: String, enableLock: Boolean = true): Boolean {
+        val pair = ControllerLockSecurity.createPinCredential(newPin) ?: run {
+            showMessage(
+                if (settings.value.useBengaliUi) "৪ থেকে ৬ সংখ্যার পিন দিন"
+                else "Enter a 4 to 6 digit passcode"
+            )
+            return false
+        }
+        val (salt, hash) = pair
+        viewModelScope.launch(Dispatchers.IO + vmExceptionHandler) {
+            repo.saveCalculatorLockConfig(
+                enabled = enableLock,
+                pinSalt = salt,
+                pinHash = hash
+            )
+            showMessage(
+                if (settings.value.useBengaliUi) {
+                    if (enableLock) "ক্যালকুলেটর পিন সেভ ও লক চালু হয়েছে"
+                    else "ক্যালকুলেটর পিন আপডেট হয়েছে"
+                } else {
+                    if (enableLock) "Calculator passcode saved & lock enabled"
+                    else "Calculator passcode updated"
+                }
+            )
+        }
+        return true
+    }
+
+    fun setCalculatorLockEnabled(enabled: Boolean) {
+        val current = settings.value
+        if (enabled && current.calculatorPinHash.isBlank()) {
+            showMessage(
+                if (current.useBengaliUi) "চালু করার আগে একটি ৪–৬ সংখ্যার পিন সেট করুন"
+                else "Set a 4–6 digit passcode before enabling"
+            )
+            return
+        }
+        viewModelScope.launch(Dispatchers.IO + vmExceptionHandler) {
+            repo.saveCalculatorLockConfig(enabled = enabled)
+            showMessage(
+                if (enabled) {
+                    if (current.useBengaliUi) "ক্যালকুলেটর লক চালু হয়েছে" else "Calculator lock enabled"
+                } else {
+                    if (current.useBengaliUi) "ক্যালকুলেটর লক বন্ধ হয়েছে" else "Calculator lock disabled"
+                }
+            )
+        }
+    }
+
+    fun setCalculatorAutoLockOnBg(enabled: Boolean) {
+        viewModelScope.launch(Dispatchers.IO + vmExceptionHandler) {
+            repo.saveCalculatorLockConfig(autoLockOnBg = enabled)
         }
     }
 

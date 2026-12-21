@@ -3,6 +3,7 @@ const {
   SESSION_TTL_SEC,
   getJson,
   setJson,
+  deleteJson,
   hashPassword,
   verifyPassword,
   signSession,
@@ -17,12 +18,62 @@ const {
   setAccountProofCookie,
   readAccountProofCookie,
   normalizeEmail,
+  indexPairCode,
+  lookupEmailByPairCode,
   getStorageMode
 } = require('../_lib/store');
 
 const SESSION_TTL_MS = 1000 * SESSION_TTL_SEC;
 const SESSION_REFRESH_THRESHOLD_MS = 1000 * 60 * 60 * 24 * 10;
+const OTP_TTL_SEC = 300;
+const PIN_RL_MAX_FAILS = 5;
+const PIN_RL_WINDOW_SEC = 600;
 const DEFAULT_GOOGLE_WEB_CLIENT_ID = '294181068680-mliodfu948emogrclrj8u78urf1qodhh.apps.googleusercontent.com';
+
+function sha256Hex(value) {
+  return crypto.createHash('sha256').update(String(value || '')).digest('hex');
+}
+
+function constantTimeStringEqual(a, b) {
+  const ha = crypto.createHash('sha256').update(String(a || '')).digest();
+  const hb = crypto.createHash('sha256').update(String(b || '')).digest();
+  return crypto.timingSafeEqual(ha, hb);
+}
+
+function getClientIpHash(req) {
+  const fwd = String(req?.headers?.['x-forwarded-for'] || '').split(',')[0].trim();
+  const raw = fwd || String(req?.headers?.['x-real-ip'] || req?.socket?.remoteAddress || 'unknown').trim();
+  return sha256Hex(`ip:${raw}`).slice(0, 24);
+}
+
+async function checkPinRateLimit(rlKey) {
+  const rec = await getJson(rlKey);
+  if (!rec || typeof rec !== 'object') return { limited: false, retryAfterSec: 0 };
+  const now = Date.now();
+  const resetAt = Number(rec.resetAt || 0);
+  if (resetAt <= now) return { limited: false, retryAfterSec: 0 };
+  if (Number(rec.fails || 0) >= PIN_RL_MAX_FAILS) {
+    return { limited: true, retryAfterSec: Math.max(1, Math.ceil((resetAt - now) / 1000)) };
+  }
+  return { limited: false, retryAfterSec: 0 };
+}
+
+async function recordPinFailure(rlKey) {
+  const now = Date.now();
+  const rec = await getJson(rlKey);
+  const active = rec && Number(rec.resetAt || 0) > now ? rec : null;
+  const next = {
+    fails: Number(active?.fails || 0) + 1,
+    resetAt: Number(active?.resetAt || (now + PIN_RL_WINDOW_SEC * 1000))
+  };
+  const ttl = Math.max(10, Math.ceil((next.resetAt - now) / 1000));
+  await setJson(rlKey, next, ttl);
+  return next;
+}
+
+async function clearPinRateLimit(rlKey) {
+  await deleteJson(rlKey);
+}
 
 function resolveGoogleClientConfig() {
   const rawEnv = String(process.env.GOOGLE_CLIENT_ID || '').trim();
@@ -161,6 +212,9 @@ module.exports = async function handler(req, res) {
 
     const displayName = user?.displayName || session.displayName || session.email.split('@')[0];
     const pairCode = user?.pairCode || session.pairCode || '482910';
+    if (user && pairCode) {
+      await indexPairCode(session.email, pairCode).catch(() => {});
+    }
     const remainingMs = session.exp ? Number(session.exp) - Date.now() : 0;
     let activeToken = rawToken;
     let expiresAt = session.exp || (Date.now() + SESSION_TTL_MS);
@@ -246,6 +300,7 @@ module.exports = async function handler(req, res) {
       createdAt: existing?.createdAt || Date.now()
     };
     await setJson(`user:${verified.email}`, user);
+    await indexPairCode(verified.email, pairCode, existing?.pairCode).catch(() => {});
 
     const token = signSession({
       email: user.email,
@@ -292,6 +347,13 @@ module.exports = async function handler(req, res) {
       displayName: session.displayName || session.email.split('@')[0],
       createdAt: Date.now()
     };
+    const idxRes = await indexPairCode(session.email, newPin, existing?.pairCode);
+    if (idxRes.conflict) {
+      return res.status(409).json({
+        error: 'This Pairing PIN is already used by another account. Choose a different PIN.',
+        errorCode: 'PIN_ALREADY_IN_USE'
+      });
+    }
     const updatedUser = {
       ...baseUser,
       pairCode: newPin
@@ -316,6 +378,188 @@ module.exports = async function handler(req, res) {
       displayName: updatedUser.displayName,
       pairCode: newPin,
       accountProof
+    });
+  }
+
+  if (action === 'otp-create') {
+    const session = requireUser(req);
+    if (!session) {
+      return res.status(401).json({ error: 'Authentication required', errorCode: 'AUTH_REQUIRED' });
+    }
+    if (!hasSameOriginOrCsrfHeader(req)) {
+      return res.status(403).json({ error: 'Missing CSRF header' });
+    }
+    let user = await getJson(`user:${session.email}`);
+    if (!user || !user.passwordHash) {
+      const restored = await rehydrateUserFromProof(readAccountProofCookie(req), session.email);
+      if (restored) user = restored;
+    }
+    const otp = String(crypto.randomInt(100000, 1000000));
+    const otpKey = `otp:${sha256Hex(`droidlink-otp:${otp}`)}`;
+    const expiresAt = Date.now() + OTP_TTL_SEC * 1000;
+    await setJson(
+      otpKey,
+      {
+        email: session.email,
+        displayName: user?.displayName || session.displayName || session.email.split('@')[0],
+        pairCode: user?.pairCode || session.pairCode || '482910',
+        expiresAt
+      },
+      OTP_TTL_SEC
+    );
+    return res.status(200).json({
+      ok: true,
+      otp,
+      expiresAt,
+      ttlSeconds: OTP_TTL_SEC,
+      storageMode: getStorageMode()
+    });
+  }
+
+  if (action === 'pin') {
+    if (!hasSameOriginOrCsrfHeader(req)) {
+      return res.status(403).json({ error: 'Missing CSRF header' });
+    }
+    const storageMode = getStorageMode();
+    const rawEmail = normalizeEmail(body.email);
+    const cleanPin = String(body.pin ?? body.otp ?? body.pairCode ?? '').replace(/\D/g, '').slice(0, 8);
+    if (cleanPin.length < 4) {
+      return res.status(400).json({
+        error: 'Enter a valid 4-8 digit OTP or Pairing PIN.',
+        errorCode: 'INVALID_PIN_FORMAT',
+        storageMode
+      });
+    }
+
+    const rlKey = rawEmail ? `pinrl:email:${rawEmail}` : `pinrl:ip:${getClientIpHash(req)}`;
+    const rl = await checkPinRateLimit(rlKey);
+    if (rl.limited) {
+      return res.status(429).json({
+        error: `Too many failed PIN attempts. Try again in ${rl.retryAfterSec}s.`,
+        errorCode: 'PIN_RATE_LIMITED',
+        retryAfterSec: rl.retryAfterSec,
+        storageMode
+      });
+    }
+
+    // Check single-use time-limited OTP first (works with or without email).
+    const otpKey = `otp:${sha256Hex(`droidlink-otp:${cleanPin}`)}`;
+    const otpRecord = await getJson(otpKey);
+    if (
+      otpRecord &&
+      Number(otpRecord.expiresAt || 0) > Date.now() &&
+      (!rawEmail || normalizeEmail(otpRecord.email) === rawEmail)
+    ) {
+      await deleteJson(otpKey);
+      await clearPinRateLimit(rlKey);
+      const targetEmail = normalizeEmail(otpRecord.email);
+      const user = await getJson(`user:${targetEmail}`);
+      const displayName = user?.displayName || otpRecord.displayName || targetEmail.split('@')[0];
+      const pairCode = user?.pairCode || otpRecord.pairCode || '482910';
+      const token = signSession({
+        email: targetEmail,
+        displayName,
+        pairCode,
+        authProvider: 'otp',
+        exp: Date.now() + SESSION_TTL_MS
+      });
+      const accountProof = user?.passwordHash ? buildAccountProof(user) : '';
+      setSessionCookie(res, token, req);
+      if (accountProof) {
+        setAccountProofCookie(res, accountProof, req);
+      }
+      return res.status(200).json({
+        token,
+        email: targetEmail,
+        displayName,
+        pairCode,
+        accountProof,
+        authProvider: 'otp',
+        storageMode
+      });
+    }
+
+    // Without email, also allow permanent Pairing PIN lookup via hashed pairidx (rate-limited by IP).
+    if (!rawEmail || !rawEmail.includes('@')) {
+      const matchedEmail = await lookupEmailByPairCode(cleanPin);
+      if (matchedEmail) {
+        const matchedUser = await getJson(`user:${matchedEmail}`);
+        if (matchedUser && matchedUser.pairCode && constantTimeStringEqual(cleanPin, String(matchedUser.pairCode).trim())) {
+          await clearPinRateLimit(rlKey);
+          const token = signSession({
+            email: matchedUser.email,
+            displayName: matchedUser.displayName,
+            pairCode: matchedUser.pairCode,
+            authProvider: 'pin',
+            exp: Date.now() + SESSION_TTL_MS
+          });
+          const accountProof = matchedUser.passwordHash ? buildAccountProof(matchedUser) : '';
+          setSessionCookie(res, token, req);
+          if (accountProof) {
+            setAccountProofCookie(res, accountProof, req);
+          }
+          return res.status(200).json({
+            token,
+            email: matchedUser.email,
+            displayName: matchedUser.displayName,
+            pairCode: matchedUser.pairCode,
+            accountProof,
+            authProvider: 'pin',
+            storageMode
+          });
+        }
+      }
+      await recordPinFailure(rlKey);
+      return res.status(401).json({
+        error: 'Incorrect Pairing PIN or expired OTP.',
+        errorCode: 'WRONG_PIN',
+        storageMode
+      });
+    }
+
+    let user = await getJson(`user:${rawEmail}`);
+    if (!user || !user.pairCode) {
+      const restored = await rehydrateUserFromProof(body.accountProof || readAccountProofCookie(req), rawEmail);
+      if (restored) user = restored;
+    }
+    if (!user || !user.pairCode) {
+      await recordPinFailure(rlKey);
+      return res.status(401).json({
+        error: 'No account found for this Gmail.',
+        errorCode: 'ACCOUNT_NOT_FOUND',
+        storageMode
+      });
+    }
+    if (!constantTimeStringEqual(cleanPin, String(user.pairCode).trim())) {
+      await recordPinFailure(rlKey);
+      return res.status(401).json({
+        error: 'Incorrect Pairing PIN or OTP.',
+        errorCode: 'WRONG_PIN',
+        storageMode
+      });
+    }
+
+    await clearPinRateLimit(rlKey);
+    const token = signSession({
+      email: user.email,
+      displayName: user.displayName,
+      pairCode: user.pairCode,
+      authProvider: 'pin',
+      exp: Date.now() + SESSION_TTL_MS
+    });
+    const accountProof = user.passwordHash ? buildAccountProof(user) : '';
+    setSessionCookie(res, token, req);
+    if (accountProof) {
+      setAccountProofCookie(res, accountProof, req);
+    }
+    return res.status(200).json({
+      token,
+      email: user.email,
+      displayName: user.displayName,
+      pairCode: user.pairCode,
+      accountProof,
+      authProvider: 'pin',
+      storageMode
     });
   }
 
@@ -354,6 +598,7 @@ module.exports = async function handler(req, res) {
       createdAt: existing?.createdAt || Date.now()
     };
     await setJson(`user:${email}`, user);
+    await indexPairCode(email, pairCode, existing?.pairCode).catch(() => {});
 
     const token = signSession({
       email,
@@ -401,6 +646,9 @@ module.exports = async function handler(req, res) {
         errorCode: 'WRONG_PASSWORD',
         storageMode
       });
+    }
+    if (user.pairCode) {
+      await indexPairCode(user.email, user.pairCode).catch(() => {});
     }
     const token = signSession({
       email: user.email,

@@ -75,6 +75,17 @@ data class CloudDeviceRecord(
     val batteryPercent: Long = 100L,
     val accessibilityReady: Boolean = false,
     val vercelUrl: String? = null,
+    val controllerUids: List<String> = emptyList(),
+    val localIp: String? = null,
+    val lastEvent: String? = null,
+    val sirenActive: Boolean = false,
+    val cameraStreaming: Boolean = false,
+    val screenMonitoring: Boolean = false,
+    val micActive: Boolean = false,
+    val emiLocked: Boolean = false,
+    val shizukuReady: Boolean = false,
+    val gpsLat: Double? = null,
+    val gpsLon: Double? = null,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 )

@@ -19,6 +19,10 @@ service cloud.firestore {
       return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
     }
 
+    function isValidPinHash(h) {
+      return h is string && h.matches('^[a-f0-9]{64}$');
+    }
+
     function incoming() {
       return request.resource.data;
     }
@@ -40,6 +44,17 @@ service cloud.firestore {
              data.batteryPercent is int && data.batteryPercent >= 0 && data.batteryPercent <= 100 &&
              data.accessibilityReady is bool &&
              (!('vercelUrl' in data) || (data.vercelUrl is string && data.vercelUrl.size() <= 300)) &&
+             (!('controllerUids' in data) || (data.controllerUids is list && data.controllerUids.size() <= 20)) &&
+             (!('localIp' in data) || (data.localIp is string && data.localIp.size() <= 64)) &&
+             (!('lastEvent' in data) || (data.lastEvent is string && data.lastEvent.size() <= 200)) &&
+             (!('sirenActive' in data) || data.sirenActive is bool) &&
+             (!('cameraStreaming' in data) || data.cameraStreaming is bool) &&
+             (!('screenMonitoring' in data) || data.screenMonitoring is bool) &&
+             (!('micActive' in data) || data.micActive is bool) &&
+             (!('emiLocked' in data) || data.emiLocked is bool) &&
+             (!('shizukuReady' in data) || data.shizukuReady is bool) &&
+             (!('gpsLat' in data) || (data.gpsLat is number && data.gpsLat >= -90 && data.gpsLat <= 90)) &&
+             (!('gpsLon' in data) || (data.gpsLon is number && data.gpsLon >= -180 && data.gpsLon <= 180)) &&
              isValidTimestamp(data.updatedAt);
     }
 
@@ -55,9 +70,89 @@ service cloud.firestore {
              isValidTimestamp(data.updatedAt);
     }
 
+    function isValidPairLink(data) {
+      return data.ownerUid is string && data.ownerUid.size() >= 1 && data.ownerUid.size() <= 128 &&
+             data.ownerName is string && data.ownerName.size() >= 1 && data.ownerName.size() <= 80 &&
+             (!('ownerEmail' in data) || (data.ownerEmail is string && data.ownerEmail.size() <= 160)) &&
+             isValidPinHash(data.pinHash) &&
+             data.controllerUids is list && data.controllerUids.size() <= 20 &&
+             data.active is bool &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidPairedHost(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             isValidId(data.hostUid) &&
+             data.hostName is string && data.hostName.size() >= 1 && data.hostName.size() <= 80 &&
+             (!('hostEmail' in data) || (data.hostEmail is string && data.hostEmail.size() <= 160)) &&
+             isValidPinHash(data.pinHash) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidDirectCommand(data) {
+      return isValidId(data.hostUid) &&
+             isValidId(data.senderUid) &&
+             (!('senderEmail' in data) || (data.senderEmail is string && data.senderEmail.size() <= 160)) &&
+             isValidId(data.deviceId) &&
+             (!('pinHash' in data) || (data.pinHash is string && (data.pinHash.size() == 0 || isValidPinHash(data.pinHash)))) &&
+             data.type is string && data.type.size() >= 1 && data.type.size() <= 64 &&
+             (!('commandText' in data) || (data.commandText is string && data.commandText.size() <= 400)) &&
+             data.status is string && data.status in ['PENDING', 'DONE', 'FAILED'] &&
+             (!('result' in data) || (data.result is string && data.result.size() <= 1500)) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    // Get-only hashed Pairing PIN lookup table (no enumeration/list allowed)
+    match /pairLinks/{pinHash} {
+      allow get: if isSignedIn() && isValidPinHash(pinHash);
+      allow list: if false;
+
+      allow create: if isSignedIn() &&
+                       isValidPinHash(pinHash) &&
+                       incoming().ownerUid == request.auth.uid &&
+                       incoming().pinHash == pinHash &&
+                       incoming().keys().hasAll([
+                         'ownerUid', 'ownerName', 'pinHash', 'controllerUids', 'active', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'ownerUid', 'ownerEmail', 'ownerName', 'pinHash', 'controllerUids', 'active', 'createdAt', 'updatedAt'
+                       ]) &&
+                       isValidTimestamp(incoming().createdAt) &&
+                       isValidPairLink(incoming());
+
+      allow update: if isSignedIn() && isValidPinHash(pinHash) && (
+        (
+          isOwner(existing().ownerUid) &&
+          incoming().ownerUid == existing().ownerUid &&
+          incoming().pinHash == existing().pinHash &&
+          incoming().createdAt == existing().createdAt &&
+          isValidPairLink(incoming()) &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'ownerEmail', 'ownerName', 'controllerUids', 'active', 'updatedAt'
+          ])
+        ) || (
+          existing().active == true &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['controllerUids', 'updatedAt']) &&
+          incoming().controllerUids is list &&
+          incoming().controllerUids.size() <= 20 &&
+          !(request.auth.uid in existing().controllerUids) &&
+          request.auth.uid in incoming().controllerUids &&
+          incoming().controllerUids.hasAll(existing().controllerUids) &&
+          incoming().controllerUids.size() == existing().controllerUids.size() + 1 &&
+          isValidTimestamp(incoming().updatedAt)
+        )
+      );
+
+      allow delete: if isSignedIn() && isValidPinHash(pinHash) && isOwner(existing().ownerUid);
+    }
+
     match /users/{userId}/devices/{deviceId} {
-      allow get: if isOwner(userId) && isValidId(deviceId);
-      allow list: if isOwner(userId);
+      allow get: if isValidId(deviceId) && (
+        isOwner(userId) ||
+        (isSignedIn() && 'controllerUids' in resource.data && request.auth.uid in resource.data.controllerUids)
+      );
+      allow list: if isOwner(userId) ||
+                     (isSignedIn() && 'controllerUids' in resource.data && request.auth.uid in resource.data.controllerUids);
 
       allow create: if isOwner(userId) &&
                        isValidId(deviceId) &&
@@ -68,7 +163,10 @@ service cloud.firestore {
                        ]) &&
                        incoming().keys().hasOnly([
                          'userId', 'deviceName', 'deviceModel', 'androidVersion',
-                         'online', 'batteryPercent', 'accessibilityReady', 'vercelUrl', 'createdAt', 'updatedAt'
+                         'online', 'batteryPercent', 'accessibilityReady', 'vercelUrl',
+                         'controllerUids', 'localIp', 'lastEvent', 'sirenActive',
+                         'cameraStreaming', 'screenMonitoring', 'micActive', 'emiLocked',
+                         'shizukuReady', 'gpsLat', 'gpsLon', 'createdAt', 'updatedAt'
                        ]) &&
                        isValidTimestamp(incoming().createdAt) &&
                        isValidDeviceRecord(incoming());
@@ -80,7 +178,10 @@ service cloud.firestore {
                        incoming().createdAt == existing().createdAt &&
                        incoming().diff(existing()).affectedKeys().hasOnly([
                          'deviceName', 'deviceModel', 'androidVersion',
-                         'online', 'batteryPercent', 'accessibilityReady', 'vercelUrl', 'updatedAt'
+                         'online', 'batteryPercent', 'accessibilityReady', 'vercelUrl',
+                         'controllerUids', 'localIp', 'lastEvent', 'sirenActive',
+                         'cameraStreaming', 'screenMonitoring', 'micActive', 'emiLocked',
+                         'shizukuReady', 'gpsLat', 'gpsLon', 'updatedAt'
                        ]);
 
       allow delete: if isOwner(userId) && isValidId(deviceId);
@@ -114,6 +215,86 @@ service cloud.firestore {
                        ]);
 
       allow delete: if isOwner(userId) && isValidId(recordingId);
+    }
+
+    match /users/{userId}/pairedHosts/{hostUid} {
+      allow get: if isOwner(userId) && isValidId(hostUid);
+      allow list: if isOwner(userId);
+
+      allow create: if isOwner(userId) &&
+                       isValidId(hostUid) &&
+                       incoming().userId == request.auth.uid &&
+                       incoming().hostUid == hostUid &&
+                       incoming().keys().hasAll([
+                         'userId', 'hostUid', 'hostName', 'pinHash', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'hostUid', 'hostEmail', 'hostName', 'pinHash', 'createdAt', 'updatedAt'
+                       ]) &&
+                       isValidTimestamp(incoming().createdAt) &&
+                       isValidPairedHost(incoming());
+
+      allow update: if isOwner(userId) &&
+                       isValidId(hostUid) &&
+                       isValidPairedHost(incoming()) &&
+                       incoming().userId == existing().userId &&
+                       incoming().hostUid == existing().hostUid &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'hostEmail', 'hostName', 'pinHash', 'updatedAt'
+                       ]);
+
+      allow delete: if isOwner(userId) && isValidId(hostUid);
+    }
+
+    match /users/{userId}/commands/{cmdId} {
+      allow get: if isValidId(cmdId) && (
+        isOwner(userId) ||
+        (isSignedIn() && existing().senderUid == request.auth.uid)
+      );
+      allow list: if isOwner(userId) ||
+                     (isSignedIn() && resource.data.senderUid == request.auth.uid);
+
+      allow create: if isSignedIn() &&
+                       isValidId(cmdId) &&
+                       incoming().hostUid == userId &&
+                       incoming().senderUid == request.auth.uid &&
+                       incoming().status == 'PENDING' &&
+                       incoming().keys().hasAll([
+                         'hostUid', 'senderUid', 'deviceId', 'type', 'status', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'hostUid', 'senderUid', 'senderEmail', 'deviceId', 'pinHash',
+                         'type', 'commandText', 'status', 'result', 'createdAt', 'updatedAt'
+                       ]) &&
+                       isValidTimestamp(incoming().createdAt) &&
+                       isValidDirectCommand(incoming()) && (
+                         request.auth.uid == userId || (
+                           'pinHash' in incoming() &&
+                           isValidPinHash(incoming().pinHash) &&
+                           exists(/databases/$(database)/documents/pairLinks/$(incoming().pinHash)) &&
+                           get(/databases/$(database)/documents/pairLinks/$(incoming().pinHash)).data.ownerUid == userId &&
+                           get(/databases/$(database)/documents/pairLinks/$(incoming().pinHash)).data.active == true &&
+                           request.auth.uid in get(/databases/$(database)/documents/pairLinks/$(incoming().pinHash)).data.controllerUids
+                         )
+                       );
+
+      allow update: if isOwner(userId) &&
+                       isValidId(cmdId) &&
+                       isValidDirectCommand(incoming()) &&
+                       incoming().hostUid == existing().hostUid &&
+                       incoming().senderUid == existing().senderUid &&
+                       incoming().deviceId == existing().deviceId &&
+                       incoming().type == existing().type &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'status', 'result', 'updatedAt'
+                       ]);
+
+      allow delete: if isValidId(cmdId) && (
+        isOwner(userId) ||
+        (isSignedIn() && existing().senderUid == request.auth.uid)
+      );
     }
   }
 }

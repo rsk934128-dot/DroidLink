@@ -1972,6 +1972,208 @@ test('auth router resolves action from req.url, embedded route query, path suffi
   }
 });
 
+test('Prisma planLimitReached Postgres error returns HTTP 503 with DATABASE_PLAN_LIMIT errorCode', async () => {
+  const { dir } = setupTempEnv();
+  try {
+    process.env.PRISMA_DATABASE_URL = 'postgres://u:p@db.prisma.io:5432/postgres?sslmode=require';
+    globalThis.__droidlinkPgPool = {
+      async query() {
+        throw new Error(
+          'Failed to identify your database: Your account has restrictions: planLimitReached. Please contact Prisma support to resolve account restrictions.'
+        );
+      }
+    };
 
+    const apiIndex = require('../api/index');
+    const store = require('../api/_lib/store');
+    assert.equal(store.isDatabaseRestrictionError(new Error('account has restrictions: planLimitReached')), true);
+    assert.equal(store.isDatabaseRestrictionError(new Error('Connection refused')), false);
 
+    const res = createMockRes();
+    await apiIndex(
+      {
+        method: 'POST',
+        url: '/api/auth?action=login',
+        query: { route: 'auth', action: 'login' },
+        headers: { host: 'example.vercel.app', 'x-requested-with': 'DroidLink' },
+        body: { action: 'login', email: 'user@gmail.com', password: 'Password123!' }
+      },
+      res
+    );
+    assert.equal(res.statusCode, 503);
+    assert.equal(res.body.errorCode, 'DATABASE_PLAN_LIMIT');
+    assert.match(res.body.error, /planLimitReached/i);
+    assert.match(res.body.error, /Upstash Redis/i);
+  } finally {
+    delete globalThis.__droidlinkPgPool;
+    delete process.env.PRISMA_DATABASE_URL;
+    if (globalThis.__droidlinkPgState) {
+      globalThis.__droidlinkPgState.url = '';
+      globalThis.__droidlinkPgState.pool = null;
+      globalThis.__droidlinkPgState.initPromise = null;
+      globalThis.__droidlinkPgState.lastCleanupAt = 0;
+    }
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('auth otp-create and pin login support single-use OTP, Gmail+pairCode, and brute-force rate limiting', async () => {
+  const { dir } = setupTempEnv();
+  try {
+    const authHandler = require('../api/_routes/auth');
+    const csrfHeaders = { host: 'example.vercel.app', 'x-requested-with': 'DroidLink' };
+
+    const regRes = createMockRes();
+    await authHandler(
+      {
+        method: 'POST',
+        query: { action: 'register' },
+        headers: csrfHeaders,
+        body: { email: 'pinowner@gmail.com', password: 'StrongPassword123', pairCode: '739204' }
+      },
+      regRes
+    );
+    assert.equal(regRes.statusCode, 200);
+    const { token } = regRes.body;
+
+    // otp-create requires authentication
+    const unauthOtp = createMockRes();
+    await authHandler(
+      { method: 'POST', query: { action: 'otp-create' }, headers: csrfHeaders, body: {} },
+      unauthOtp
+    );
+    assert.equal(unauthOtp.statusCode, 401);
+
+    // Authenticated user creates a 6-digit single-use OTP
+    const createOtp = createMockRes();
+    await authHandler(
+      {
+        method: 'POST',
+        query: { action: 'otp-create' },
+        headers: { ...csrfHeaders, authorization: `Bearer ${token}` },
+        body: { action: 'otp-create' }
+      },
+      createOtp
+    );
+    assert.equal(createOtp.statusCode, 200);
+    assert.match(createOtp.body.otp, /^\d{6}$/);
+    const otp = createOtp.body.otp;
+
+    // Login using only the 6-digit OTP (no Gmail required)
+    const otpLoginRes = createMockRes();
+    await authHandler(
+      {
+        method: 'POST',
+        query: { action: 'pin' },
+        headers: csrfHeaders,
+        body: { action: 'pin', pin: otp }
+      },
+      otpLoginRes
+    );
+    assert.equal(otpLoginRes.statusCode, 200);
+    assert.equal(otpLoginRes.body.email, 'pinowner@gmail.com');
+    assert.equal(otpLoginRes.body.authProvider, 'otp');
+    assert.ok(otpLoginRes.body.token);
+
+    // Reusing the same OTP must fail (single-use)
+    const reuseRes = createMockRes();
+    await authHandler(
+      {
+        method: 'POST',
+        query: { action: 'pin' },
+        headers: { ...csrfHeaders, 'x-forwarded-for': '203.0.113.9' },
+        body: { action: 'pin', pin: otp }
+      },
+      reuseRes
+    );
+    assert.equal(reuseRes.statusCode, 401);
+    assert.equal(reuseRes.body.errorCode, 'WRONG_PIN');
+
+    // Login using ONLY permanent Pairing PIN (no Gmail, no link)
+    const pinOnlyRes = createMockRes();
+    await authHandler(
+      {
+        method: 'POST',
+        query: { action: 'pin' },
+        headers: { ...csrfHeaders, 'x-forwarded-for': '203.0.113.10' },
+        body: { action: 'pin', pin: '739204' }
+      },
+      pinOnlyRes
+    );
+    assert.equal(pinOnlyRes.statusCode, 200);
+    assert.equal(pinOnlyRes.body.email, 'pinowner@gmail.com');
+    assert.equal(pinOnlyRes.body.authProvider, 'pin');
+    assert.ok(pinOnlyRes.body.token);
+
+    // Second account cannot hijack an already-claimed Pairing PIN
+    const reg2Res = createMockRes();
+    await authHandler(
+      {
+        method: 'POST',
+        query: { action: 'register' },
+        headers: csrfHeaders,
+        body: { email: 'otheruser@gmail.com', password: 'StrongPassword123', pairCode: '651982' }
+      },
+      reg2Res
+    );
+    assert.equal(reg2Res.statusCode, 200);
+    const conflictRes = createMockRes();
+    await authHandler(
+      {
+        method: 'POST',
+        query: { action: 'set-pin' },
+        headers: { ...csrfHeaders, authorization: `Bearer ${reg2Res.body.token}` },
+        body: { action: 'set-pin', pairCode: '739204' }
+      },
+      conflictRes
+    );
+    assert.equal(conflictRes.statusCode, 409);
+    assert.equal(conflictRes.body.errorCode, 'PIN_ALREADY_IN_USE');
+
+    // Login with Gmail + permanent pairCode works
+    const pinOkRes = createMockRes();
+    await authHandler(
+      {
+        method: 'POST',
+        query: { action: 'pin' },
+        headers: csrfHeaders,
+        body: { action: 'pin', email: 'pinowner@gmail.com', pin: '739204' }
+      },
+      pinOkRes
+    );
+    assert.equal(pinOkRes.statusCode, 200);
+    assert.equal(pinOkRes.body.authProvider, 'pin');
+    assert.ok(pinOkRes.body.token);
+
+    // 5 failed attempts trigger 429 PIN_RATE_LIMITED
+    for (let i = 0; i < 5; i++) {
+      const badRes = createMockRes();
+      await authHandler(
+        {
+          method: 'POST',
+          query: { action: 'pin' },
+          headers: csrfHeaders,
+          body: { action: 'pin', email: 'pinowner@gmail.com', pin: '000000' }
+        },
+        badRes
+      );
+      assert.equal(badRes.statusCode, 401);
+      assert.equal(badRes.body.errorCode, 'WRONG_PIN');
+    }
+    const blockedRes = createMockRes();
+    await authHandler(
+      {
+        method: 'POST',
+        query: { action: 'pin' },
+        headers: csrfHeaders,
+        body: { action: 'pin', email: 'pinowner@gmail.com', pin: '739204' }
+      },
+      blockedRes
+    );
+    assert.equal(blockedRes.statusCode, 429);
+    assert.equal(blockedRes.body.errorCode, 'PIN_RATE_LIMITED');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
 

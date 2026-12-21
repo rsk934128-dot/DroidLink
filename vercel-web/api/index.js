@@ -58,6 +58,13 @@ module.exports = async function handler(req, res) {
   try {
     return await fn(req, res);
   } catch (err) {
-    return res.status(500).json({ error: err?.message || 'Internal server error' });
+    const status = Number(err?.statusCode) >= 400 && Number(err?.statusCode) < 600
+      ? Number(err.statusCode)
+      : 500;
+    const payload = { error: err?.message || 'Internal server error' };
+    if (err?.errorCode) {
+      payload.errorCode = String(err.errorCode);
+    }
+    return res.status(status).json(payload);
   }
 };

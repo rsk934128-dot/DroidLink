@@ -20,7 +20,27 @@ function getKvToken() {
 }
 
 const POSTGRES_URL_RE = /^postgres(?:ql)?:\/\//i;
-const PG_CLEANUP_INTERVAL_MS = 5 * 60 * 1000;
+const PG_CLEANUP_INTERVAL_MS = 15 * 60 * 1000;
+const DB_RESTRICTION_RE = /planlimitreached|account has restrictions|prisma support|compute time quota|data transfer quota|storage quota exceeded/i;
+const DB_RESTRICTION_MESSAGE =
+  'Database account limit reached (planLimitReached). Resolve or upgrade your Prisma Postgres account in Prisma Console, switch Vercel Storage to Upstash Redis / Vercel KV (KV_REST_API_URL & KV_REST_API_TOKEN) or Neon Postgres, or remove the restricted PRISMA_DATABASE_URL / DATABASE_URL / POSTGRES_URL env var and redeploy.';
+
+function isDatabaseRestrictionError(err) {
+  if (!err) return false;
+  if (err.errorCode === 'DATABASE_PLAN_LIMIT') return true;
+  const text = [err.message, err.detail, err.hint].filter(Boolean).join(' ');
+  return DB_RESTRICTION_RE.test(text);
+}
+
+function normalizeDatabaseError(err) {
+  if (!err || !isDatabaseRestrictionError(err)) return err;
+  if (err.errorCode === 'DATABASE_PLAN_LIMIT' && err.statusCode === 503) return err;
+  const wrapped = new Error(DB_RESTRICTION_MESSAGE);
+  wrapped.statusCode = 503;
+  wrapped.errorCode = 'DATABASE_PLAN_LIMIT';
+  wrapped.cause = err;
+  return wrapped;
+}
 
 function getPostgresUrl() {
   const candidates = [
@@ -138,7 +158,7 @@ async function ensurePgTable() {
       );
     })().catch((err) => {
       state.initPromise = null;
-      throw err;
+      throw normalizeDatabaseError(err);
     });
   }
   await state.initPromise;
@@ -318,22 +338,26 @@ async function getJson(key) {
     }
   }
   if (isPostgresEnabled()) {
-    const pool = await ensurePgTable();
-    const res = await pool.query(
-      'SELECT value, expires_at FROM droidlink_kv WHERE key = $1',
-      [String(key)]
-    );
-    const row = res && res.rows && res.rows[0];
-    if (!row) return null;
-    const exp = Number(row.expires_at || 0);
-    if (exp > 0 && Date.now() > exp) {
-      pool.query(
-        'DELETE FROM droidlink_kv WHERE key = $1 AND expires_at > 0 AND expires_at <= $2',
-        [String(key), Date.now()]
-      ).catch(() => {});
-      return null;
+    try {
+      const pool = await ensurePgTable();
+      const res = await pool.query(
+        'SELECT value, expires_at FROM droidlink_kv WHERE key = $1',
+        [String(key)]
+      );
+      const row = res && res.rows && res.rows[0];
+      if (!row) return null;
+      const exp = Number(row.expires_at || 0);
+      if (exp > 0 && Date.now() > exp) {
+        pool.query(
+          'DELETE FROM droidlink_kv WHERE key = $1 AND expires_at > 0 AND expires_at <= $2',
+          [String(key), Date.now()]
+        ).catch(() => {});
+        return null;
+      }
+      return row.value === undefined ? null : row.value;
+    } catch (err) {
+      throw normalizeDatabaseError(err);
     }
-    return row.value === undefined ? null : row.value;
   }
   syncFromDiskIfNeeded();
   const entry = memStore.get(key);
@@ -357,18 +381,24 @@ async function setJson(key, value, ttlSeconds = 0) {
     return;
   }
   if (isPostgresEnabled()) {
-    const pool = await ensurePgTable();
-    const now = Date.now();
-    const expiresAt = ttlSeconds > 0 ? now + ttlSeconds * 1000 : 0;
-    await pool.query(
-      'INSERT INTO droidlink_kv (key, value, expires_at, updated_at) ' +
-        'VALUES ($1, $2::jsonb, $3, $4) ' +
-        'ON CONFLICT (key) DO UPDATE ' +
-        'SET value = EXCLUDED.value, expires_at = EXCLUDED.expires_at, updated_at = EXCLUDED.updated_at',
-      [String(key), serialized, expiresAt, now]
-    );
-    maybeCleanupExpiredPgRows(pool);
-    return;
+    try {
+      const pool = await ensurePgTable();
+      const now = Date.now();
+      const expiresAt = ttlSeconds > 0 ? now + ttlSeconds * 1000 : 0;
+      await pool.query(
+        'INSERT INTO droidlink_kv (key, value, expires_at, updated_at) ' +
+          'VALUES ($1, $2::jsonb, $3, $4) ' +
+          'ON CONFLICT (key) DO UPDATE ' +
+          'SET value = EXCLUDED.value, expires_at = EXCLUDED.expires_at, updated_at = EXCLUDED.updated_at',
+        [String(key), serialized, expiresAt, now]
+      );
+      if (!isEphemeralKey(key)) {
+        maybeCleanupExpiredPgRows(pool);
+      }
+      return;
+    } catch (err) {
+      throw normalizeDatabaseError(err);
+    }
   }
   syncFromDiskIfNeeded();
   memStore.set(key, {
@@ -386,9 +416,13 @@ async function deleteJson(key) {
     return;
   }
   if (isPostgresEnabled()) {
-    const pool = await ensurePgTable();
-    await pool.query('DELETE FROM droidlink_kv WHERE key = $1', [String(key)]);
-    return;
+    try {
+      const pool = await ensurePgTable();
+      await pool.query('DELETE FROM droidlink_kv WHERE key = $1', [String(key)]);
+      return;
+    } catch (err) {
+      throw normalizeDatabaseError(err);
+    }
   }
   syncFromDiskIfNeeded();
   const existed = memStore.delete(key);
@@ -409,31 +443,35 @@ async function pushQueue(key, item, ttlSeconds = 120, maxItems = 120) {
     return;
   }
   if (isPostgresEnabled()) {
-    const pool = await ensurePgTable();
-    const now = Date.now();
-    const expiresAt = ttlSeconds > 0 ? now + ttlSeconds * 1000 : 0;
-    const itemJson = JSON.stringify(item);
-    await pool.query(
-      'INSERT INTO droidlink_kv (key, value, expires_at, updated_at) ' +
-        'VALUES ($1, jsonb_build_array($2::jsonb), $3, $4) ' +
-        'ON CONFLICT (key) DO UPDATE SET ' +
-        'value = COALESCE((' +
-          'SELECT jsonb_agg(elem ORDER BY ord) FROM (' +
-            'SELECT elem, ord FROM jsonb_array_elements(' +
-              'CASE ' +
-                "WHEN (droidlink_kv.expires_at = 0 OR droidlink_kv.expires_at > $4) AND jsonb_typeof(droidlink_kv.value) = 'array' " +
-                  'THEN droidlink_kv.value || jsonb_build_array($2::jsonb) ' +
-                'ELSE jsonb_build_array($2::jsonb) ' +
-              'END' +
-            ') WITH ORDINALITY AS t(elem, ord) ' +
-            'ORDER BY ord DESC LIMIT $5' +
-          ') capped' +
-        '), jsonb_build_array($2::jsonb)), ' +
-        'expires_at = $3, updated_at = $4',
-      [String(key), itemJson, expiresAt, now, cap]
-    );
-    maybeCleanupExpiredPgRows(pool);
-    return;
+    try {
+      const pool = await ensurePgTable();
+      const now = Date.now();
+      const expiresAt = ttlSeconds > 0 ? now + ttlSeconds * 1000 : 0;
+      const itemJson = JSON.stringify(item);
+      await pool.query(
+        'INSERT INTO droidlink_kv (key, value, expires_at, updated_at) ' +
+          'VALUES ($1, jsonb_build_array($2::jsonb), $3, $4) ' +
+          'ON CONFLICT (key) DO UPDATE SET ' +
+          'value = COALESCE((' +
+            'SELECT jsonb_agg(elem ORDER BY ord) FROM (' +
+              'SELECT elem, ord FROM jsonb_array_elements(' +
+                'CASE ' +
+                  "WHEN (droidlink_kv.expires_at = 0 OR droidlink_kv.expires_at > $4) AND jsonb_typeof(droidlink_kv.value) = 'array' " +
+                    'THEN droidlink_kv.value || jsonb_build_array($2::jsonb) ' +
+                  'ELSE jsonb_build_array($2::jsonb) ' +
+                'END' +
+              ') WITH ORDINALITY AS t(elem, ord) ' +
+              'ORDER BY ord DESC LIMIT $5' +
+            ') capped' +
+          '), jsonb_build_array($2::jsonb)), ' +
+          'expires_at = $3, updated_at = $4',
+        [String(key), itemJson, expiresAt, now, cap]
+      );
+      maybeCleanupExpiredPgRows(pool);
+      return;
+    } catch (err) {
+      throw normalizeDatabaseError(err);
+    }
   }
   const list = (await getJson(key)) || [];
   list.push(item);
@@ -457,16 +495,20 @@ async function drainQueue(key) {
     return items;
   }
   if (isPostgresEnabled()) {
-    const pool = await ensurePgTable();
-    const res = await pool.query(
-      'DELETE FROM droidlink_kv WHERE key = $1 RETURNING value, expires_at',
-      [String(key)]
-    );
-    const row = res && res.rows && res.rows[0];
-    if (!row) return [];
-    const exp = Number(row.expires_at || 0);
-    if (exp > 0 && Date.now() > exp) return [];
-    return Array.isArray(row.value) ? row.value : [];
+    try {
+      const pool = await ensurePgTable();
+      const res = await pool.query(
+        'DELETE FROM droidlink_kv WHERE key = $1 RETURNING value, expires_at',
+        [String(key)]
+      );
+      const row = res && res.rows && res.rows[0];
+      if (!row) return [];
+      const exp = Number(row.expires_at || 0);
+      if (exp > 0 && Date.now() > exp) return [];
+      return Array.isArray(row.value) ? row.value : [];
+    } catch (err) {
+      throw normalizeDatabaseError(err);
+    }
   }
   syncFromDiskIfNeeded();
   const list = (await getJson(key)) || [];
@@ -734,6 +776,43 @@ function normalizeEmail(email) {
   return String(email || '').trim().toLowerCase();
 }
 
+function getPairIndexKey(pin) {
+  const cleanPin = String(pin || '').replace(/\D/g, '').slice(0, 8);
+  if (cleanPin.length < 4) return '';
+  const digest = crypto.createHash('sha256').update(`droidlink-pair:${cleanPin}`).digest('hex');
+  return `pairidx:${digest}`;
+}
+
+async function lookupEmailByPairCode(pin) {
+  const key = getPairIndexKey(pin);
+  if (!key) return '';
+  const entry = await getJson(key);
+  if (!entry || typeof entry !== 'object') return '';
+  return normalizeEmail(entry.email);
+}
+
+async function indexPairCode(email, pin, previousPin = '') {
+  const cleanEmail = normalizeEmail(email);
+  const cleanPin = String(pin || '').replace(/\D/g, '').slice(0, 8);
+  if (!cleanEmail || cleanPin.length < 4) return { ok: false, conflict: false };
+  const newKey = getPairIndexKey(cleanPin);
+  const existing = await getJson(newKey);
+  const existingEmail = normalizeEmail(existing?.email);
+  if (existingEmail && existingEmail !== cleanEmail) {
+    return { ok: false, conflict: true };
+  }
+  const cleanPrev = String(previousPin || '').replace(/\D/g, '').slice(0, 8);
+  if (cleanPrev.length >= 4 && cleanPrev !== cleanPin) {
+    const prevKey = getPairIndexKey(cleanPrev);
+    const prevEntry = await getJson(prevKey);
+    if (normalizeEmail(prevEntry?.email) === cleanEmail) {
+      await deleteJson(prevKey);
+    }
+  }
+  await setJson(newKey, { email: cleanEmail, updatedAt: Date.now() });
+  return { ok: true, conflict: false };
+}
+
 module.exports = {
   ONLINE_WINDOW_MS,
   SESSION_TTL_SEC,
@@ -766,5 +845,10 @@ module.exports = {
   setSignedCookie,
   readSignedCookie,
   clearNamedCookie,
-  normalizeEmail
+  normalizeEmail,
+  getPairIndexKey,
+  lookupEmailByPairCode,
+  indexPairCode,
+  isDatabaseRestrictionError,
+  normalizeDatabaseError
 };

@@ -101,6 +101,10 @@ fun SettingsScreen(
     onRequestShizukuPermission: () -> Unit = {},
     onShizukuAutoGrantAndBoost: () -> Unit = {},
     onShizukuBoostOnly: () -> Unit = {},
+    onToggleCalculatorLock: (Boolean) -> Unit = {},
+    onSaveCalculatorPin: (String, Boolean) -> Boolean = { _, _ -> false },
+    onToggleCalculatorAutoLock: (Boolean) -> Unit = {},
+    onLockAppNow: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -315,6 +319,17 @@ fun SettingsScreen(
                         Text(strings.firebaseSignOutBtn)
                     }
                 }
+            }
+
+            // Calculator Lock (opt-in privacy screen)
+            item {
+                CalculatorLockSettingsCard(
+                    settings = settings,
+                    onToggleEnabled = onToggleCalculatorLock,
+                    onSavePin = onSaveCalculatorPin,
+                    onToggleAutoLockOnBg = onToggleCalculatorAutoLock,
+                    onLockNow = onLockAppNow
+                )
             }
 
             // Website Upload & Portal Settings

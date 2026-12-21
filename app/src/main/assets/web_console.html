@@ -1333,6 +1333,7 @@
             <div class="btn-row">
               <span id="screenStatusBadge" class="pill">Offline</span>
               <button class="primary" onclick="postApi('/api/screen/start')" data-i18n="btnStartScreen">স্ক্রিন শেয়ার অনুরোধ</button>
+              <button type="button" id="btnCaptureScreen" class="cyan-btn" onclick="captureAndDownloadScreenFrame()" data-i18n="btnCaptureScreen" title="Capture &amp; download high-resolution screenshot">📸 স্ক্রিনশট (.png)</button>
               <button class="cyan-btn" onclick="reconnectMedia('screen')">↻ WebRTC</button>
               <button class="danger" onclick="postApi('/api/screen/stop')" data-i18n="btnStopScreen">বন্ধ</button>
             </div>
@@ -2330,6 +2331,7 @@
         screenTitle: 'WebRTC লাইভ স্ক্রিন ও রিমোট কন্ট্রোল',
         screenSub: 'রিয়েল-টাইম WebRTC ভিডিও + DataChannel দিয়ে দ্রুত ক্লিক (Tap) ও সোয়াইপ কন্ট্রোল',
         btnStartScreen: 'স্ক্রিন শেয়ার অনুরোধ',
+        btnCaptureScreen: '📸 স্ক্রিনশট (.png)',
         btnStopScreen: 'বন্ধ',
         screenEmpty: 'মোবাইলের স্ক্রিন WebRTC দিয়ে লাইভ দেখতে "স্ক্রিন শেয়ার অনুরোধ" বাটনে ক্লিক করুন।',
         remoteControlToggleLbl: 'ড্রয়েডলিংক রিমোট কন্ট্রোল (ON / OFF)',
@@ -2579,6 +2581,7 @@
         screenTitle: 'WebRTC Live Screen & Remote Control',
         screenSub: 'Real-time WebRTC video + DataChannel for ultra-fast Tap, Swipe & Navigation control',
         btnStartScreen: 'Request Screen Share',
+        btnCaptureScreen: '📸 Screenshot (.png)',
         btnStopScreen: 'Stop',
         screenEmpty: 'Click "Request Screen Share" above to mirror and control via WebRTC.',
         remoteControlToggleLbl: 'DroidLink Remote Control (ON / OFF)',
@@ -5259,6 +5262,93 @@
 
     function downloadSnapshot() {
       window.open(withToken('/api/camera/snapshot'), '_blank');
+    }
+
+    function buildScreenshotFilename(ext) {
+      const d = new Date();
+      const pad = (n) => String(n).padStart(2, '0');
+      const stamp = `${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}-${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}`;
+      return `droidlink-screen-${stamp}.${ext}`;
+    }
+
+    function triggerBlobDownload(blob, filename) {
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = filename;
+      a.style.display = 'none';
+      document.body.appendChild(a);
+      a.click();
+      setTimeout(() => {
+        a.remove();
+        URL.revokeObjectURL(url);
+      }, 1500);
+    }
+
+    async function captureAndDownloadScreenFrame() {
+      const btn = document.getElementById('btnCaptureScreen');
+      if (btn && btn.disabled) return;
+      if (btn) btn.disabled = true;
+      const isBn = (typeof lang !== 'undefined' && lang === 'bn');
+      try {
+        // 1. Prefer full-resolution live WebRTC video frame
+        if (screenVideo && screenVideo.videoWidth > 0 && screenVideo.videoHeight > 0 && screenVideo.readyState >= 2) {
+          const w = screenVideo.videoWidth;
+          const h = screenVideo.videoHeight;
+          const canvas = document.createElement('canvas');
+          canvas.width = w;
+          canvas.height = h;
+          const ctx = canvas.getContext('2d');
+          ctx.drawImage(screenVideo, 0, 0, w, h);
+          const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/png'));
+          if (blob && blob.size > 0) {
+            triggerBlobDownload(blob, buildScreenshotFilename('png'));
+            showToast(isBn ? `স্ক্রিনশট সেভ হয়েছে (${w}×${h})` : `Screenshot saved (${w}×${h})`);
+            return;
+          }
+        }
+
+        // 2. Fallback to loaded MJPEG/image stream frame at native resolution
+        if (screenImg && screenImg.naturalWidth > 0 && screenImg.naturalHeight > 0) {
+          try {
+            const w = screenImg.naturalWidth;
+            const h = screenImg.naturalHeight;
+            const canvas = document.createElement('canvas');
+            canvas.width = w;
+            canvas.height = h;
+            const ctx = canvas.getContext('2d');
+            ctx.drawImage(screenImg, 0, 0, w, h);
+            const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/png'));
+            if (blob && blob.size > 0) {
+              triggerBlobDownload(blob, buildScreenshotFilename('png'));
+              showToast(isBn ? `স্ক্রিনশট সেভ হয়েছে (${w}×${h})` : `Screenshot saved (${w}×${h})`);
+              return;
+            }
+          } catch (_canvasErr) {
+            // Fall through to authenticated server fetch below
+          }
+        }
+
+        // 3. Fallback to high-resolution host frame / Shizuku capture endpoint
+        const resp = await fetch(withToken(`/api/screen/frame?hq=1&download=1&ts=${Date.now()}`), { cache: 'no-store' });
+        if (!resp.ok) {
+          showToast(isBn ? 'এখন কোনো স্ক্রিন ফ্রেম পাওয়া যায়নি — আগে "স্ক্রিন শেয়ার অনুরোধ" চালু করুন' : 'No screen frame available yet — start Screen Share first');
+          return;
+        }
+        const blob = await resp.blob();
+        if (!blob || blob.size === 0) {
+          showToast(isBn ? 'স্ক্রিনশট খালি এসেছে — আবার চেষ্টা করুন' : 'Screenshot frame was empty — please retry');
+          return;
+        }
+        const ct = (resp.headers.get('Content-Type') || blob.type || '').toLowerCase();
+        const ext = ct.includes('png') ? 'png' : 'jpg';
+        triggerBlobDownload(blob, buildScreenshotFilename(ext));
+        showToast(isBn ? `হাই-রেজ স্ক্রিনশট ডাউনলোড হয়েছে (.${ext})` : `High-res screenshot downloaded (.${ext})`);
+      } catch (_err) {
+        showToast(isBn ? 'স্ক্রিনশট ডাউনলোড করা যায়নি' : 'Failed to capture screenshot');
+      } finally {
+        if (btn) btn.disabled = false;
+      }
     }
 
     function spawnRipple(clientX, clientY) {

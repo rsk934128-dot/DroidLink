@@ -209,7 +209,7 @@ class RemoteCameraService : Service(), LifecycleOwner {
             )
         }
         return try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                 val primaryOk = runCatching {
                     startForeground(
                         NotificationHelper.NOTIF_ID_REMOTE_CAMERA,

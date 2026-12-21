@@ -159,6 +159,12 @@ data class RemoteGoogleConfig(
     val reachable: Boolean = true
 )
 
+data class RemoteLoginOtp(
+    val otp: String,
+    val expiresAtMs: Long,
+    val ttlSeconds: Int = 300
+)
+
 data class RemoteTerminalLine(
     val id: Long,
     val command: String,
@@ -247,5 +253,8 @@ data class RemoteControllerUiState(
     val isControllerLocked: Boolean = false,
     val lockError: String? = null,
     val lockFailedAttempts: Int = 0,
-    val lockCooldownUntilMs: Long = 0L
+    val lockCooldownUntilMs: Long = 0L,
+    val loginOtpCode: String = "",
+    val loginOtpExpiresAtMs: Long = 0L,
+    val isCreatingOtp: Boolean = false
 )

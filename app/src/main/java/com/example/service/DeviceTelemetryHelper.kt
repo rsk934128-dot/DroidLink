@@ -332,10 +332,14 @@ object DeviceTelemetryHelper {
         val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
         val active = cm?.activeNetwork
         val caps = cm?.getNetworkCapabilities(active)
+        val hasVpn = caps?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true
         val transport = when {
             caps?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true -> "Wi-Fi"
             caps?.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) == true -> "Cellular"
             caps?.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) == true -> "Ethernet"
+            caps?.hasTransport(NetworkCapabilities.TRANSPORT_BLUETOOTH) == true -> "Bluetooth"
+            hasVpn -> "VPN"
+            caps?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) == true -> "Connected"
             else -> "Offline"
         }
         val dataType = if (hasPhoneStatePermission(context)) {
@@ -352,7 +356,9 @@ object DeviceTelemetryHelper {
                 }
             }.getOrDefault("")
         } else ""
-        return listOf(transport, dataType).filter { it.isNotBlank() }.joinToString(" • ")
+        return listOf(transport, dataType, if (hasVpn && transport != "VPN") "VPN" else "")
+            .filter { it.isNotBlank() }
+            .joinToString(" • ")
     }
 
     fun readNetworkTransportName(context: Context): String {
@@ -361,14 +367,26 @@ object DeviceTelemetryHelper {
                 ?: return@runCatching "Offline"
             val active = cm.activeNetwork ?: return@runCatching "Offline"
             val caps = cm.getNetworkCapabilities(active) ?: return@runCatching "Offline"
-            when {
+            val hasVpn = caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)
+            val base = when {
                 caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> "Wi-Fi"
                 caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> "Cellular"
                 caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) -> "Ethernet"
+                caps.hasTransport(NetworkCapabilities.TRANSPORT_BLUETOOTH) -> "Bluetooth"
+                hasVpn -> "VPN"
                 caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) -> "Connected"
                 else -> "Offline"
             }
+            if (hasVpn && base != "VPN" && base != "Offline") "$base (VPN)" else base
         }.getOrDefault("Unknown")
+    }
+
+    fun isMeteredNetwork(context: Context): Boolean {
+        return runCatching {
+            val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+                ?: return@runCatching false
+            cm.isActiveNetworkMetered
+        }.getOrDefault(false)
     }
 
     @SuppressLint("MissingPermission")

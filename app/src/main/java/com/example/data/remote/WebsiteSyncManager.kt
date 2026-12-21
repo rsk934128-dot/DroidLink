@@ -332,6 +332,8 @@ class WebsiteSyncManager(
             caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> "wifi"
             caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> "cell"
             caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) -> "eth"
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_BLUETOOTH) -> "bt"
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN) -> "vpn"
             else -> "other"
         }
         val validated = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
@@ -367,6 +369,8 @@ class WebsiteSyncManager(
                     networkCapabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> "wifi"
                     networkCapabilities.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> "cell"
                     networkCapabilities.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) -> "eth"
+                    networkCapabilities.hasTransport(NetworkCapabilities.TRANSPORT_BLUETOOTH) -> "bt"
+                    networkCapabilities.hasTransport(NetworkCapabilities.TRANSPORT_VPN) -> "vpn"
                     else -> "other"
                 }
                 val validated = networkCapabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)

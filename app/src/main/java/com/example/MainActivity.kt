@@ -131,6 +131,7 @@ import com.example.ui.DroidLinkViewModel
 import com.example.ui.RemoteControllerViewModel
 import com.example.ui.screens.AdminScreen
 import com.example.ui.screens.AuthScreen
+import com.example.ui.screens.CalculatorLockScreen
 import com.example.ui.screens.DashboardScreen
 import com.example.ui.screens.NetworkMapScreen
 import com.example.ui.screens.PortalScreen
@@ -176,6 +177,37 @@ class MainActivity : ComponentActivity() {
     }
 
     private var pendingPermissionAction: String? = null
+    private var activeFloatingActionMode: android.view.ActionMode? = null
+
+    private fun finishActiveFloatingActionMode() {
+        val mode = activeFloatingActionMode ?: return
+        activeFloatingActionMode = null
+        runCatching { mode.finish() }
+    }
+
+    override fun onActionModeStarted(mode: android.view.ActionMode?) {
+        super.onActionModeStarted(mode)
+        if (mode?.type == android.view.ActionMode.TYPE_FLOATING) {
+            activeFloatingActionMode = mode
+        }
+    }
+
+    override fun onActionModeFinished(mode: android.view.ActionMode?) {
+        if (activeFloatingActionMode === mode) {
+            activeFloatingActionMode = null
+        }
+        super.onActionModeFinished(mode)
+    }
+
+    override fun onPause() {
+        finishActiveFloatingActionMode()
+        super.onPause()
+    }
+
+    override fun onDestroy() {
+        finishActiveFloatingActionMode()
+        super.onDestroy()
+    }
 
     private val deepLinkPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -443,9 +475,19 @@ fun DroidLinkRoot(viewModel: DroidLinkViewModel = viewModel()) {
         }
     }
 
+    var unlockedCalculatorSession by rememberSaveable { mutableStateOf(false) }
+    val latestSettings by rememberUpdatedState(settings)
+
     DisposableEffect(lifecycleOwner, credentialManager) {
         val observer = LifecycleEventObserver { _, event ->
             val firebaseAuth = safeFirebaseAuth()
+            if (event == Lifecycle.Event.ON_STOP &&
+                latestSettings.calculatorLockEnabled &&
+                latestSettings.calculatorPinHash.isNotBlank() &&
+                latestSettings.calculatorAutoLockOnBg
+            ) {
+                unlockedCalculatorSession = false
+            }
             if (event == Lifecycle.Event.ON_START && firebaseAuth?.currentUser != null) {
                 verifyFirebaseSessionToken(
                     context = context,
@@ -465,6 +507,21 @@ fun DroidLinkRoot(viewModel: DroidLinkViewModel = viewModel()) {
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
+    var hostUnlockedWithPin by rememberSaveable { mutableStateOf(false) }
+
+    val shouldShowCalculatorLock =
+        settings.calculatorLockEnabled &&
+            settings.calculatorPinHash.isNotBlank() &&
+            !unlockedCalculatorSession
+    if (shouldShowCalculatorLock) {
+        CalculatorLockScreen(
+            pinSalt = settings.calculatorPinSalt,
+            pinHash = settings.calculatorPinHash,
+            onUnlock = { unlockedCalculatorSession = true }
+        )
+        return
+    }
+
     val controllerVm: RemoteControllerViewModel = viewModel()
     val isControllerPartition = settings.activeAppPartition == "CONTROLLER"
 
@@ -481,17 +538,22 @@ fun DroidLinkRoot(viewModel: DroidLinkViewModel = viewModel()) {
     }
 
     val user = currentUser
-    val isSignedIn = user != null || settings.loggedInAccountEmail.isNotBlank()
+    val isSignedIn = user != null || settings.loggedInAccountEmail.isNotBlank() || hostUnlockedWithPin
     if (!isSignedIn) {
         AuthScreen(
             useBengali = settings.useBengaliUi,
             useDarkTheme = settings.useDarkTheme,
             savedVercelUrl = settings.vercelRelayUrl,
             savedEmail = settings.pairedAccountEmail,
+            savedPairingPin = settings.pairingPin,
             onToggleLanguage = { viewModel.toggleLanguage() },
             onToggleTheme = { viewModel.toggleTheme() },
             onAuthSuccess = {
                 currentUser = safeFirebaseAuth()?.currentUser
+            },
+            onHostPinUnlock = {
+                hostUnlockedWithPin = true
+                runCatching { com.example.service.WebPortalService.start(context) }
             },
             onGmailPasswordSubmit = { email, password, isRegister, vercelUrl, name, skipWebsiteCheck, onResult ->
                 viewModel.authenticateWithGmailPassword(
@@ -507,17 +569,24 @@ fun DroidLinkRoot(viewModel: DroidLinkViewModel = viewModel()) {
             onSwitchToController = { viewModel.setActiveAppPartition("CONTROLLER") }
         )
     } else {
-        val sessionKey = user?.uid ?: "local:${settings.loggedInAccountEmail}"
+        val sessionKey = user?.uid ?: if (hostUnlockedWithPin) "local_pin_host" else "local:${settings.loggedInAccountEmail}"
         key(sessionKey) {
             DroidLinkAuthenticatedShell(
                 viewModel = viewModel,
                 firebaseUserId = user?.uid,
-                userEmail = user?.email?.takeIf { it.isNotBlank() } ?: settings.loggedInAccountEmail,
+                userEmail = user?.email?.takeIf { it.isNotBlank() }
+                    ?: settings.loggedInAccountEmail.ifBlank { "Local PIN Host" },
                 userDisplayName = user?.displayName?.takeIf { it.isNotBlank() }
-                    ?: settings.loggedInAccountName,
+                    ?: settings.loggedInAccountName.ifBlank { "Local Host" },
                 onFirebaseAuthUpdated = {
-                    currentUser = safeFirebaseAuth()?.currentUser
-                }
+                    val refreshed = safeFirebaseAuth()?.currentUser
+                    currentUser = refreshed
+                    if (refreshed == null) {
+                        hostUnlockedWithPin = false
+                    }
+                },
+                onLockAppNow = { unlockedCalculatorSession = false },
+                onCalculatorUnlockedSession = { unlockedCalculatorSession = true }
             )
         }
     }
@@ -530,7 +599,9 @@ private fun DroidLinkAuthenticatedShell(
     firebaseUserId: String?,
     userEmail: String,
     userDisplayName: String,
-    onFirebaseAuthUpdated: () -> Unit
+    onFirebaseAuthUpdated: () -> Unit,
+    onLockAppNow: () -> Unit = {},
+    onCalculatorUnlockedSession: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -1733,7 +1804,20 @@ private fun DroidLinkAuthenticatedShell(
                             onOpenShizuku = openShizukuAction,
                             onRequestShizukuPermission = requestShizukuPermissionAction,
                             onShizukuAutoGrantAndBoost = shizukuAutoGrantAndBoostAction,
-                            onShizukuBoostOnly = shizukuBoostOnlyAction
+                            onShizukuBoostOnly = shizukuBoostOnlyAction,
+                            onToggleCalculatorLock = { enabled ->
+                                if (enabled) onCalculatorUnlockedSession()
+                                viewModel.setCalculatorLockEnabled(enabled)
+                            },
+                            onSaveCalculatorPin = { pin, enableLock ->
+                                val ok = viewModel.saveCalculatorPin(pin, enableLock)
+                                if (ok && enableLock) onCalculatorUnlockedSession()
+                                ok
+                            },
+                            onToggleCalculatorAutoLock = { enabled ->
+                                viewModel.setCalculatorAutoLockOnBg(enabled)
+                            },
+                            onLockAppNow = onLockAppNow
                         )
                     }
                 }

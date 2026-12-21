@@ -20,6 +20,7 @@ class ControllerAuthException(message: String, val errorCode: String = "", val h
     IllegalStateException(message)
 
 object RemoteControllerClient {
+    const val DEFAULT_CLOUD_URL = "https://droidlink-sage.vercel.app"
     private val jsonMedia = "application/json; charset=utf-8".toMediaType()
 
     private val fileRpcClient by lazy {
@@ -47,6 +48,23 @@ object RemoteControllerClient {
             val portPart = if (uri.port > 0) ":${uri.port}" else ""
             "$scheme://$host$portPart"
         }.getOrDefault("")
+    }
+
+    fun isLocalHostUrl(raw: String): Boolean {
+        val normalized = normalizeOriginUrl(raw)
+        if (normalized.isBlank()) return false
+        val host = runCatching { URI(normalized).host?.lowercase().orEmpty() }.getOrDefault("")
+        if (host.isBlank()) return false
+        if (host == "localhost" || host == "127.0.0.1" || host == "::1" || host.endsWith(".local")) return true
+        val ipv4 = Regex("^(\\d{1,3})\\.(\\d{1,3})\\.(\\d{1,3})\\.(\\d{1,3})$").matchEntire(host)
+        if (ipv4 != null) {
+            val a = ipv4.groupValues[1].toIntOrNull() ?: return false
+            val b = ipv4.groupValues[2].toIntOrNull() ?: return false
+            if (a == 10 || a == 127) return true
+            if (a == 192 && b == 168) return true
+            if (a == 172 && b in 16..31) return true
+        }
+        return false
     }
 
     private fun enc(value: String): String = URLEncoder.encode(value, Charsets.UTF_8.name())
@@ -105,6 +123,78 @@ object RemoteControllerClient {
         }
     }
 
+    suspend fun loginWithPin(
+        rawUrl: String,
+        pin: String,
+        email: String = ""
+    ): Result<RemoteAuthSession> = withContext(Dispatchers.IO) {
+        runCatching {
+            val base = normalizeOriginUrl(rawUrl.ifBlank { DEFAULT_CLOUD_URL })
+            if (base.isBlank()) throw IllegalArgumentException("Enter a valid server URL.")
+            val cleanPin = pin.filter { it.isDigit() }.take(8)
+            if (cleanPin.length < 4) {
+                throw ControllerAuthException("PIN must be 4-8 digits.", "INVALID_PIN_FORMAT", 400)
+            }
+            val cleanEmail = email.trim().lowercase()
+            if (isLocalHostUrl(base)) {
+                val body = JSONObject().apply {
+                    put("pin", cleanPin)
+                }
+                val req = Request.Builder()
+                    .url("$base/api/auth/pin")
+                    .withControllerHeaders()
+                    .post(body.toString().toRequestBody(jsonMedia))
+                    .build()
+                parseAuthResponse(base, req, fallbackPairCode = cleanPin, fallbackProvider = "pin")
+            } else {
+                val body = JSONObject().apply {
+                    put("action", "pin")
+                    put("pin", cleanPin)
+                    if (cleanEmail.isNotBlank()) put("email", cleanEmail)
+                }
+                val req = Request.Builder()
+                    .url("$base/api/auth?action=pin")
+                    .withControllerHeaders()
+                    .post(body.toString().toRequestBody(jsonMedia))
+                    .build()
+                parseAuthResponse(base, req, fallbackPairCode = cleanPin, fallbackProvider = "pin")
+            }
+        }
+    }
+
+    suspend fun createLoginOtp(
+        rawUrl: String,
+        token: String
+    ): Result<RemoteLoginOtp> = withContext(Dispatchers.IO) {
+        runCatching {
+            val base = normalizeOriginUrl(rawUrl)
+            if (base.isBlank()) throw IllegalArgumentException("Enter a valid server URL.")
+            val req = Request.Builder()
+                .url("$base/api/auth?action=otp-create")
+                .withControllerHeaders(token)
+                .post("{\"action\":\"otp-create\"}".toRequestBody(jsonMedia))
+                .build()
+            CloudHttpClient.executeWithFallback { client ->
+                client.newCall(req).execute().use { resp ->
+                    val raw = resp.body?.string().orEmpty()
+                    val json = runCatching { JSONObject(raw) }.getOrNull()
+                    if (resp.code == 401) throw ControllerAuthException("Session expired", "SESSION_EXPIRED", 401)
+                    if (!resp.isSuccessful) {
+                        val code = json?.optString("errorCode").orEmpty()
+                        val msg = json?.optString("error").orEmpty().ifBlank { "HTTP ${resp.code}" }
+                        throw ControllerAuthException(msg, code, resp.code)
+                    }
+                    val otp = json?.optString("otp").orEmpty().trim()
+                    if (otp.isBlank()) throw IllegalStateException("Server did not return an OTP.")
+                    val ttl = json?.optInt("ttlSeconds", 300) ?: 300
+                    val exp = json?.optLong("expiresAt", System.currentTimeMillis() + ttl * 1000L)
+                        ?: (System.currentTimeMillis() + ttl * 1000L)
+                    RemoteLoginOtp(otp = otp, expiresAtMs = exp, ttlSeconds = ttl)
+                }
+            }
+        }
+    }
+
     suspend fun fetchGoogleConfig(rawUrl: String): Result<RemoteGoogleConfig> = withContext(Dispatchers.IO) {
         runCatching {
             val base = normalizeOriginUrl(rawUrl)
@@ -133,7 +223,12 @@ object RemoteControllerClient {
         }
     }
 
-    private fun parseAuthResponse(baseUrl: String, req: Request): RemoteAuthSession {
+    private fun parseAuthResponse(
+        baseUrl: String,
+        req: Request,
+        fallbackPairCode: String = "",
+        fallbackProvider: String = "email"
+    ): RemoteAuthSession {
         return CloudHttpClient.executeWithFallback { client ->
             client.newCall(req).execute().use { resp ->
                 val raw = resp.body?.string().orEmpty()
@@ -151,8 +246,8 @@ object RemoteControllerClient {
                     token = token,
                     email = json?.optString("email").orEmpty().trim().lowercase(),
                     displayName = json?.optString("displayName").orEmpty().trim(),
-                    pairCode = json?.optString("pairCode").orEmpty().trim(),
-                    authProvider = json?.optString("authProvider").orEmpty().ifBlank { "email" },
+                    pairCode = json?.optString("pairCode").orEmpty().trim().ifBlank { fallbackPairCode },
+                    authProvider = json?.optString("authProvider").orEmpty().ifBlank { fallbackProvider },
                     vercelUrl = baseUrl
                 )
             }

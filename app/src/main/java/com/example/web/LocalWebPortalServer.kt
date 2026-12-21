@@ -1301,31 +1301,66 @@ class LocalWebPortalServer(
                     }
 
                     method == "GET" && path == "/api/screen/frame" -> {
-                        val frame = ServiceStateBus.latestScreenFrame
-                        if (frame != null) {
-                            sendResponse(output, 200, "image/jpeg", frame)
-                        } else if (com.example.shizuku.ShizukuManager.status.value.isPrivilegedActive) {
-                            val shizukuJpeg = com.example.shizuku.ShizukuManager.captureScreenshotJpeg(
-                                maxWidth = 720,
-                                quality = 65
-                            )
-                            if (shizukuJpeg != null) {
-                                val header = (
-                                    "HTTP/1.1 200 OK\r\n" +
-                                        "Content-Type: image/jpeg\r\n" +
-                                        "X-DroidLink-Source: shizuku\r\n" +
-                                        "Cache-Control: no-store\r\n" +
-                                        "Content-Length: ${shizukuJpeg.size}\r\n" +
-                                        "Connection: close\r\n\r\n"
-                                    ).toByteArray(StandardCharsets.UTF_8)
-                                output.write(header)
-                                output.write(shizukuJpeg)
-                                output.flush()
+                        val qp = parseQueryParams(query)
+                        val wantHq = qp["hq"] == "1" || qp["hq"].equals("true", ignoreCase = true)
+                        val wantDownload = qp["download"] == "1" || qp["download"].equals("true", ignoreCase = true)
+                        val ts = System.currentTimeMillis()
+                        val writeFrame = { bytes: ByteArray, contentType: String, ext: String, sourceLabel: String ->
+                            val disp = if (wantDownload) {
+                                "Content-Disposition: attachment; filename=\"droidlink-screen-$ts.$ext\"\r\n"
                             } else {
+                                ""
+                            }
+                            val header = (
+                                "HTTP/1.1 200 OK\r\n" +
+                                    "Content-Type: $contentType\r\n" +
+                                    "X-DroidLink-Source: $sourceLabel\r\n" +
+                                    "Cache-Control: no-store\r\n" +
+                                    disp +
+                                    "Content-Length: ${bytes.size}\r\n" +
+                                    "Connection: close\r\n\r\n"
+                                ).toByteArray(StandardCharsets.UTF_8)
+                            output.write(header)
+                            output.write(bytes)
+                            output.flush()
+                        }
+
+                        val shizukuActive = com.example.shizuku.ShizukuManager.status.value.isPrivilegedActive
+                        val hqPng = if (wantHq && shizukuActive) {
+                            com.example.shizuku.ShizukuManager.captureScreenshotPng()
+                        } else {
+                            null
+                        }
+                        val frame = ServiceStateBus.latestScreenFrame
+                        when {
+                            hqPng != null && hqPng.isNotEmpty() -> {
+                                writeFrame(hqPng, "image/png", "png", "shizuku-hq")
+                            }
+                            frame != null && frame.isNotEmpty() -> {
+                                writeFrame(frame, "image/jpeg", "jpg", "screen-live")
+                            }
+                            shizukuActive -> {
+                                val shizukuFallback = if (wantHq) {
+                                    com.example.shizuku.ShizukuManager.captureScreenshotJpeg(
+                                        maxWidth = 1080,
+                                        quality = 85,
+                                        maxBytes = 900_000
+                                    )
+                                } else {
+                                    com.example.shizuku.ShizukuManager.captureScreenshotJpeg(
+                                        maxWidth = 720,
+                                        quality = 65
+                                    )
+                                }
+                                if (shizukuFallback != null && shizukuFallback.isNotEmpty()) {
+                                    writeFrame(shizukuFallback, "image/jpeg", "jpg", "shizuku")
+                                } else {
+                                    sendJson(output, 404, JSONObject().put("error", "No screen frame"))
+                                }
+                            }
+                            else -> {
                                 sendJson(output, 404, JSONObject().put("error", "No screen frame"))
                             }
-                        } else {
-                            sendJson(output, 404, JSONObject().put("error", "No screen frame"))
                         }
                     }
 

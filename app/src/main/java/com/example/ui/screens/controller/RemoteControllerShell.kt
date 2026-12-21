@@ -8,8 +8,10 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.AdminPanelSettings
@@ -56,7 +58,16 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Surface
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.data.remote.ControllerTab
+import com.example.ui.DirectPairViewModel
 import com.example.ui.RemoteControllerViewModel
 import com.example.ui.screens.StatusPill
 
@@ -80,8 +91,25 @@ fun RemoteControllerShell(
     onSwitchToHost: () -> Unit
 ) {
     val state by controllerVm.state.collectAsStateWithLifecycle()
+    val directVm: DirectPairViewModel = viewModel()
+    val directState by directVm.state.collectAsStateWithLifecycle()
+    var useDirectMode by rememberSaveable { mutableStateOf(!state.isAuthenticated) }
     val snackbarHostState = remember { SnackbarHostState() }
     val lifecycleOwner = LocalLifecycleOwner.current
+
+    LaunchedEffect(directState.statusMessage) {
+        val msg = directState.statusMessage
+        if (!msg.isNullOrBlank()) {
+            snackbarHostState.showSnackbar(msg)
+            directVm.clearMessages()
+        }
+    }
+
+    LaunchedEffect(state.isAuthenticated) {
+        if (state.isAuthenticated) {
+            useDirectMode = false
+        }
+    }
 
     DisposableEffect(lifecycleOwner) {
         controllerVm.setPartitionVisible(true)
@@ -200,7 +228,7 @@ fun RemoteControllerShell(
                         }
                     },
                     actions = {
-                        if (state.isAuthenticated && !state.isControllerLocked) {
+                        if (!useDirectMode && state.isAuthenticated && !state.isControllerLocked) {
                             if (state.lockEnabled) {
                                 FilledTonalIconButton(
                                     onClick = { controllerVm.lockController(useBengali) },
@@ -260,7 +288,7 @@ fun RemoteControllerShell(
                 )
             },
             bottomBar = {
-                if (state.isAuthenticated && !state.isControllerLocked && !useRail) {
+                if (!useDirectMode && state.isAuthenticated && !state.isControllerLocked && !useRail) {
                     NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
                         navItems.forEach { item ->
                             val selected = state.activeTab == item.tab
@@ -296,7 +324,97 @@ fun RemoteControllerShell(
                     onSelectController = { }
                 )
 
-                if (!state.isAuthenticated) {
+                Surface(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 4.dp),
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f))
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Surface(
+                            onClick = {
+                                useDirectMode = true
+                                directVm.refreshAuthAndPin()
+                            },
+                            shape = RoundedCornerShape(8.dp),
+                            color = if (useDirectMode) MaterialTheme.colorScheme.primaryContainer
+                            else MaterialTheme.colorScheme.surface.copy(alpha = 0f),
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp)
+                                .testTag("ctrl_mode_direct")
+                        ) {
+                            Text(
+                                text = if (useBengali) "Direct (Vercel ছাড়া)" else "Direct (No Vercel)",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = if (useDirectMode) FontWeight.Bold else FontWeight.Medium,
+                                color = if (useDirectMode) MaterialTheme.colorScheme.onPrimaryContainer
+                                else MaterialTheme.colorScheme.onSurfaceVariant,
+                                textAlign = TextAlign.Center,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 14.dp)
+                            )
+                        }
+                        Surface(
+                            onClick = { useDirectMode = false },
+                            shape = RoundedCornerShape(8.dp),
+                            color = if (!useDirectMode) MaterialTheme.colorScheme.secondaryContainer
+                            else MaterialTheme.colorScheme.surface.copy(alpha = 0f),
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp)
+                                .testTag("ctrl_mode_vercel")
+                        ) {
+                            Text(
+                                text = if (useBengali) "Vercel / LAN" else "Vercel / LAN",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = if (!useDirectMode) FontWeight.Bold else FontWeight.Medium,
+                                color = if (!useDirectMode) MaterialTheme.colorScheme.onSecondaryContainer
+                                else MaterialTheme.colorScheme.onSurfaceVariant,
+                                textAlign = TextAlign.Center,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 14.dp)
+                            )
+                        }
+                    }
+                }
+
+                NetworkStatusBanner(
+                    useBengali = useBengali,
+                    dataSaverEnabled = state.dataSaverMode,
+                    onToggleDataSaver = { controllerVm.toggleDataSaverMode(useBengali) }
+                )
+
+                if (useDirectMode) {
+                    DirectControllerPanel(
+                        state = directState,
+                        useBengali = useBengali,
+                        onSignedIn = { directVm.refreshAuthAndPin() },
+                        onPublishMyPin = { directVm.publishMyPairingPin(useBengali) },
+                        onRotateMyPin = { directVm.rotateMyPairingPin(useBengali) },
+                        onRevokeControllers = { directVm.revokeAllControllers(useBengali) },
+                        onJoinByPin = { directVm.joinByPairingPin(it, useBengali) },
+                        onSelectHost = { directVm.selectHost(it) },
+                        onRemoveHost = { directVm.removePairedHost(it, useBengali) },
+                        onSelectDevice = { directVm.selectDevice(it) },
+                        onSendCommand = { type, cmdText -> directVm.sendCommand(type, cmdText, useBengali) },
+                        onLocalPinLogin = { localUrl, pin ->
+                            controllerVm.loginWithPin(localUrl, "", pin, useBn = useBengali)
+                        },
+                        localPinLoading = state.isAuthLoading,
+                        localPinError = state.authError
+                    )
+                } else if (!state.isAuthenticated) {
                     ControllerAuthView(
                         uiState = state,
                         useBengali = useBengali,
@@ -305,6 +423,9 @@ fun RemoteControllerShell(
                         },
                         onGoogleTokenSubmit = { url, token ->
                             controllerVm.loginWithGoogleIdToken(url, token, useBn = useBengali)
+                        },
+                        onPinSubmit = { url, email, pin ->
+                            controllerVm.loginWithPin(url, email, pin, useBn = useBengali)
                         },
                         onCheckGoogleConfig = { url -> controllerVm.checkGoogleConfig(url) }
                     )
@@ -362,7 +483,8 @@ fun RemoteControllerShell(
                                     onRemoveOffline = { controllerVm.removeOfflineDevices(useBengali) },
                                     onQuickCommand = { type, extras -> controllerVm.sendCommand(type, extras) },
                                     onRefresh = { controllerVm.refreshStatus() },
-                                    onToggleDataSaver = { controllerVm.toggleDataSaverMode(useBengali) }
+                                    onToggleDataSaver = { controllerVm.toggleDataSaverMode(useBengali) },
+                                    onGenerateOtp = { controllerVm.generateLoginOtp(useBengali) }
                                 )
 
                                 ControllerTab.LIVE -> ControllerLiveTab(

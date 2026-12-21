@@ -1,6 +1,13 @@
 package com.example.ui.screens.controller
 
+import android.content.ContentValues
+import android.content.Context
+import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.os.Build
+import android.os.Environment
+import android.provider.MediaStore
+import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -51,12 +58,23 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalContext
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
+import java.io.FileOutputStream
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -69,6 +87,14 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.material.icons.filled.Fullscreen
+import androidx.compose.material.icons.filled.FullscreenExit
+import androidx.compose.material3.FilledTonalIconButton
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import com.example.data.remote.ControllerLiveSubTab
 import com.example.data.remote.RemoteControllerUiState
 import com.example.ui.screens.ConsoleCard
@@ -91,6 +117,56 @@ fun ControllerLiveTab(
     onToggleLivePaused: () -> Unit = {}
 ) {
     val dev = state.activeDevice
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var fullScreenTarget by remember { mutableStateOf<ControllerLiveSubTab?>(null) }
+
+    val saveCurrentScreenshot: () -> Unit = {
+        val raw = state.screenFrame?.bytes
+        if (raw == null || raw.isEmpty()) {
+            Toast.makeText(
+                context,
+                if (useBengali) "এখন কোনো স্ক্রিন ফ্রেম নেই — আগে স্ক্রিন শুরু করুন"
+                else "No screen frame yet — start Screen Share first",
+                Toast.LENGTH_SHORT
+            ).show()
+        } else {
+            scope.launch {
+                val res = saveScreenFrameToGallery(context, raw)
+                res.onSuccess { (w, h, location) ->
+                    Toast.makeText(
+                        context,
+                        if (useBengali) "স্ক্রিনশট সেভ হয়েছে (${w}×${h}) • $location"
+                        else "Screenshot saved (${w}×${h}) • $location",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }.onFailure { err ->
+                    Toast.makeText(
+                        context,
+                        if (useBengali) "স্ক্রিনশট সেভ হয়নি: ${err.localizedMessage ?: "error"}"
+                        else "Failed to save screenshot: ${err.localizedMessage ?: "error"}",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }
+            }
+        }
+    }
+
+    fullScreenTarget?.let { target ->
+        FullScreenLiveOverlay(
+            target = target,
+            state = state,
+            useBengali = useBengali,
+            onDismiss = { fullScreenTarget = null },
+            onCommand = onCommand,
+            onTap = onTap,
+            onSwipe = onSwipe,
+            onFlipCamera = onFlipCamera,
+            onToggleTorch = onToggleTorch,
+            onToggleLivePaused = onToggleLivePaused,
+            onCaptureScreenshot = saveCurrentScreenshot
+        )
+    }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -198,6 +274,22 @@ fun ControllerLiveTab(
                                 if (state.dataSaverMode) (if (useBengali) "ইকো" else "Eco")
                                 else (if (useBengali) "ফাস্ট" else "Fast")
                             )
+                        }
+                        FilledTonalButton(
+                            onClick = { fullScreenTarget = ControllerLiveSubTab.SCREEN },
+                            modifier = Modifier.testTag("ctrl_screen_fullscreen_btn")
+                        ) {
+                            Icon(Icons.Filled.Fullscreen, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text(if (useBengali) "ফুল স্ক্রিন" else "Full Screen")
+                        }
+                        FilledTonalButton(
+                            onClick = saveCurrentScreenshot,
+                            modifier = Modifier.testTag("ctrl_screen_screenshot_btn")
+                        ) {
+                            Icon(Icons.Filled.CameraAlt, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text(if (useBengali) "স্ক্রিনশট" else "Screenshot")
                         }
                     }
 
@@ -379,6 +471,14 @@ fun ControllerLiveTab(
                                 else (if (useBengali) "বিরতি" else "Pause")
                             )
                         }
+                        FilledTonalButton(
+                            onClick = { fullScreenTarget = ControllerLiveSubTab.CAMERA },
+                            modifier = Modifier.testTag("ctrl_cam_fullscreen_btn")
+                        ) {
+                            Icon(Icons.Filled.Fullscreen, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text(if (useBengali) "ফুল স্ক্রিন" else "Full Screen")
+                        }
                     }
 
                     val camBitmap = remember(state.cameraFrame?.bytes, state.dataSaverMode) {
@@ -554,6 +654,279 @@ internal fun SubTabPill(
                 color = if (selected) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1
             )
+        }
+    }
+}
+
+@Composable
+private fun FullScreenLiveOverlay(
+    target: ControllerLiveSubTab,
+    state: RemoteControllerUiState,
+    useBengali: Boolean,
+    onDismiss: () -> Unit,
+    onCommand: (String, Map<String, Any?>) -> Unit,
+    onTap: (Float, Float) -> Unit,
+    onSwipe: (Float, Float, Float, Float) -> Unit,
+    onFlipCamera: () -> Unit,
+    onToggleTorch: () -> Unit,
+    onToggleLivePaused: () -> Unit,
+    onCaptureScreenshot: () -> Unit = {}
+) {
+    val isScreen = target == ControllerLiveSubTab.SCREEN
+    val rawBytes = if (isScreen) state.screenFrame?.bytes else state.cameraFrame?.bytes
+    val bitmap = remember(rawBytes, state.dataSaverMode) {
+        rawBytes?.let {
+            runCatching {
+                val opts = BitmapFactory.Options().apply {
+                    inSampleSize = if (state.dataSaverMode) 2 else 1
+                }
+                BitmapFactory.decodeByteArray(it, 0, it.size, opts)?.asImageBitmap()
+            }.getOrNull()
+        }
+    }
+    var boxSize by remember { mutableStateOf(IntSize.Zero) }
+    var dragStart by remember { mutableStateOf(Offset.Zero) }
+    var dragEnd by remember { mutableStateOf(Offset.Zero) }
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false
+        )
+    ) {
+        BackHandler(onBack = onDismiss)
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(MaterialTheme.colorScheme.scrim)
+                .statusBarsPadding()
+                .navigationBarsPadding()
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .onSizeChanged { boxSize = it }
+                    .then(
+                        if (isScreen) {
+                            Modifier
+                                .pointerInput(Unit) {
+                                    detectTapGestures { pos ->
+                                        if (boxSize.width > 0 && boxSize.height > 0) {
+                                            onTap(pos.x / boxSize.width, pos.y / boxSize.height)
+                                        }
+                                    }
+                                }
+                                .pointerInput(Unit) {
+                                    detectDragGestures(
+                                        onDragStart = { pos -> dragStart = pos; dragEnd = pos },
+                                        onDrag = { change, _ -> dragEnd = change.position },
+                                        onDragEnd = {
+                                            if (boxSize.width > 0 && boxSize.height > 0) {
+                                                onSwipe(
+                                                    dragStart.x / boxSize.width,
+                                                    dragStart.y / boxSize.height,
+                                                    dragEnd.x / boxSize.width,
+                                                    dragEnd.y / boxSize.height
+                                                )
+                                            }
+                                        }
+                                    )
+                                }
+                        } else {
+                            Modifier
+                        }
+                    ),
+                contentAlignment = Alignment.Center
+            ) {
+                if (bitmap != null) {
+                    Image(
+                        bitmap = bitmap,
+                        contentDescription = if (isScreen) "Fullscreen Remote Screen" else "Fullscreen Remote Camera",
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                } else {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.padding(24.dp)
+                    ) {
+                        Icon(
+                            imageVector = if (isScreen) Icons.Filled.ScreenShare else Icons.Filled.Videocam,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.inverseOnSurface,
+                            modifier = Modifier.size(48.dp)
+                        )
+                        Text(
+                            text = if (isScreen) {
+                                if (useBengali) "লাইভ স্ক্রিন ফ্রেমের জন্য অপেক্ষা করা হচ্ছে..." else "Waiting for live screen frames..."
+                            } else {
+                                if (useBengali) "লাইভ ক্যামেরা ফ্রেমের জন্য অপেক্ষা করা হচ্ছে..." else "Waiting for live camera frames..."
+                            },
+                            color = MaterialTheme.colorScheme.inverseOnSurface,
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                    }
+                }
+            }
+
+            // Floating Top Bar
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.88f),
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 10.dp)
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = if (isScreen) {
+                                if (useBengali) "ফুল স্ক্রিন রিমোট" else "Full Screen Remote"
+                            } else {
+                                if (useBengali) "ফুল স্ক্রিন ক্যামেরা" else "Full Screen Camera"
+                            },
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = state.activeDevice?.deviceName.orEmpty(),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    FilledTonalIconButton(
+                        onClick = onDismiss,
+                        modifier = Modifier
+                            .size(48.dp)
+                            .testTag("ctrl_fullscreen_exit_btn")
+                    ) {
+                        Icon(
+                            Icons.Filled.FullscreenExit,
+                            contentDescription = if (useBengali) "ফুল স্ক্রিন বন্ধ" else "Exit full screen"
+                        )
+                    }
+                }
+            }
+
+            // Floating Bottom Control Strip
+            Surface(
+                shape = RoundedCornerShape(18.dp),
+                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.90f),
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(horizontal = 12.dp, vertical = 12.dp)
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (isScreen) {
+                        FilledTonalIconButton(onClick = { onCommand("action", mapOf("action" to "back")) }, modifier = Modifier.size(48.dp)) {
+                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                        }
+                        FilledTonalIconButton(onClick = { onCommand("action", mapOf("action" to "home")) }, modifier = Modifier.size(48.dp)) {
+                            Icon(Icons.Filled.Home, contentDescription = "Home")
+                        }
+                        FilledTonalIconButton(onClick = { onCommand("action", mapOf("action" to "recents")) }, modifier = Modifier.size(48.dp)) {
+                            Icon(Icons.Filled.ViewCarousel, contentDescription = "Recents")
+                        }
+                        FilledTonalIconButton(onClick = onToggleLivePaused, modifier = Modifier.size(48.dp)) {
+                            Icon(if (state.livePaused) Icons.Filled.PlayArrow else Icons.Filled.Pause, contentDescription = "Pause/Resume")
+                        }
+                        FilledTonalIconButton(onClick = { onCommand("admin_lock", emptyMap()) }, modifier = Modifier.size(48.dp)) {
+                            Icon(Icons.Filled.Lock, contentDescription = "Lock")
+                        }
+                        FilledTonalIconButton(
+                            onClick = onCaptureScreenshot,
+                            modifier = Modifier.size(48.dp).testTag("ctrl_fullscreen_screenshot_btn")
+                        ) {
+                            Icon(
+                                Icons.Filled.CameraAlt,
+                                contentDescription = if (useBengali) "স্ক্রিনশট সেভ" else "Save Screenshot"
+                            )
+                        }
+                    } else {
+                        FilledTonalIconButton(onClick = onFlipCamera, modifier = Modifier.size(48.dp)) {
+                            Icon(Icons.Filled.Cameraswitch, contentDescription = "Flip Camera")
+                        }
+                        FilledTonalIconButton(onClick = onToggleTorch, modifier = Modifier.size(48.dp)) {
+                            Icon(
+                                if (state.cameraTorchOn) Icons.Filled.FlashlightOff else Icons.Filled.FlashlightOn,
+                                contentDescription = "Torch"
+                            )
+                        }
+                        FilledTonalIconButton(onClick = onToggleLivePaused, modifier = Modifier.size(48.dp)) {
+                            Icon(if (state.livePaused) Icons.Filled.PlayArrow else Icons.Filled.Pause, contentDescription = "Pause/Resume")
+                        }
+                        FilledTonalIconButton(onClick = { onCommand("camera_stop", emptyMap()) }, modifier = Modifier.size(48.dp)) {
+                            Icon(Icons.Filled.Stop, contentDescription = "Stop Camera")
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+private suspend fun saveScreenFrameToGallery(
+    context: Context,
+    frameBytes: ByteArray
+): Result<Triple<Int, Int, String>> = withContext(Dispatchers.IO) {
+    runCatching {
+        val bmp = BitmapFactory.decodeByteArray(frameBytes, 0, frameBytes.size)
+            ?: error("Could not decode frame")
+        val width = bmp.width
+        val height = bmp.height
+        val stamp = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date())
+        val fileName = "droidlink-screen-$stamp.png"
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                val values = ContentValues().apply {
+                    put(MediaStore.Images.Media.DISPLAY_NAME, fileName)
+                    put(MediaStore.Images.Media.MIME_TYPE, "image/png")
+                    put(MediaStore.Images.Media.RELATIVE_PATH, "${Environment.DIRECTORY_PICTURES}/DroidLink")
+                    put(MediaStore.Images.Media.IS_PENDING, 1)
+                }
+                val resolver = context.contentResolver
+                val uri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
+                    ?: error("MediaStore insert failed")
+                try {
+                    resolver.openOutputStream(uri)?.use { out ->
+                        if (!bmp.compress(Bitmap.CompressFormat.PNG, 100, out)) {
+                            error("PNG encode failed")
+                        }
+                    } ?: error("OutputStream unavailable")
+                    values.clear()
+                    values.put(MediaStore.Images.Media.IS_PENDING, 0)
+                    resolver.update(uri, values, null, null)
+                } catch (err: Throwable) {
+                    runCatching { resolver.delete(uri, null, null) }
+                    throw err
+                }
+                Triple(width, height, "Pictures/DroidLink")
+            } else {
+                val dir = File(
+                    context.getExternalFilesDir(Environment.DIRECTORY_PICTURES) ?: context.filesDir,
+                    "DroidLink"
+                ).apply { mkdirs() }
+                val outFile = File(dir, fileName)
+                FileOutputStream(outFile).use { out ->
+                    if (!bmp.compress(Bitmap.CompressFormat.PNG, 100, out)) {
+                        error("PNG encode failed")
+                    }
+                }
+                Triple(width, height, "DroidLink/$fileName")
+            }
+        } finally {
+            bmp.recycle()
         }
     }
 }

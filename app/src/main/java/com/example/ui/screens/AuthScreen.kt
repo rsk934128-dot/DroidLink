@@ -43,6 +43,7 @@ import androidx.compose.material.icons.automirrored.filled.Login
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.OfflineBolt
 import androidx.compose.material.icons.filled.PersonAdd
+import androidx.compose.material.icons.filled.Pin
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Translate
 import androidx.compose.material.icons.filled.Visibility
@@ -61,6 +62,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -76,6 +78,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalTextToolbar
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -99,9 +102,11 @@ fun AuthScreen(
     useDarkTheme: Boolean = true,
     savedVercelUrl: String = "",
     savedEmail: String = "",
+    savedPairingPin: String = "",
     onToggleLanguage: () -> Unit,
     onToggleTheme: () -> Unit = {},
     onAuthSuccess: () -> Unit,
+    onHostPinUnlock: () -> Unit = {},
     onGmailPasswordSubmit: (
         email: String,
         password: String,
@@ -117,8 +122,13 @@ fun AuthScreen(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val focusManager = LocalFocusManager.current
+    val textToolbar = LocalTextToolbar.current
     val credentialManager = remember(context) {
         runCatching { CredentialManager.create(context) }.getOrNull()
+    }
+
+    DisposableEffect(textToolbar) {
+        onDispose { runCatching { textToolbar.hide() } }
     }
 
     var isRegisterMode by remember { mutableStateOf(false) }
@@ -127,11 +137,40 @@ fun AuthScreen(
     var showPassword by remember { mutableStateOf(false) }
     var vercelUrlInput by remember { mutableStateOf(savedVercelUrl) }
 
+    var showHostPinUnlock by remember { mutableStateOf(false) }
+    var hostPinInput by remember { mutableStateOf("") }
+    var hostPinError by remember { mutableStateOf<String?>(null) }
+
     var isSubmittingCreds by remember { mutableStateOf(false) }
     var isGoogleLoading by remember { mutableStateOf(false) }
     var authCompleted by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
     var errorCode by remember { mutableStateOf("") }
+
+    fun verifyAndUnlockHostPin() {
+        runCatching { textToolbar.hide() }
+        focusManager.clearFocus()
+        val entered = hostPinInput.filter { it.isDigit() }.trim()
+        val expected = savedPairingPin.filter { it.isDigit() }.trim()
+        if (entered.length < 4) {
+            hostPinError = if (useBengali) "৪–৮ সংখ্যার সঠিক পেয়ারিং পিন দিন।" else "Enter a valid 4–8 digit Pairing PIN."
+            return
+        }
+        val matched = expected.isNotBlank() && java.security.MessageDigest.isEqual(
+            entered.toByteArray(Charsets.UTF_8),
+            expected.toByteArray(Charsets.UTF_8)
+        )
+        if (matched) {
+            hostPinError = null
+            onHostPinUnlock()
+        } else {
+            hostPinError = if (useBengali) {
+                "পেয়ারিং পিন মেলেনি। এই ফোনের সঠিক পিন দিন (নতুন অ্যাপে ডিফল্ট: 482910)।"
+            } else {
+                "Pairing PIN does not match. Enter this device's PIN (default on fresh install: 482910)."
+            }
+        }
+    }
 
     fun completeAuthOnce() {
         if (!authCompleted) {
@@ -167,6 +206,7 @@ fun AuthScreen(
     }
 
     fun executeCredSubmit(registerOverride: Boolean = isRegisterMode, skipWebsiteCheck: Boolean = false) {
+        runCatching { textToolbar.hide() }
         focusManager.clearFocus()
         errorMessage = null
         errorCode = ""
@@ -787,6 +827,97 @@ fun AuthScreen(
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
+                        }
+                    }
+
+                    HorizontalDivider(modifier = Modifier.padding(top = 4.dp))
+
+                    OutlinedButton(
+                        onClick = {
+                            showHostPinUnlock = !showHostPinUnlock
+                            hostPinError = null
+                        },
+                        enabled = !isSubmittingCreds && !isGoogleLoading,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag("host_pin_unlock_toggle")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Pin,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = if (useBengali) "Google ছাড়াই পিন দিয়ে হোস্ট খুলুন"
+                            else "Open Host with PIN (No Google)",
+                            style = MaterialTheme.typography.labelLarge,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+
+                    AnimatedVisibility(visible = showHostPinUnlock) {
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = if (useBengali) {
+                                    "একই Wi-Fi বা হটস্পটে Google লগইন ছাড়াই লোকাল হোস্ট চালু হবে। (ইন্টারনেট দিয়ে একাউন্ট-টু-একাউন্ট সিঙ্কের জন্য Google লগইন লাগবে।)"
+                                } else {
+                                    "Starts local Host mode on Wi-Fi / Hotspot without Google Sign-In. (Google Sign-In is only needed for internet cloud sync.)"
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            OutlinedTextField(
+                                value = hostPinInput,
+                                onValueChange = { next ->
+                                    hostPinInput = next.filter { it.isDigit() }.take(8)
+                                    hostPinError = null
+                                },
+                                label = {
+                                    Text(if (useBengali) "হোস্ট পেয়ারিং পিন" else "Host Pairing PIN")
+                                },
+                                placeholder = { Text("482910") },
+                                leadingIcon = { Icon(Icons.Filled.Pin, contentDescription = null) },
+                                singleLine = true,
+                                keyboardOptions = KeyboardOptions(
+                                    keyboardType = KeyboardType.NumberPassword,
+                                    imeAction = ImeAction.Done
+                                ),
+                                keyboardActions = KeyboardActions(
+                                    onDone = { verifyAndUnlockHostPin() }
+                                ),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("host_pin_unlock_input")
+                            )
+                            AnimatedVisibility(visible = !hostPinError.isNullOrBlank()) {
+                                Text(
+                                    text = hostPinError.orEmpty(),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.error
+                                )
+                            }
+                            Button(
+                                onClick = { verifyAndUnlockHostPin() },
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                                    .testTag("host_pin_unlock_submit")
+                            ) {
+                                Icon(Icons.Filled.OfflineBolt, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = if (useBengali) "পিন দিয়ে হোস্ট চালু করুন" else "Unlock Local Host",
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
                         }
                     }
                 }

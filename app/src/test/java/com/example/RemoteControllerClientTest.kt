@@ -59,4 +59,19 @@ class RemoteControllerClientTest {
         assertEquals(true, cfg.reachable)
         assertEquals("env", cfg.source)
     }
+
+    @Test
+    fun isLocalHostUrl_distinguishesLanAndCloudUrls() {
+        assertEquals(true, RemoteControllerClient.isLocalHostUrl("http://localhost:8080"))
+        assertEquals(true, RemoteControllerClient.isLocalHostUrl("http://127.0.0.1:8080"))
+        assertEquals(true, RemoteControllerClient.isLocalHostUrl("http://192.168.1.45:8080"))
+        assertEquals(true, RemoteControllerClient.isLocalHostUrl("http://10.0.0.5:8080"))
+        assertEquals(false, RemoteControllerClient.isLocalHostUrl("https://my-droidlink.vercel.app"))
+        assertEquals(false, RemoteControllerClient.isLocalHostUrl("https://example.com"))
+        assertEquals(false, RemoteControllerClient.isLocalHostUrl(RemoteControllerClient.DEFAULT_CLOUD_URL))
+        assertEquals(
+            RemoteControllerClient.DEFAULT_CLOUD_URL,
+            RemoteControllerClient.normalizeOriginUrl(RemoteControllerClient.DEFAULT_CLOUD_URL)
+        )
+    }
 }

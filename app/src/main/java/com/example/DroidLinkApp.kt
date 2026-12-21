@@ -200,6 +200,7 @@ class DroidLinkApp : Application() {
                     NotificationHelper.refreshActivePortalNotification(this)
                 }
                 VercelRelayClient.wakeActiveRelay()
+                com.example.data.remote.DirectPairHostBridge.wakeNow()
                 appScope.launch {
                     runCatching {
                         val settings = repository.getSettings()
@@ -229,8 +230,10 @@ class DroidLinkApp : Application() {
                             }
                         }
                         VercelRelayClient.wakeActiveRelay()
+                        com.example.data.remote.DirectPairHostBridge.wakeNow()
                         delay(700L)
                         VercelRelayClient.wakeActiveRelay()
+                        com.example.data.remote.DirectPairHostBridge.wakeNow()
                     }
                     runCatching {
                         DeviceTelemetryHelper.refreshDeviceTelemetry(
