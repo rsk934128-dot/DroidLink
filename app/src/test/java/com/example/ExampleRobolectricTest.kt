@@ -545,11 +545,32 @@ class ExampleRobolectricTest {
         }
 
         // 1. Expand inline notes section and verify both inline editor and modal triggers appear
-        composeTestRule.onNodeWithTag("toggle_notes_recording_$recId").performClick()
+        composeTestRule.onNodeWithTag("toggle_notes_recording_$recId").performScrollTo().performClick()
+        composeTestRule.waitUntil(timeoutMillis = 5_000L) {
+            mainShadow.idle()
+            composeTestRule.onAllNodesWithTag("edit_notes_recording_$recId").fetchSemanticsNodes().isNotEmpty()
+        }
+        composeTestRule.mainClock.advanceTimeBy(600L)
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithTag("recordings_lazy_column")
-            .performTouchInput { swipeUp() }
+            .performScrollToNode(hasTestTag("edit_notes_recording_$recId"))
         composeTestRule.waitForIdle()
+        val editBtnDisplayed = runCatching {
+            composeTestRule.onNodeWithTag("edit_notes_recording_$recId").assertIsDisplayed()
+            true
+        }.getOrDefault(false)
+        if (!editBtnDisplayed) {
+            repeat(3) {
+                composeTestRule.onNodeWithTag("recordings_lazy_column").performTouchInput { swipeUp() }
+                composeTestRule.waitForIdle()
+                if (runCatching {
+                        composeTestRule.onNodeWithTag("edit_notes_recording_$recId").assertIsDisplayed()
+                    }.isSuccess
+                ) {
+                    return@repeat
+                }
+            }
+        }
         composeTestRule.onNodeWithTag("edit_notes_recording_$recId").assertIsDisplayed()
         composeTestRule.onNodeWithTag("open_notes_modal_$recId").assertIsDisplayed()
 
