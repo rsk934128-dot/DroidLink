@@ -1,6 +1,10 @@
 package com.example.ui.screens.controller
 
+import android.Manifest
+import android.content.pm.PackageManager
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -65,10 +69,18 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.data.remote.ControllerTab
+import com.example.ui.AppStrings
 import com.example.ui.DirectPairViewModel
 import com.example.ui.RemoteControllerViewModel
+import com.example.ui.screens.QrScanClassifier
+import com.example.ui.screens.QrScannerScreen
+import com.example.ui.screens.ScannedQrAction
 import com.example.ui.screens.StatusPill
 
 private data class ControllerNavItem(
@@ -96,6 +108,58 @@ fun RemoteControllerShell(
     var useDirectMode by rememberSaveable { mutableStateOf(!state.isAuthenticated) }
     val snackbarHostState = remember { SnackbarHostState() }
     val lifecycleOwner = LocalLifecycleOwner.current
+    val context = LocalContext.current
+    var showDirectQrScanner by remember { mutableStateOf(false) }
+    var hasCameraPermission by remember {
+        mutableStateOf(
+            ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
+        )
+    }
+    val cameraPermLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        hasCameraPermission = granted
+    }
+
+    if (showDirectQrScanner) {
+        Dialog(
+            onDismissRequest = { showDirectQrScanner = false },
+            properties = DialogProperties(
+                usePlatformDefaultWidth = false,
+                decorFitsSystemWindows = false
+            )
+        ) {
+            QrScannerScreen(
+                strings = AppStrings.forLang(useBengali),
+                hasCameraPermission = hasCameraPermission,
+                onRequestCameraPermission = { cameraPermLauncher.launch(Manifest.permission.CAMERA) },
+                onPairDroidLink = { rawPayload ->
+                    val action = QrScanClassifier.classify(rawPayload)
+                    if (action is ScannedQrAction.DroidLinkPairing && action.code.length >= 4) {
+                        showDirectQrScanner = false
+                        directVm.joinByPairingPin(action.code, useBengali)
+                        true
+                    } else {
+                        false
+                    }
+                },
+                onShowMessage = { msg ->
+                    android.widget.Toast.makeText(context, msg, android.widget.Toast.LENGTH_SHORT).show()
+                },
+                onManualPair = { _, pin, url ->
+                    showDirectQrScanner = false
+                    if (pin.length >= 4) {
+                        if (directState.isSignedIn) {
+                            directVm.joinByPairingPin(pin, useBengali)
+                        } else if (url.isNotBlank()) {
+                            controllerVm.loginWithPin(url, "", pin, useBn = useBengali)
+                        }
+                    }
+                },
+                onClose = { showDirectQrScanner = false }
+            )
+        }
+    }
 
     LaunchedEffect(directState.statusMessage) {
         val msg = directState.statusMessage
@@ -408,6 +472,24 @@ fun RemoteControllerShell(
                         onRemoveHost = { directVm.removePairedHost(it, useBengali) },
                         onSelectDevice = { directVm.selectDevice(it) },
                         onSendCommand = { type, cmdText -> directVm.sendCommand(type, cmdText, useBengali) },
+                        onToggleLivePaused = { directVm.toggleLivePaused() },
+                        onToggleEcoQuality = { directVm.toggleEcoQuality(useBengali) },
+                        onRequestSnapshot = { isScreen -> directVm.requestSnapshot(isScreen, useBengali) },
+                        onTapNormalized = { x, y -> directVm.sendTap(x, y, useBengali) },
+                        onSwipeNormalized = { x1, y1, x2, y2 -> directVm.sendSwipe(x1, y1, x2, y2, useBengali) },
+                        onToggleMicListening = { directVm.toggleMicListening() },
+                        onSelectFileFolder = { treeUri, docId -> directVm.selectFileFolder(treeUri, docId, useBengali) },
+                        onDownloadFile = { treeUri, docId, fileName, onDone ->
+                            directVm.downloadFileIfLan(treeUri, docId, fileName, onDone)
+                        },
+                        onBuildRecordingUrl = { recId -> directVm.buildRecordingAudioUrlIfLan(recId) },
+                        onOpenQrScanner = {
+                            hasCameraPermission = ContextCompat.checkSelfPermission(
+                                context,
+                                Manifest.permission.CAMERA
+                            ) == PackageManager.PERMISSION_GRANTED
+                            showDirectQrScanner = true
+                        },
                         onLocalPinLogin = { localUrl, pin ->
                             controllerVm.loginWithPin(localUrl, "", pin, useBn = useBengali)
                         },

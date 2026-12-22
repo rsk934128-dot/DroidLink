@@ -381,3 +381,235 @@ test("Recordings and pairedHosts remain strictly owner-only", async () => {
   );
   await assertFails(aliceDb.collection("users").doc(BOB_UID).collection("pairedHosts").get());
 });
+
+test("Live frames allow owner write, paired controller get, instant revoke, and block list/strangers", async () => {
+  const now = new Date(Date.now() - 5000);
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    await db.collection("users").doc(ALICE_UID).collection("devices").doc(DEVICE_ID).set({
+      userId: ALICE_UID,
+      deviceName: "Alice Phone",
+      deviceModel: "Pixel 8",
+      androidVersion: "Android 15",
+      online: true,
+      batteryPercent: 80,
+      accessibilityReady: true,
+      controllerUids: [BOB_UID],
+      createdAt: now,
+      updatedAt: now,
+    });
+  });
+
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const eveDb = testEnv.authenticatedContext(EVE_UID).firestore();
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+  const screenRefAlice = aliceDb.collection("users").doc(ALICE_UID)
+    .collection("devices").doc(DEVICE_ID)
+    .collection("live").doc("screen");
+
+  await assertSucceeds(
+    screenRefAlice.set({
+      channel: "screen",
+      frameBase64: "AAAA",
+      width: 540,
+      height: 960,
+      seq: 1,
+      ts: Date.now() - 1000,
+      lens: "",
+      source: "screen_share",
+      active: true,
+      updatedAt: now,
+    })
+  );
+
+  // Paired controller Bob can get the screen frame
+  await assertSucceeds(
+    bobDb.collection("users").doc(ALICE_UID)
+      .collection("devices").doc(DEVICE_ID)
+      .collection("live").doc("screen").get()
+  );
+
+  // Bob CANNOT write or list live frames
+  await assertFails(
+    bobDb.collection("users").doc(ALICE_UID)
+      .collection("devices").doc(DEVICE_ID)
+      .collection("live").get()
+  );
+  await assertFails(
+    bobDb.collection("users").doc(ALICE_UID)
+      .collection("devices").doc(DEVICE_ID)
+      .collection("live").doc("screen").set({
+        channel: "screen",
+        frameBase64: "BBBB",
+        width: 540,
+        height: 960,
+        seq: 2,
+        ts: Date.now(),
+        lens: "",
+        source: "screen_share",
+        active: true,
+        updatedAt: now,
+      })
+  );
+
+  // Eve and unauthenticated user CANNOT read
+  await assertFails(
+    eveDb.collection("users").doc(ALICE_UID)
+      .collection("devices").doc(DEVICE_ID)
+      .collection("live").doc("screen").get()
+  );
+  await assertFails(
+    unauthDb.collection("users").doc(ALICE_UID)
+      .collection("devices").doc(DEVICE_ID)
+      .collection("live").doc("screen").get()
+  );
+
+  // Invalid channel blocked
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID)
+      .collection("devices").doc(DEVICE_ID)
+      .collection("live").doc("audio").set({
+        channel: "audio",
+        frameBase64: "",
+        width: 0,
+        height: 0,
+        seq: 1,
+        ts: Date.now(),
+        lens: "",
+        source: "mic",
+        active: true,
+        updatedAt: now,
+      })
+  );
+
+  // Revoking Bob from device controllerUids blocks reads immediately
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("devices").doc(DEVICE_ID).update({
+      controllerUids: [],
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+  await assertFails(
+    bobDb.collection("users").doc(ALICE_UID)
+      .collection("devices").doc(DEVICE_ID)
+      .collection("live").doc("screen").get()
+  );
+});
+
+test("Mic live channel and alerts subcollection enforce owner write and paired controller read", async () => {
+  const now = new Date(Date.now() - 5000);
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    await db.collection("users").doc(ALICE_UID).collection("devices").doc(DEVICE_ID).set({
+      userId: ALICE_UID,
+      deviceName: "Alice Phone",
+      deviceModel: "Pixel 8",
+      androidVersion: "Android 15",
+      online: true,
+      batteryPercent: 18,
+      accessibilityReady: true,
+      controllerUids: [BOB_UID],
+      createdAt: now,
+      updatedAt: now,
+    });
+  });
+
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const eveDb = testEnv.authenticatedContext(EVE_UID).firestore();
+
+  // Owner Alice can write mic audio frame with sample rate in height
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID)
+      .collection("devices").doc(DEVICE_ID)
+      .collection("live").doc("mic").set({
+        channel: "mic",
+        frameBase64: "AAAA",
+        width: 35,
+        height: 8000,
+        seq: 1,
+        ts: Date.now() - 500,
+        lens: "",
+        source: "mic_pcm8k",
+        active: true,
+        updatedAt: now,
+      })
+  );
+
+  // Paired controller Bob can read mic channel; Eve cannot
+  await assertSucceeds(
+    bobDb.collection("users").doc(ALICE_UID)
+      .collection("devices").doc(DEVICE_ID)
+      .collection("live").doc("mic").get()
+  );
+  await assertFails(
+    eveDb.collection("users").doc(ALICE_UID)
+      .collection("devices").doc(DEVICE_ID)
+      .collection("live").doc("mic").get()
+  );
+
+  // Owner Alice can list alerts even when empty (matches Kotlin observeAlerts snapshot listener)
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID)
+      .collection("devices").doc(DEVICE_ID)
+      .collection("alerts").get()
+  );
+  // Paired controller Bob can also list alerts when empty
+  await assertSucceeds(
+    bobDb.collection("users").doc(ALICE_UID)
+      .collection("devices").doc(DEVICE_ID)
+      .collection("alerts").get()
+  );
+
+  // Owner Alice can push an alert; Alice and Bob can read/list; Bob and Eve cannot write
+  const alertRef = aliceDb.collection("users").doc(ALICE_UID)
+    .collection("devices").doc(DEVICE_ID)
+    .collection("alerts").doc("battery_low_1");
+  await assertSucceeds(
+    alertRef.set({
+      category: "battery",
+      severity: "warning",
+      title: "Low Battery",
+      message: "Battery dropped to 18%",
+      ts: Date.now() - 500,
+      updatedAt: now,
+    })
+  );
+  await assertSucceeds(alertRef.get());
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID)
+      .collection("devices").doc(DEVICE_ID)
+      .collection("alerts").get()
+  );
+  await assertSucceeds(
+    bobDb.collection("users").doc(ALICE_UID)
+      .collection("devices").doc(DEVICE_ID)
+      .collection("alerts").get()
+  );
+  await assertFails(
+    bobDb.collection("users").doc(ALICE_UID)
+      .collection("devices").doc(DEVICE_ID)
+      .collection("alerts").doc("fake").set({
+        category: "system",
+        severity: "critical",
+        title: "Spoof",
+        message: "Spoofed alert",
+        ts: Date.now() - 200,
+        updatedAt: now,
+      })
+  );
+  await assertFails(
+    eveDb.collection("users").doc(ALICE_UID)
+      .collection("devices").doc(DEVICE_ID)
+      .collection("alerts").get()
+  );
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+  await assertFails(
+    unauthDb.collection("users").doc(ALICE_UID)
+      .collection("devices").doc(DEVICE_ID)
+      .collection("alerts").get()
+  );
+});
+
+

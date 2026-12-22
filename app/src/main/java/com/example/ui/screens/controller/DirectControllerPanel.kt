@@ -6,6 +6,8 @@ import android.content.Context
 import android.widget.Toast
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -48,12 +50,15 @@ import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.NotificationsOff
 import androidx.compose.material.icons.filled.PhoneAndroid
 import androidx.compose.material.icons.filled.Pin
+import androidx.compose.material.icons.filled.QrCode2
+import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.ScreenShare
 import androidx.compose.material.icons.filled.StopCircle
 import androidx.compose.material.icons.filled.Terminal
 import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material.icons.filled.VideocamOff
+import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -76,6 +81,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
@@ -86,12 +92,14 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
 import androidx.credentials.CredentialManager
 import com.example.data.auth.onGoogleSignInClicked
 import com.example.data.remote.CloudDeviceRecord
 import com.example.data.remote.DirectCommandRecord
 import com.example.service.ServiceStateBus
 import com.example.ui.DirectPairUiState
+import com.example.web.QrCodeGenerator
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -107,6 +115,18 @@ fun DirectControllerPanel(
     onRemoveHost: (String) -> Unit,
     onSelectDevice: (String) -> Unit,
     onSendCommand: (type: String, commandText: String) -> Unit,
+    onToggleLivePaused: () -> Unit = {},
+    onToggleEcoQuality: () -> Unit = {},
+    onRequestSnapshot: (isScreen: Boolean) -> Unit = {},
+    onTapNormalized: (Float, Float) -> Unit = { _, _ -> },
+    onSwipeNormalized: (Float, Float, Float, Float) -> Unit = { _, _, _, _ -> },
+    onToggleMicListening: () -> Unit = {},
+    onSelectFileFolder: (treeUri: String, docId: String) -> Unit = { _, _ -> },
+    onDownloadFile: (treeUri: String, docId: String, fileName: String, onDone: (Result<String>) -> Unit) -> Unit = { _, _, _, cb ->
+        cb(Result.failure(IllegalStateException("LAN_REQUIRED")))
+    },
+    onBuildRecordingUrl: (String) -> String? = { null },
+    onOpenQrScanner: () -> Unit = {},
     onLocalPinLogin: (localUrl: String, pin: String) -> Unit = { _, _ -> },
     localPinLoading: Boolean = false,
     localPinError: String? = null,
@@ -124,6 +144,74 @@ fun DirectControllerPanel(
     var localHostInput by remember { mutableStateOf("http://192.168.43.1:8080") }
     var localLanPin by remember { mutableStateOf("") }
     var openProgram by remember { mutableStateOf<DirectProgram?>(null) }
+    var showShareQrDialog by remember { mutableStateOf(false) }
+
+    if (showShareQrDialog && state.myPairingPin.isNotBlank()) {
+        val myIp = ServiceStateBus.state.value.localIpAddress
+        val qrPayload = remember(state.myPairingPin, myIp) {
+            val ipPart = if (myIp.isNotBlank() && myIp != "0.0.0.0") "&ip=$myIp&port=8080" else ""
+            "droidlink://pair?pin=${state.myPairingPin}$ipPart"
+        }
+        val qrBitmap = remember(qrPayload) {
+            QrCodeGenerator.toBitmap(qrPayload, 512)?.asImageBitmap()
+        }
+        Dialog(onDismissRequest = { showShareQrDialog = false }) {
+            Surface(
+                shape = RoundedCornerShape(22.dp),
+                color = MaterialTheme.colorScheme.surface,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(20.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Text(
+                        text = if (useBengali) "পেয়ারিং QR কোড" else "Pairing QR Code",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+                    if (qrBitmap != null) {
+                        Box(
+                            modifier = Modifier
+                                .size(220.dp)
+                                .background(MaterialTheme.colorScheme.surface, RoundedCornerShape(14.dp))
+                                .padding(8.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Image(
+                                bitmap = qrBitmap,
+                                contentDescription = if (useBengali) "পেয়ারিং QR কোড" else "Pairing QR Code",
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        }
+                    }
+                    Text(
+                        text = state.myPairingPin,
+                        style = MaterialTheme.typography.headlineSmall,
+                        fontFamily = FontFamily.Monospace,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    Text(
+                        text = if (useBengali) {
+                            "অন্য ফোন থেকে 'Scan QR' দিয়ে স্ক্যান করলেই সাথে সাথে পেয়ার ও ফাস্ট LAN যুক্ত হবে।"
+                        } else {
+                            "Scan this from the other phone to pair and auto-enable Fast LAN."
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Button(
+                        onClick = { showShareQrDialog = false },
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                    ) {
+                        Text(if (useBengali) "বন্ধ করুন" else "Close")
+                    }
+                }
+            }
+        }
+    }
 
     openProgram?.let { activeProg ->
         DirectProgramFullScreen(
@@ -131,7 +219,16 @@ fun DirectControllerPanel(
             state = state,
             useBengali = useBengali,
             onDismiss = { openProgram = null },
-            onSendCommand = onSendCommand
+            onSendCommand = onSendCommand,
+            onToggleLivePaused = onToggleLivePaused,
+            onToggleEcoQuality = onToggleEcoQuality,
+            onRequestSnapshot = onRequestSnapshot,
+            onTapNormalized = onTapNormalized,
+            onSwipeNormalized = onSwipeNormalized,
+            onToggleMicListening = onToggleMicListening,
+            onSelectFileFolder = onSelectFileFolder,
+            onDownloadFile = onDownloadFile,
+            onBuildRecordingUrl = onBuildRecordingUrl
         )
     }
 
@@ -428,6 +525,59 @@ fun DirectControllerPanel(
                 }
             }
 
+            // Critical Live Alert Banner (1-tap jump to Alerts feed)
+            val topCriticalAlert = state.alerts.firstOrNull { it.severity == "critical" }
+            if (topCriticalAlert != null) {
+                item {
+                    Surface(
+                        onClick = { openProgram = DirectProgram.ALERTS },
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.errorContainer,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.6f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("direct_critical_alert_banner")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Icon(
+                                Icons.Filled.Warning,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.error
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = topCriticalAlert.title.ifBlank { if (useBengali) "জরুরি অ্যালার্ট" else "Critical Alert" },
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onErrorContainer,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                if (topCriticalAlert.message.isNotBlank()) {
+                                    Text(
+                                        text = topCriticalAlert.message,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onErrorContainer,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                            Text(
+                                text = if (useBengali) "দেখুন" else "VIEW",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.error
+                            )
+                        }
+                    }
+                }
+            }
+
             // 1. Pair with another account using Pairing PIN (No URL, No Gmail)
             item {
                 Surface(
@@ -481,6 +631,18 @@ fun DirectControllerPanel(
                                     .weight(1f)
                                     .testTag("direct_join_pin_input")
                             )
+                            IconButton(
+                                onClick = onOpenQrScanner,
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .testTag("direct_scan_qr_button")
+                            ) {
+                                Icon(
+                                    Icons.Filled.QrCodeScanner,
+                                    contentDescription = if (useBengali) "QR স্ক্যান" else "Scan QR",
+                                    tint = MaterialTheme.colorScheme.primary
+                                )
+                            }
                             Button(
                                 onClick = {
                                     focusManager.clearFocus()
@@ -614,10 +776,20 @@ fun DirectControllerPanel(
                     DirectDeviceCard(
                         device = dev,
                         selected = dev.id == state.activeDevice?.id,
+                        lanConnected = dev.id == state.activeDevice?.id && state.lanConnected,
                         useBengali = useBengali,
                         onSelect = { onSelectDevice(dev.id) }
                     )
                 }
+            }
+
+            // 3.5. Live Screen & Camera Preview Thumbnails (when active or frame received)
+            item {
+                DirectLiveOverviewStrip(
+                    state = state,
+                    useBengali = useBengali,
+                    onOpenProgram = { prog -> openProgram = prog }
+                )
             }
 
             // 4. A-to-Z Full-Screen Program Launcher Grid
@@ -651,7 +823,13 @@ fun DirectControllerPanel(
                                     DirectProgram.SCREEN -> activeDev?.screenMonitoring == true
                                     DirectProgram.CAMERA -> activeDev?.cameraStreaming == true
                                     DirectProgram.MIC -> activeDev?.micActive == true
+                                    DirectProgram.ALERTS -> state.alerts.any { it.severity == "critical" }
+                                    DirectProgram.TOOLS -> false
+                                    DirectProgram.FILES -> state.fileRoots.isNotEmpty()
+                                    DirectProgram.RECORDINGS -> state.recordings.isNotEmpty()
+                                    DirectProgram.MACROS -> state.macros.isNotEmpty()
                                     DirectProgram.SECURITY -> activeDev?.sirenActive == true
+                                    DirectProgram.EMI -> activeDev?.emiLocked == true || state.emiSnapshot.locked
                                     DirectProgram.LOCATION -> activeDev?.gpsLat != null && activeDev.gpsLon != null
                                     DirectProgram.DEVICE -> activeDev?.online == true
                                     DirectProgram.TERMINAL -> false
@@ -660,8 +838,14 @@ fun DirectControllerPanel(
                                 val badgeText = when (prog) {
                                     DirectProgram.SCREEN -> if (isLive) (if (useBengali) "চালু" else "LIVE") else ""
                                     DirectProgram.CAMERA -> if (isLive) (if (useBengali) "চালু" else "LIVE") else ""
-                                    DirectProgram.MIC -> if (isLive) (if (useBengali) "চালু" else "LIVE") else ""
+                                    DirectProgram.MIC -> if (state.micListening) (if (useBengali) "শুনছে" else "LISTEN") else if (isLive) (if (useBengali) "চালু" else "LIVE") else ""
+                                    DirectProgram.ALERTS -> if (state.alerts.isNotEmpty()) "${state.alerts.size}" else ""
+                                    DirectProgram.TOOLS -> if (state.installedApps.isNotEmpty()) "${state.installedApps.size}" else ""
+                                    DirectProgram.FILES -> if (state.fileRoots.isNotEmpty()) "${state.fileRoots.size}" else ""
+                                    DirectProgram.RECORDINGS -> if (state.recordings.isNotEmpty()) "${state.recordings.size}" else ""
+                                    DirectProgram.MACROS -> if (state.macros.isNotEmpty()) "${state.macros.size}" else ""
                                     DirectProgram.SECURITY -> if (isLive) (if (useBengali) "সাইরেন" else "SIREN") else ""
+                                    DirectProgram.EMI -> if (isLive) "LOCK" else ""
                                     DirectProgram.LOCATION -> if (isLive) "GPS" else ""
                                     DirectProgram.DEVICE -> activeDev?.let { "${it.batteryPercent}%" } ?: ""
                                     DirectProgram.TERMINAL -> "CLI"
@@ -736,6 +920,16 @@ fun DirectControllerPanel(
                                 color = MaterialTheme.colorScheme.primary,
                                 modifier = Modifier.weight(1f)
                             )
+                            IconButton(
+                                onClick = {
+                                    if (state.myPairingPin.isNotBlank()) showShareQrDialog = true
+                                },
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .testTag("direct_share_qr_button")
+                            ) {
+                                Icon(Icons.Filled.QrCode2, contentDescription = if (useBengali) "QR দেখান" else "Show QR")
+                            }
                             IconButton(
                                 onClick = {
                                     if (state.myPairingPin.isNotBlank()) copyText("Pairing PIN", state.myPairingPin)
@@ -817,6 +1011,7 @@ fun DirectControllerPanel(
 private fun DirectDeviceCard(
     device: CloudDeviceRecord,
     selected: Boolean,
+    lanConnected: Boolean = false,
     useBengali: Boolean,
     onSelect: () -> Unit
 ) {
@@ -888,6 +1083,7 @@ private fun DirectDeviceCard(
                 }
             }
             val metaParts = buildList {
+                if (lanConnected) add("LAN FAST")
                 if (device.online) add(if (useBengali) "অনলাইন" else "Online")
                 if (!device.localIp.isNullOrBlank()) add("IP: ${device.localIp}")
                 if (device.gpsLat != null && device.gpsLon != null) {

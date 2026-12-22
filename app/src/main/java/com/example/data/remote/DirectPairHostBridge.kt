@@ -5,10 +5,15 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.os.BatteryManager
 import android.os.Build
+import android.util.Base64
 import android.util.Log
+import androidx.camera.core.CameraSelector
 import androidx.core.content.ContextCompat
+import java.io.ByteArrayOutputStream
 import com.example.data.repository.DroidLinkRepository
 import com.example.service.AdminCommandRunner
 import com.example.service.AntiTheftSirenManager
@@ -60,6 +65,7 @@ class DirectPairHostBridge(
     private var mainJob: Job? = null
     private var cmdListenerJob: Job? = null
     private var linkListenerJob: Job? = null
+    private var liveRelayJob: Job? = null
     private var authListener: FirebaseAuth.AuthStateListener? = null
     private val wakeSignal = Channel<Unit>(Channel.CONFLATED)
 
@@ -74,6 +80,46 @@ class DirectPairHostBridge(
 
     @Volatile
     private var lastLinkPublishError: String = ""
+
+    @Volatile
+    private var relayEcoMode: Boolean = false
+
+    @Volatile
+    private var lastRelayedScreenSeq: Long = -1L
+
+    @Volatile
+    private var lastRelayedCameraSeq: Long = -1L
+
+    @Volatile
+    private var forceScreenSnapshotOnce: Boolean = false
+
+    @Volatile
+    private var forceCameraSnapshotOnce: Boolean = false
+
+    @Volatile
+    private var lastScreenPushActive: Boolean = false
+
+    @Volatile
+    private var lastCameraPushActive: Boolean = false
+
+    private var micRelayJob: Job? = null
+    private var alertRelayJob: Job? = null
+    private val micCapturer = DirectMicChunkCapturer()
+
+    @Volatile
+    private var lastSimAlertStamp: Long = 0L
+
+    @Volatile
+    private var lastGeofenceAlertStamp: Long = 0L
+
+    @Volatile
+    private var lastBatteryAlertAt: Long = 0L
+
+    @Volatile
+    private var lastSirenAlertActive: Boolean = false
+
+    @Volatile
+    private var lastEmiAlertLocked: Boolean = false
 
     private val processedCmdIds = object : LinkedHashSet<String>() {
         override fun add(element: String): Boolean {
@@ -94,6 +140,22 @@ class DirectPairHostBridge(
 
         @Volatile
         private var activeInstance: DirectPairHostBridge? = null
+
+        fun ensureStarted(context: Context, repository: DroidLinkRepository): DirectPairHostBridge {
+            activeInstance?.let { existing ->
+                existing.start()
+                return existing
+            }
+            return synchronized(this) {
+                activeInstance?.let { existing ->
+                    existing.start()
+                    existing
+                } ?: DirectPairHostBridge(context.applicationContext, repository).also { created ->
+                    activeInstance = created
+                    created.start()
+                }
+            }
+        }
 
         fun wakeNow() {
             activeInstance?.triggerWake()
@@ -146,26 +208,56 @@ class DirectPairHostBridge(
                 runCatching {
                     repository.ensureDeviceIdentity()
                     val settings = repository.getSettings()
-                    val pin = DirectPairRepository.normalizePin(settings.pairingPin)
+                    var pin = DirectPairRepository.normalizePin(settings.pairingPin)
+                    if (!DirectPairRepository.isValidPin(pin)) {
+                        pin = DirectPairRepository.normalizePin(repository.regeneratePin())
+                    }
                     if (DirectPairRepository.isValidPin(pin)) {
                         val nextHash = DirectPairRepository.hashPairingPin(pin)
                         if (nextHash != publishedPinHash) {
                             if (publishedPinHash.isNotBlank()) {
                                 pairRepo.deactivatePairLinkByHash(publishedPinHash)
                             }
-                            val res = pairRepo.publishHostPairLink(
+                            val ownerEmail = pairRepo.currentUserEmail()
+                            val ownerName = settings.deviceName.ifBlank { pairRepo.currentUserName() }
+                            var res = pairRepo.publishHostPairLink(
                                 pin = pin,
-                                ownerEmail = pairRepo.currentUserEmail(),
-                                ownerName = settings.deviceName.ifBlank { pairRepo.currentUserName() },
+                                ownerEmail = ownerEmail,
+                                ownerName = ownerName,
                                 active = true
                             )
+                            var activeHash = nextHash
+                            var rotatedForCollision = false
+                            if (res.exceptionOrNull()?.message == "PIN_ALREADY_IN_USE") {
+                                val newPin = DirectPairRepository.normalizePin(repository.regeneratePin())
+                                if (DirectPairRepository.isValidPin(newPin) && newPin != pin) {
+                                    pin = newPin
+                                    activeHash = DirectPairRepository.hashPairingPin(newPin)
+                                    rotatedForCollision = true
+                                    res = pairRepo.publishHostPairLink(
+                                        pin = newPin,
+                                        ownerEmail = ownerEmail,
+                                        ownerName = ownerName,
+                                        active = true
+                                    )
+                                }
+                            }
                             res.onSuccess { record ->
-                                publishedPinHash = nextHash
+                                publishedPinHash = activeHash
                                 activeControllerUids = record.controllerUids
                                 lastLinkPublishError = ""
-                                startPairLinkListener(nextHash)
+                                if (rotatedForCollision) {
+                                    Log.i(TAG, "Auto-rotated colliding pairing PIN to unique PIN")
+                                    ServiceStateBus.setLastWebEvent("Pairing PIN auto-updated to avoid collision")
+                                }
+                                startPairLinkListener(activeHash)
                             }.onFailure { err ->
-                                lastLinkPublishError = err.message.orEmpty()
+                                val msg = err.message ?: err.javaClass.simpleName
+                                if (msg != lastLinkPublishError) {
+                                    Log.w(TAG, "publishHostPairLink failed: $msg")
+                                    ServiceStateBus.setLastWebEvent("Pairing link error: $msg")
+                                }
+                                lastLinkPublishError = msg
                             }
                         } else if (linkListenerJob?.isActive != true) {
                             startPairLinkListener(publishedPinHash)
@@ -173,6 +265,9 @@ class DirectPairHostBridge(
                     }
                     if (cmdListenerJob?.isActive != true) {
                         startCommandListener(uid)
+                    }
+                    if (liveRelayJob?.isActive != true) {
+                        startLiveFrameRelay()
                     }
                     pushTelemetrySnapshot(settings.deviceId, settings.deviceName, settings.vercelRelayUrl)
                 }
@@ -273,31 +368,164 @@ class DirectPairHostBridge(
             "recents" -> performNav("RECENTS")
             "camera_start" -> {
                 if (hasPerm(Manifest.permission.CAMERA)) {
+                    lastRelayedCameraSeq = -1L
+                    forceCameraSnapshotOnce = true
                     RemoteBridgeActivity.launchViaBridgeOrDirect(appCtx, RemoteBridgeActivity.ACTION_CAMERA)
+                    triggerWake()
                     true to "Camera service started."
                 } else {
                     false to "Camera permission missing on Host phone."
                 }
             }
             "camera_stop" -> {
+                forceCameraSnapshotOnce = false
                 RemoteCameraService.stop(appCtx)
+                triggerWake()
                 true to "Camera service stopped."
             }
             "camera_switch" -> {
+                lastRelayedCameraSeq = -1L
+                forceCameraSnapshotOnce = true
                 RemoteCameraService.switchLens(appCtx)
+                triggerWake()
                 true to "Camera lens switched."
             }
             "camera_torch" -> {
+                lastRelayedCameraSeq = -1L
                 RemoteCameraService.toggleTorch(appCtx)
+                triggerWake()
                 true to "Flashlight toggled."
             }
             "screen_start" -> {
-                if (ScreenConsentActivity.launch(appCtx)) true to "Screen share consent requested."
-                else false to "Could not start screen share."
+                lastRelayedScreenSeq = -1L
+                forceScreenSnapshotOnce = true
+                when {
+                    ScreenMonitorService.hasActiveGrant -> {
+                        RemoteControlAccessibilityService.isA11yLiveScreenActive = false
+                        ScreenMonitorService.resume(appCtx)
+                        triggerWake()
+                        true to "Live screen resumed."
+                    }
+                    RemoteControlAccessibilityService.canTakeScreenshots() -> {
+                        RemoteControlAccessibilityService.setLiveScreenMode(true)
+                        val settings = repository.getSettings()
+                        val shot = RemoteControlAccessibilityService.captureScreenshotJpegSuspend(
+                            maxWidth = if (relayEcoMode) 420 else 580,
+                            quality = if (relayEcoMode) 46 else 58,
+                            maxBytes = if (relayEcoMode) 95_000 else 155_000,
+                            minIntervalMs = 0L,
+                            publishToBus = true
+                        )
+                        if (shot != null) {
+                            pushScreenSnapshotNow(settings.deviceId, highClarity = false)
+                        }
+                        triggerWake()
+                        true to "Live screen started via Accessibility (no popup needed)."
+                    }
+                    ShizukuManager.status.value.isPrivilegedActive -> {
+                        val settings = repository.getSettings()
+                        ServiceStateBus.updateScreenMonitorState(true, 720, 1280)
+                        pushScreenSnapshotNow(settings.deviceId, highClarity = false)
+                        triggerWake()
+                        true to "Live screen started via Shizuku."
+                    }
+                    ScreenConsentActivity.launch(appCtx) -> {
+                        triggerWake()
+                        true to "Screen share consent requested on Host phone."
+                    }
+                    else -> {
+                        false to "Enable Accessibility (OFF/ON once after update) or tap Screen Share on Host phone."
+                    }
+                }
             }
             "screen_stop" -> {
+                RemoteControlAccessibilityService.setLiveScreenMode(false)
                 ScreenMonitorService.stop(appCtx)
+                forceScreenSnapshotOnce = false
+                triggerWake()
                 true to "Screen share stopped."
+            }
+            "capture_screen" -> {
+                val settings = repository.getSettings()
+                if (!ScreenMonitorService.hasActiveGrant && RemoteControlAccessibilityService.canTakeScreenshots()) {
+                    RemoteControlAccessibilityService.captureScreenshotJpegSuspend(
+                        maxWidth = 720,
+                        quality = 68,
+                        maxBytes = 195_000,
+                        minIntervalMs = 800L,
+                        publishToBus = true
+                    )
+                }
+                val ok = pushScreenSnapshotNow(settings.deviceId, highClarity = true)
+                forceScreenSnapshotOnce = !ok
+                if (ok) true to "Screen snapshot sent."
+                else false to "No live screen frame yet. Toggle Accessibility OFF/ON, start Screen Share, or enable Shizuku."
+            }
+            "capture_camera" -> {
+                val settings = repository.getSettings()
+                val ok = pushCameraSnapshotNow(settings.deviceId, highClarity = true)
+                forceCameraSnapshotOnce = !ok
+                if (ok) true to "Camera snapshot sent."
+                else false to "No live camera frame yet. Start Camera first."
+            }
+            "stream_quality" -> {
+                relayEcoMode = commandText.equals("eco", ignoreCase = true)
+                lastRelayedScreenSeq = -1L
+                lastRelayedCameraSeq = -1L
+                true to "Stream quality set to ${if (relayEcoMode) "ECO" else "HD"}."
+            }
+            "tap" -> {
+                val parts = commandText.split(",").mapNotNull { it.trim().toFloatOrNull() }
+                if (parts.size < 2) {
+                    false to "Invalid tap coordinates."
+                } else {
+                    val nx = parts[0].coerceIn(0f, 1f)
+                    val ny = parts[1].coerceIn(0f, 1f)
+                    val ok = RemoteControlAccessibilityService.instance?.performTap(nx, ny) == true ||
+                        ShizukuManager.injectNormalizedTap(appCtx, nx, ny)
+                    if (ok) {
+                        if (RemoteControlAccessibilityService.isA11yLiveScreenActive) {
+                            scope.launch {
+                                delay(320L)
+                                forceScreenSnapshotOnce = true
+                                triggerWake()
+                            }
+                        } else {
+                            forceScreenSnapshotOnce = true
+                        }
+                        true to "Tap (%.2f, %.2f)".format(nx, ny)
+                    } else {
+                        false to "Enable Accessibility or Shizuku on Host phone for remote touch."
+                    }
+                }
+            }
+            "swipe" -> {
+                val parts = commandText.split(",").mapNotNull { it.trim().toFloatOrNull() }
+                if (parts.size < 4) {
+                    false to "Invalid swipe coordinates."
+                } else {
+                    val x1 = parts[0].coerceIn(0f, 1f)
+                    val y1 = parts[1].coerceIn(0f, 1f)
+                    val x2 = parts[2].coerceIn(0f, 1f)
+                    val y2 = parts[3].coerceIn(0f, 1f)
+                    val dur = parts.getOrNull(4)?.toLong()?.coerceIn(80L, 1500L) ?: 280L
+                    val ok = RemoteControlAccessibilityService.instance?.performSwipe(x1, y1, x2, y2, dur) == true ||
+                        ShizukuManager.injectNormalizedSwipe(appCtx, x1, y1, x2, y2, dur)
+                    if (ok) {
+                        if (RemoteControlAccessibilityService.isA11yLiveScreenActive) {
+                            scope.launch {
+                                delay(400L)
+                                forceScreenSnapshotOnce = true
+                                triggerWake()
+                            }
+                        } else {
+                            forceScreenSnapshotOnce = true
+                        }
+                        true to "Swipe sent."
+                    } else {
+                        false to "Enable Accessibility or Shizuku on Host phone for remote swipe."
+                    }
+                }
             }
             "mic_start" -> {
                 if (hasPerm(Manifest.permission.RECORD_AUDIO)) {
@@ -313,6 +541,7 @@ class DirectPairHostBridge(
             }
             "admin_stop_all" -> {
                 val st = ServiceStateBus.state.value
+                RemoteControlAccessibilityService.setLiveScreenMode(false)
                 if (st.isCallRecording) CallRecorderService.stop(appCtx)
                 if (st.isCameraStreaming) RemoteCameraService.stop(appCtx)
                 if (st.isScreenMonitoring) ScreenMonitorService.stop(appCtx)
@@ -335,20 +564,36 @@ class DirectPairHostBridge(
                 )
                 res.ok to res.output
             }
+            "clear_alerts" -> {
+                val devId = repository.getSettings().deviceId
+                val res = pairRepo.clearAlerts(devId)
+                res.isSuccess to if (res.isSuccess) "Alerts cleared." else "Failed to clear alerts."
+            }
             else -> {
-                val raw = if (commandText.isNotBlank()) "$type $commandText" else type
-                val res = AdminCommandRunner.execute(
-                    context = appCtx,
-                    rawCommand = raw,
-                    origin = "DirectPair",
-                    onSyncNow = { scope.launch { repository.syncAllPending() } },
-                    onRestartHost = { WebPortalService.start(appCtx) },
-                    onSirenControl = { start ->
-                        if (start) AntiTheftSirenManager.startSiren(appCtx, reason = "DirectPair", durationSec = 120)
-                        else AntiTheftSirenManager.stopSiren(appCtx, reason = "DirectPair")
-                    }
+                val toolRes = DirectHostToolHandlers.handleToolCommand(
+                    type = type,
+                    commandText = commandText,
+                    appCtx = appCtx,
+                    repository = repository,
+                    scope = scope
                 )
-                res.ok to res.output
+                if (toolRes != null) {
+                    toolRes
+                } else {
+                    val raw = if (commandText.isNotBlank()) "$type $commandText" else type
+                    val res = AdminCommandRunner.execute(
+                        context = appCtx,
+                        rawCommand = raw,
+                        origin = "DirectPair",
+                        onSyncNow = { scope.launch { repository.syncAllPending() } },
+                        onRestartHost = { WebPortalService.start(appCtx) },
+                        onSirenControl = { start ->
+                            if (start) AntiTheftSirenManager.startSiren(appCtx, reason = "DirectPair", durationSec = 120)
+                            else AntiTheftSirenManager.stopSiren(appCtx, reason = "DirectPair")
+                        }
+                    )
+                    res.ok to res.output
+                }
             }
         }
     }
@@ -407,11 +652,461 @@ class DirectPairHostBridge(
     private fun hasPerm(permission: String): Boolean =
         ContextCompat.checkSelfPermission(appCtx, permission) == PackageManager.PERMISSION_GRANTED
 
+    private fun startLiveFrameRelay() {
+        liveRelayJob?.cancel()
+        startMicAudioRelay()
+        startAlertFeedRelay()
+        liveRelayJob = scope.launch {
+            var lastScreenPushAt = 0L
+            var lastCameraPushAt = 0L
+            var cachedDeviceId = ""
+            var lastDeviceLookupAt = 0L
+            var cameraActiveSinceMs = 0L
+            var screenActiveSinceMs = 0L
+            var lastNoFrameDiagMs = 0L
+            var prevCameraStreaming = false
+            var prevScreenMonitoring = false
+            while (isActive) {
+                if (pairRepo.currentUserId().isNullOrBlank()) break
+                val now = System.currentTimeMillis()
+                if (cachedDeviceId.isBlank() || now - lastDeviceLookupAt > 15_000L) {
+                    cachedDeviceId = runCatching { repository.getSettings().deviceId }.getOrDefault("")
+                    lastDeviceLookupAt = now
+                }
+                if (cachedDeviceId.isNotBlank()) {
+                    val st = ServiceStateBus.state.value
+                    if (st.isCameraStreaming != prevCameraStreaming) {
+                        prevCameraStreaming = st.isCameraStreaming
+                        cameraActiveSinceMs = if (st.isCameraStreaming) now else 0L
+                        triggerWake()
+                    }
+                    if (st.isScreenMonitoring != prevScreenMonitoring) {
+                        prevScreenMonitoring = st.isScreenMonitoring
+                        screenActiveSinceMs = if (st.isScreenMonitoring) now else 0L
+                        triggerWake()
+                    }
+                    val minInterval = if (relayEcoMode) 3200L else 1250L
+
+                    // --- Screen live relay ---
+                    if (st.isScreenMonitoring || RemoteControlAccessibilityService.isA11yLiveScreenActive || forceScreenSnapshotOnce) {
+                        if (ScreenMonitorService.hasActiveGrant && RemoteControlAccessibilityService.isA11yLiveScreenActive) {
+                            RemoteControlAccessibilityService.isA11yLiveScreenActive = false
+                        }
+                        if (!ScreenMonitorService.hasActiveGrant &&
+                            RemoteControlAccessibilityService.isA11yLiveScreenActive &&
+                            (forceScreenSnapshotOnce || now - lastScreenPushAt >= minInterval)
+                        ) {
+                            RemoteControlAccessibilityService.captureScreenshotJpegSuspend(
+                                maxWidth = if (forceScreenSnapshotOnce) 720 else if (relayEcoMode) 420 else 580,
+                                quality = if (forceScreenSnapshotOnce) 68 else if (relayEcoMode) 44 else 56,
+                                maxBytes = if (forceScreenSnapshotOnce) 195_000 else if (relayEcoMode) 95_000 else 155_000,
+                                minIntervalMs = 1050L,
+                                publishToBus = true
+                            )
+                        }
+                        val seq = ServiceStateBus.screenFrameSeq.get()
+                        val shouldPush = forceScreenSnapshotOnce ||
+                            !lastScreenPushActive ||
+                            (now - lastScreenPushAt >= minInterval && seq != lastRelayedScreenSeq) ||
+                            (now - lastScreenPushAt >= 2800L && ServiceStateBus.latestScreenFrame == null && (st.shizukuServiceBound || RemoteControlAccessibilityService.canTakeScreenshots()))
+                        if (shouldPush) {
+                            val ok = pushScreenSnapshotNow(cachedDeviceId, highClarity = forceScreenSnapshotOnce)
+                            if (ok) {
+                                lastScreenPushAt = now
+                                val wasActive = lastScreenPushActive
+                                lastScreenPushActive = st.isScreenMonitoring || RemoteControlAccessibilityService.isA11yLiveScreenActive
+                                forceScreenSnapshotOnce = false
+                                if (!wasActive && lastScreenPushActive) triggerWake()
+                            } else if (!st.isScreenMonitoring && !st.shizukuServiceBound && !RemoteControlAccessibilityService.canTakeScreenshots()) {
+                                forceScreenSnapshotOnce = false
+                            } else if (st.isScreenMonitoring &&
+                                ServiceStateBus.latestScreenFrame == null &&
+                                screenActiveSinceMs > 0L &&
+                                now - screenActiveSinceMs >= 5_500L &&
+                                now - lastNoFrameDiagMs >= 8_000L
+                            ) {
+                                lastNoFrameDiagMs = now
+                                ServiceStateBus.setLastWebEvent("Screen share active but no frame captured yet")
+                                triggerWake()
+                            }
+                        }
+                    } else if (lastScreenPushActive) {
+                        pairRepo.pushLiveFrame(
+                            deviceId = cachedDeviceId,
+                            channel = "screen",
+                            frameBase64 = "",
+                            width = 0,
+                            height = 0,
+                            seq = lastRelayedScreenSeq.coerceAtLeast(0L),
+                            ts = now,
+                            lens = "",
+                            source = "stopped",
+                            active = false
+                        )
+                        lastScreenPushActive = false
+                        triggerWake()
+                    }
+
+                    // --- Camera live relay ---
+                    if (st.isCameraStreaming || forceCameraSnapshotOnce) {
+                        val seq = ServiceStateBus.cameraFrameSeq.get()
+                        val shouldPush = forceCameraSnapshotOnce ||
+                            !lastCameraPushActive ||
+                            (now - lastCameraPushAt >= minInterval && seq != lastRelayedCameraSeq)
+                        if (shouldPush) {
+                            val ok = pushCameraSnapshotNow(cachedDeviceId, highClarity = forceCameraSnapshotOnce)
+                            if (ok) {
+                                lastCameraPushAt = now
+                                val wasActive = lastCameraPushActive
+                                lastCameraPushActive = st.isCameraStreaming
+                                forceCameraSnapshotOnce = false
+                                if (!wasActive && st.isCameraStreaming) triggerWake()
+                            } else if (!st.isCameraStreaming) {
+                                // Keep armed briefly while CameraX finishes launching from bridge
+                                if (now - lastCameraPushAt > 12_000L && lastCameraPushAt > 0L) {
+                                    forceCameraSnapshotOnce = false
+                                }
+                            } else if (ServiceStateBus.latestCameraFrame == null &&
+                                cameraActiveSinceMs > 0L &&
+                                now - cameraActiveSinceMs >= 5_500L &&
+                                now - lastNoFrameDiagMs >= 8_000L
+                            ) {
+                                lastNoFrameDiagMs = now
+                                val curEvent = ServiceStateBus.state.value.lastWebEvent.orEmpty()
+                                if (!curEvent.contains("error", ignoreCase = true) && !curEvent.contains("fail", ignoreCase = true)) {
+                                    ServiceStateBus.setLastWebEvent("Camera opened but no frames yet — retrying compatible lens")
+                                }
+                                triggerWake()
+                            }
+                        }
+                    } else if (lastCameraPushActive) {
+                        pairRepo.pushLiveFrame(
+                            deviceId = cachedDeviceId,
+                            channel = "camera",
+                            frameBase64 = "",
+                            width = 0,
+                            height = 0,
+                            seq = lastRelayedCameraSeq.coerceAtLeast(0L),
+                            ts = now,
+                            lens = if (st.cameraLensFacing == CameraSelector.LENS_FACING_FRONT) "front" else "back",
+                            source = "stopped",
+                            active = false
+                        )
+                        lastCameraPushActive = false
+                        triggerWake()
+                    }
+                }
+                delay(if (relayEcoMode) 850L else 400L)
+            }
+        }
+    }
+
+    private suspend fun pushScreenSnapshotNow(deviceId: String, highClarity: Boolean): Boolean {
+        if (deviceId.isBlank()) return false
+        val rawSeq = ServiceStateBus.screenFrameSeq.get()
+        val liveBytes = ServiceStateBus.latestScreenFrame
+        val (source, bytes) = if (liveBytes != null && liveBytes.isNotEmpty()) {
+            val src = if (RemoteControlAccessibilityService.isA11yLiveScreenActive && !ScreenMonitorService.hasActiveGrant) "accessibility" else "screen_share"
+            src to liveBytes
+        } else {
+            val a11yJpeg = if (RemoteControlAccessibilityService.canTakeScreenshots()) {
+                RemoteControlAccessibilityService.captureScreenshotJpegSuspend(
+                    maxWidth = if (highClarity) 720 else if (relayEcoMode) 420 else 580,
+                    quality = if (highClarity) 68 else if (relayEcoMode) 44 else 56,
+                    maxBytes = if (highClarity) 195_000 else if (relayEcoMode) 95_000 else 155_000,
+                    minIntervalMs = 1050L,
+                    publishToBus = true
+                )
+            } else null
+            if (a11yJpeg != null && a11yJpeg.isNotEmpty()) {
+                "accessibility" to a11yJpeg
+            } else {
+                val shizukuJpeg = ShizukuManager.captureScreenshotJpeg(
+                    maxWidth = if (highClarity) 720 else if (relayEcoMode) 420 else 580,
+                    quality = if (highClarity) 68 else if (relayEcoMode) 44 else 56,
+                    maxBytes = if (highClarity) 195_000 else 145_000
+                )
+                if (shizukuJpeg != null && shizukuJpeg.isNotEmpty()) {
+                    "shizuku" to shizukuJpeg
+                } else {
+                    return false
+                }
+            }
+        }
+        val maxW = if (highClarity) 720 else if (relayEcoMode) 420 else 580
+        val quality = if (highClarity) 68 else if (relayEcoMode) 44 else 56
+        val maxBytes = if (highClarity) 195_000 else if (relayEcoMode) 95_000 else 155_000
+        val encoded = encodeRelayJpeg(bytes, maxW, quality, maxBytes) ?: return false
+        val seqToStore = if (source == "shizuku" || source == "accessibility") System.currentTimeMillis() else rawSeq
+        val res = pairRepo.pushLiveFrame(
+            deviceId = deviceId,
+            channel = "screen",
+            frameBase64 = encoded.first,
+            width = encoded.second,
+            height = encoded.third,
+            seq = seqToStore,
+            ts = System.currentTimeMillis(),
+            lens = "",
+            source = source,
+            active = ServiceStateBus.state.value.isScreenMonitoring || source == "shizuku" || source == "accessibility"
+        )
+        if (res.isSuccess) {
+            lastRelayedScreenSeq = rawSeq
+            return true
+        }
+        val err = res.exceptionOrNull()
+        Log.w(TAG, "pushLiveFrame(screen) failed", err)
+        ServiceStateBus.setLastWebEvent("Screen upload error: ${err?.localizedMessage ?: "network"}")
+        return false
+    }
+
+    private suspend fun pushCameraSnapshotNow(deviceId: String, highClarity: Boolean): Boolean {
+        if (deviceId.isBlank()) return false
+        val rawSeq = ServiceStateBus.cameraFrameSeq.get()
+        val liveBytes = ServiceStateBus.latestCameraFrame ?: return false
+        if (liveBytes.isEmpty()) return false
+        val maxW = if (highClarity) 720 else if (relayEcoMode) 400 else 560
+        val quality = if (highClarity) 68 else if (relayEcoMode) 44 else 56
+        val maxBytes = if (highClarity) 195_000 else if (relayEcoMode) 90_000 else 150_000
+        val encoded = encodeRelayJpeg(liveBytes, maxW, quality, maxBytes) ?: return false
+        val lens = if (ServiceStateBus.state.value.cameraLensFacing == CameraSelector.LENS_FACING_FRONT) "front" else "back"
+        val res = pairRepo.pushLiveFrame(
+            deviceId = deviceId,
+            channel = "camera",
+            frameBase64 = encoded.first,
+            width = encoded.second,
+            height = encoded.third,
+            seq = rawSeq,
+            ts = System.currentTimeMillis(),
+            lens = lens,
+            source = "camera",
+            active = ServiceStateBus.state.value.isCameraStreaming
+        )
+        if (res.isSuccess) {
+            lastRelayedCameraSeq = rawSeq
+            return true
+        }
+        val err = res.exceptionOrNull()
+        Log.w(TAG, "pushLiveFrame(camera) failed", err)
+        ServiceStateBus.setLastWebEvent("Camera upload error: ${err?.localizedMessage ?: "network"}")
+        return false
+    }
+
+    private fun encodeRelayJpeg(
+        rawBytes: ByteArray,
+        maxWidth: Int,
+        initialQuality: Int,
+        maxRawBytes: Int
+    ): Triple<String, Int, Int>? {
+        return try {
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeByteArray(rawBytes, 0, rawBytes.size, bounds)
+            val srcW = bounds.outWidth
+            val srcH = bounds.outHeight
+            if (srcW <= 0 || srcH <= 0) return null
+
+            var sample = 1
+            while ((srcW / sample) > maxWidth * 2) {
+                sample *= 2
+            }
+            val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sample }
+            val decoded = BitmapFactory.decodeByteArray(rawBytes, 0, rawBytes.size, decodeOpts)
+                ?: return null
+
+            val targetW = maxWidth.coerceIn(240, 1080)
+            val scaled = if (decoded.width > targetW) {
+                val targetH = ((decoded.height.toFloat() / decoded.width.toFloat()) * targetW)
+                    .toInt()
+                    .coerceAtLeast(160)
+                Bitmap.createScaledBitmap(decoded, targetW, targetH, true).also {
+                    if (it !== decoded) decoded.recycle()
+                }
+            } else {
+                decoded
+            }
+            try {
+                var q = initialQuality.coerceIn(28, 82)
+                var outBytes = ByteArray(0)
+                while (q >= 24) {
+                    val out = ByteArrayOutputStream()
+                    scaled.compress(Bitmap.CompressFormat.JPEG, q, out)
+                    outBytes = out.toByteArray()
+                    if (outBytes.size <= maxRawBytes) break
+                    q -= 10
+                }
+                if (outBytes.isEmpty()) return null
+                val b64 = Base64.encodeToString(outBytes, Base64.NO_WRAP)
+                if (b64.length > 345_000) return null
+                Triple(b64, scaled.width, scaled.height)
+            } finally {
+                scaled.recycle()
+            }
+        } catch (_: OutOfMemoryError) {
+            null
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    private fun startMicAudioRelay() {
+        micRelayJob?.cancel()
+        micRelayJob = scope.launch {
+            var seq = 1L
+            var wasActive = false
+            var cachedDeviceId = ""
+            var lastLookupAt = 0L
+            try {
+                while (isActive) {
+                    if (pairRepo.currentUserId().isNullOrBlank()) break
+                    val now = System.currentTimeMillis()
+                    if (cachedDeviceId.isBlank() || now - lastLookupAt > 15_000L) {
+                        cachedDeviceId = runCatching { repository.getSettings().deviceId }.getOrDefault("")
+                        lastLookupAt = now
+                    }
+                    val st = ServiceStateBus.state.value
+                    if (cachedDeviceId.isNotBlank() && st.isMicExchangeActive && !st.isMicMuted && hasPerm(Manifest.permission.RECORD_AUDIO)) {
+                        val chunk = micCapturer.captureNextChunk()
+                        if (chunk != null) {
+                            seq++
+                            pairRepo.pushLiveFrame(
+                                deviceId = cachedDeviceId,
+                                channel = "mic",
+                                frameBase64 = chunk.base64Pcm,
+                                width = chunk.rmsLevel,
+                                height = chunk.sampleRateHz,
+                                seq = seq,
+                                ts = System.currentTimeMillis(),
+                                lens = "",
+                                source = "mic_pcm8k",
+                                active = true
+                            )
+                            wasActive = true
+                        } else {
+                            delay(600L)
+                        }
+                    } else {
+                        if (wasActive) {
+                            micCapturer.release()
+                            if (cachedDeviceId.isNotBlank()) {
+                                pairRepo.pushLiveFrame(
+                                    deviceId = cachedDeviceId,
+                                    channel = "mic",
+                                    frameBase64 = "",
+                                    width = 0,
+                                    height = DirectMicAudioEngine.SAMPLE_RATE_HZ,
+                                    seq = seq,
+                                    ts = now,
+                                    lens = "",
+                                    source = "stopped",
+                                    active = false
+                                )
+                            }
+                            wasActive = false
+                        }
+                        delay(700L)
+                    }
+                }
+            } finally {
+                micCapturer.release()
+            }
+        }
+    }
+
+    private fun startAlertFeedRelay() {
+        alertRelayJob?.cancel()
+        alertRelayJob = scope.launch {
+            var cachedDeviceId = ""
+            var lastLookupAt = 0L
+            while (isActive) {
+                if (pairRepo.currentUserId().isNullOrBlank()) break
+                val now = System.currentTimeMillis()
+                if (cachedDeviceId.isBlank() || now - lastLookupAt > 20_000L) {
+                    cachedDeviceId = runCatching { repository.getSettings().deviceId }.getOrDefault("")
+                    lastLookupAt = now
+                }
+                if (cachedDeviceId.isNotBlank()) {
+                    val st = ServiceStateBus.state.value
+                    // SIM Change Alert
+                    if (st.simChangeAlertActive && st.simChangeLastAlertAt > 0L && st.simChangeLastAlertAt != lastSimAlertStamp) {
+                        lastSimAlertStamp = st.simChangeLastAlertAt
+                        pairRepo.pushAlert(
+                            deviceId = cachedDeviceId,
+                            category = "sim",
+                            severity = "critical",
+                            title = "SIM Card Changed",
+                            message = st.simChangeLastAlertMessage.ifBlank { "Host phone SIM changed." },
+                            ts = st.simChangeLastAlertAt
+                        )
+                    }
+                    // Geofence Breach Alert
+                    if (st.geofenceBreached && st.geofenceLastAlertAt > 0L && st.geofenceLastAlertAt != lastGeofenceAlertStamp) {
+                        lastGeofenceAlertStamp = st.geofenceLastAlertAt
+                        pairRepo.pushAlert(
+                            deviceId = cachedDeviceId,
+                            category = "geofence",
+                            severity = "critical",
+                            title = "Geofence Alert",
+                            message = st.geofenceLastAlertMessage.ifBlank { "Host exited safe zone." },
+                            ts = st.geofenceLastAlertAt
+                        )
+                    }
+                    // Siren Activated
+                    if (st.sirenActive && !lastSirenAlertActive) {
+                        pairRepo.pushAlert(
+                            deviceId = cachedDeviceId,
+                            category = "siren",
+                            severity = "critical",
+                            title = "Alarm Siren Active",
+                            message = "Emergency anti-theft siren started on Host phone.",
+                            ts = now
+                        )
+                    }
+                    lastSirenAlertActive = st.sirenActive
+
+                    // EMI Kiosk Lock Activated
+                    if (st.isEmiLocked && !lastEmiAlertLocked) {
+                        pairRepo.pushAlert(
+                            deviceId = cachedDeviceId,
+                            category = "emi",
+                            severity = "warning",
+                            title = "EMI Kiosk Locked",
+                            message = "Host phone entered EMI payment lock screen.",
+                            ts = now
+                        )
+                    }
+                    lastEmiAlertLocked = st.isEmiLocked
+
+                    // Low Battery Alert (cooldown 30 min)
+                    val batPct = readBatteryPercent()
+                    if (batPct in 1..20 && now - lastBatteryAlertAt > 30 * 60_000L) {
+                        lastBatteryAlertAt = now
+                        pairRepo.pushAlert(
+                            deviceId = cachedDeviceId,
+                            category = "battery",
+                            severity = "warning",
+                            title = "Low Battery ($batPct%)",
+                            message = "Host phone battery dropped to $batPct%. Charge soon.",
+                            ts = now
+                        )
+                    }
+                }
+                delay(4000L)
+            }
+        }
+    }
+
     private fun stopListeners() {
         cmdListenerJob?.cancel()
         cmdListenerJob = null
         linkListenerJob?.cancel()
         linkListenerJob = null
+        liveRelayJob?.cancel()
+        liveRelayJob = null
+        micRelayJob?.cancel()
+        micRelayJob = null
+        alertRelayJob?.cancel()
+        alertRelayJob = null
+        micCapturer.release()
     }
 
     fun stop() {

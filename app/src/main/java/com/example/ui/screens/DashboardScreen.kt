@@ -31,7 +31,10 @@ import androidx.compose.material.icons.automirrored.filled.ScreenShare
 import androidx.compose.material.icons.filled.BatteryChargingFull
 import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.Cast
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Language
@@ -41,6 +44,7 @@ import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.PhoneInTalk
 import androidx.compose.material.icons.filled.PowerSettingsNew
 import androidx.compose.material.icons.filled.QrCodeScanner
+import androidx.compose.material.icons.filled.RadioButtonUnchecked
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.TouchApp
@@ -142,6 +146,26 @@ fun DashboardScreen(
                     strings = strings,
                     liveState = liveState,
                     allPermissionsReady = allPermissionsReady
+                )
+            }
+
+            // 1a. Guided Setup Checklist Card (collapses cleanly when ready)
+            item {
+                GuidedSetupChecklistCard(
+                    useBengali = settings.useBengaliUi,
+                    corePermissionsReady = allRuntimeReady,
+                    accessibilityReady = permissions.accessibility,
+                    batteryUnrestricted = permissions.batteryUnrestricted,
+                    hostServerRunning = liveState.isPortalRunning,
+                    folderShared = permissions.fileManagerGranted,
+                    onGrantPermissions = onRequestAllPermissions,
+                    onOpenAccessibility = { openAccessibilitySettings(context) },
+                    onFixBattery = {
+                        openBatteryOptimizationSettings(context)
+                        onToggleAlwaysOn(true)
+                    },
+                    onStartHost = onTogglePortal,
+                    onShareFolder = onGrantFileManagerFolder
                 )
             }
 
@@ -1367,6 +1391,150 @@ private fun HeroStatusCard(
                     color = Color(0xFFCBD5E1),
                     maxLines = 2
                 )
+            }
+        }
+    }
+}
+
+@Composable
+private fun GuidedSetupChecklistCard(
+    useBengali: Boolean,
+    corePermissionsReady: Boolean,
+    accessibilityReady: Boolean,
+    batteryUnrestricted: Boolean,
+    hostServerRunning: Boolean,
+    folderShared: Boolean,
+    onGrantPermissions: () -> Unit,
+    onOpenAccessibility: () -> Unit,
+    onFixBattery: () -> Unit,
+    onStartHost: () -> Unit,
+    onShareFolder: () -> Unit
+) {
+    val steps = listOf(
+        Triple(
+            if (useBengali) "ক্যামেরা, মাইক, ফোন ও লোকেশন অনুমতি" else "Core permissions (Cam, Mic, Phone, GPS)",
+            corePermissionsReady,
+            onGrantPermissions
+        ),
+        Triple(
+            if (useBengali) "রিমোট কন্ট্রোল (Accessibility)" else "Accessibility remote control",
+            accessibilityReady,
+            onOpenAccessibility
+        ),
+        Triple(
+            if (useBengali) "ব্যাটারি অপ্টিমাইজেশন বন্ধ (Keep-Alive)" else "Unrestricted battery / Keep-Alive",
+            batteryUnrestricted,
+            onFixBattery
+        ),
+        Triple(
+            if (useBengali) "হোস্ট সার্ভার চালু করুন" else "Host server running",
+            hostServerRunning,
+            onStartHost
+        ),
+        Triple(
+            if (useBengali) "ফাইল ব্রাউজারের জন্য ফোল্ডার শেয়ার (ঐচ্ছিক)" else "Share folder for File Browser (optional)",
+            folderShared,
+            onShareFolder
+        )
+    )
+    val doneCount = steps.count { it.second }
+    var expanded by remember(doneCount == steps.size) { mutableStateOf(doneCount < steps.size) }
+
+    Surface(
+        shape = RoundedCornerShape(18.dp),
+        color = if (doneCount == steps.size) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
+        else MaterialTheme.colorScheme.surface,
+        border = androidx.compose.foundation.BorderStroke(
+            1.dp,
+            if (doneCount == steps.size) MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
+            else MaterialTheme.colorScheme.outline.copy(alpha = 0.4f)
+        ),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("guided_setup_checklist_card")
+    ) {
+        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(
+                        imageVector = if (doneCount == steps.size) Icons.Filled.CheckCircle else Icons.Filled.Security,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary
+                    )
+                    Column {
+                        Text(
+                            text = if (useBengali) "গাইডেড সেটআপ চেকলিস্ট" else "Guided Setup Checklist",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = "$doneCount / ${steps.size} ${if (useBengali) "প্রস্তুত" else "Ready"}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+                androidx.compose.material3.IconButton(
+                    onClick = { expanded = !expanded },
+                    modifier = Modifier
+                        .size(48.dp)
+                        .testTag("guided_setup_toggle_btn")
+                ) {
+                    Icon(
+                        imageVector = if (expanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
+                        contentDescription = if (expanded) "Collapse" else "Expand"
+                    )
+                }
+            }
+            AnimatedVisibility(visible = expanded) {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    steps.forEach { (label, done, action) ->
+                        Surface(
+                            onClick = { if (!done) action() },
+                            shape = RoundedCornerShape(12.dp),
+                            color = if (done) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.3f)
+                            else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Icon(
+                                    imageVector = if (done) Icons.Filled.CheckCircle else Icons.Filled.RadioButtonUnchecked,
+                                    contentDescription = null,
+                                    tint = if (done) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                                Text(
+                                    text = label,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    fontWeight = if (done) FontWeight.Medium else FontWeight.SemiBold,
+                                    modifier = Modifier.weight(1f),
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                if (!done) {
+                                    Text(
+                                        text = if (useBengali) "সেট করুন" else "FIX",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
     }

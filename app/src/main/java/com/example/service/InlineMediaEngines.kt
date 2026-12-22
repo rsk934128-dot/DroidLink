@@ -56,12 +56,21 @@ class InlineCameraController(
     private var cameraExecutor: ExecutorService? = null
     private var cameraProvider: ProcessCameraProvider? = null
     private var camera: Camera? = null
+    private var boundAnalysis: ImageAnalysis? = null
     private var lensFacing: Int = CameraSelector.LENS_FACING_BACK
     private var torchEnabled: Boolean = false
     @Volatile
     private var lastJpegEmitMs: Long = 0L
     @Volatile
+    private var loggedFrameError: Boolean = false
+    @Volatile
+    private var firstFrameEmitted: Boolean = false
+    @Volatile
+    private var compatFallbackTried: Boolean = false
+    @Volatile
     private var active: Boolean = false
+    private val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
+    private var noFrameWatchdog: Runnable? = null
 
     fun isRunning(): Boolean = active
 
@@ -116,69 +125,150 @@ class InlineCameraController(
         ServiceStateBus.setLastWebEvent("Torch ${if (torchEnabled) "ON" else "OFF"}")
     }
 
+    private fun cancelNoFrameWatchdog() {
+        noFrameWatchdog?.let { mainHandler.removeCallbacks(it) }
+        noFrameWatchdog = null
+    }
+
+    private fun unbindOwnUseCase() {
+        cancelNoFrameWatchdog()
+        val old = boundAnalysis
+        boundAnalysis = null
+        if (old != null) {
+            runCatching { cameraProvider?.unbind(old) }
+        }
+    }
+
+    private fun resolveAvailableSelector(provider: ProcessCameraProvider): CameraSelector {
+        val preferred = CameraSelector.Builder().requireLensFacing(lensFacing).build()
+        val hasPreferred = runCatching { provider.hasCamera(preferred) }.getOrDefault(false)
+        if (hasPreferred) return preferred
+        val altFacing = if (lensFacing == CameraSelector.LENS_FACING_BACK) {
+            CameraSelector.LENS_FACING_FRONT
+        } else {
+            CameraSelector.LENS_FACING_BACK
+        }
+        val alt = CameraSelector.Builder().requireLensFacing(altFacing).build()
+        if (runCatching { provider.hasCamera(alt) }.getOrDefault(false)) {
+            lensFacing = altFacing
+            return alt
+        }
+        return preferred
+    }
+
     fun stop(shutdownExecutor: Boolean = false) {
         active = false
-        ContextCompat.getMainExecutor(app).execute {
-            runCatching { cameraProvider?.unbindAll() }
+        val oldAnalysis = boundAnalysis
+        boundAnalysis = null
+        val mainRun = {
+            if (oldAnalysis != null) {
+                runCatching { cameraProvider?.unbind(oldAnalysis) }
+            }
             camera = null
+        }
+        if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) {
+            mainRun()
+        } else {
+            ContextCompat.getMainExecutor(app).execute { mainRun() }
         }
         app.webRtcHost.closeChannel("camera")
         ServiceStateBus.updateCameraState(false)
         ServiceStateBus.clearCameraFrame()
+        com.example.data.remote.DirectPairHostBridge.wakeNow()
         if (shutdownExecutor) {
             runCatching { cameraExecutor?.shutdown() }
             cameraExecutor = null
         }
     }
 
-    private fun bindCamera(allowRetry: Boolean = false, onFailure: (() -> Unit)? = null): Boolean {
+    private fun bindCamera(
+        allowRetry: Boolean = false,
+        compatFallback: Boolean = false,
+        onFailure: (() -> Unit)? = null
+    ): Boolean {
         val provider = cameraProvider ?: return false
-        val executor = cameraExecutor ?: Executors.newSingleThreadExecutor().also { cameraExecutor = it }
-        val selector = CameraSelector.Builder()
-            .requireLensFacing(lensFacing)
-            .build()
+        val currentExec = cameraExecutor
+        val executor = if (currentExec == null || currentExec.isShutdown) {
+            Executors.newSingleThreadExecutor().also { cameraExecutor = it }
+        } else {
+            currentExec
+        }
+        if (!compatFallback) {
+            compatFallbackTried = false
+        }
+        val selector = resolveAvailableSelector(provider)
 
-        val resolutionSelector = ResolutionSelector.Builder()
-            .setResolutionStrategy(
-                ResolutionStrategy(
-                    Size(640, 480),
-                    ResolutionStrategy.FALLBACK_RULE_CLOSEST_HIGHER_THEN_LOWER
+        val analysis = if (compatFallback) {
+            ImageAnalysis.Builder()
+                .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
+                .build()
+        } else {
+            val resolutionSelector = ResolutionSelector.Builder()
+                .setResolutionStrategy(
+                    ResolutionStrategy(
+                        Size(640, 480),
+                        ResolutionStrategy.FALLBACK_RULE_CLOSEST_HIGHER_THEN_LOWER
+                    )
                 )
-            )
-            .build()
+                .build()
+            ImageAnalysis.Builder()
+                .setOutputImageFormat(ImageAnalysis.OUTPUT_IMAGE_FORMAT_YUV_420_888)
+                .setResolutionSelector(resolutionSelector)
+                .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
+                .build()
+        }
 
-        val analysis = ImageAnalysis.Builder()
-            .setResolutionSelector(resolutionSelector)
-            .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
-            .build()
+        lastJpegEmitMs = 0L
+        loggedFrameError = false
+        firstFrameEmitted = false
 
         analysis.setAnalyzer(executor) { imageProxy ->
             try {
-                val nv21 = yuv420ToNv21(imageProxy)
                 val rotation = imageProxy.imageInfo.rotationDegrees
+                val nv21 = runCatching { CameraFrameConverter.yuv420ToNv21(imageProxy) }.getOrNull()
 
-                app.webRtcHost.pushCameraNv21Frame(
-                    nv21 = nv21,
-                    width = imageProxy.width,
-                    height = imageProxy.height,
-                    rotationDegrees = rotation
-                )
+                if (nv21 != null) {
+                    app.webRtcHost.pushCameraNv21Frame(
+                        nv21 = nv21,
+                        width = imageProxy.width,
+                        height = imageProxy.height,
+                        rotationDegrees = rotation
+                    )
+                }
 
                 val now = System.currentTimeMillis()
                 if (now - lastJpegEmitMs >= 100L) {
-                    lastJpegEmitMs = now
-                    nv21ToJpeg(nv21, imageProxy.width, imageProxy.height, rotation)?.let { jpeg ->
+                    val jpeg = (nv21?.let {
+                        CameraFrameConverter.nv21ToJpeg(it, imageProxy.width, imageProxy.height, rotation)
+                    } ?: CameraFrameConverter.imageProxyToJpegFallback(imageProxy, rotation))
+                    if (jpeg != null && jpeg.isNotEmpty()) {
+                        lastJpegEmitMs = now
                         ServiceStateBus.updateCameraFrame(jpeg)
+                        if (!firstFrameEmitted) {
+                            firstFrameEmitted = true
+                            ServiceStateBus.setLastWebEvent("Camera live frame active (${imageProxy.width}x${imageProxy.height})")
+                            com.example.data.remote.DirectPairHostBridge.wakeNow()
+                        }
+                    } else if (!loggedFrameError) {
+                        loggedFrameError = true
+                        Log.w("InlineCameraController", "Camera frame encode returned empty (fmt=${imageProxy.format}, ${imageProxy.width}x${imageProxy.height})")
+                        ServiceStateBus.setLastWebEvent("Camera frame encoding failed on device format ${imageProxy.format}")
                     }
                 }
-            } catch (_: Exception) {
+            } catch (e: Throwable) {
+                if (!loggedFrameError) {
+                    loggedFrameError = true
+                    Log.w("InlineCameraController", "Camera analyzer frame error", e)
+                    ServiceStateBus.setLastWebEvent("Camera frame error: ${e.localizedMessage ?: e.javaClass.simpleName}")
+                }
             } finally {
                 imageProxy.close()
             }
         }
 
         return try {
-            provider.unbindAll()
+            unbindOwnUseCase()
+            boundAnalysis = analysis
             camera = provider.bindToLifecycle(lifecycleOwner, selector, analysis)
             active = true
             ServiceStateBus.updateCameraState(
@@ -186,115 +276,43 @@ class InlineCameraController(
                 lensFacing = lensFacing,
                 torch = torchEnabled
             )
-            ServiceStateBus.setLastWebEvent("Camera streaming active")
+            ServiceStateBus.setLastWebEvent(if (compatFallback) "Camera streaming (compatible mode)" else "Camera streaming active")
+            com.example.data.remote.DirectPairHostBridge.wakeNow()
+            if (!compatFallbackTried) {
+                val watchdog = Runnable {
+                    if (!firstFrameEmitted && active && boundAnalysis === analysis) {
+                        compatFallbackTried = true
+                        Log.w("InlineCameraController", "No camera frames after 4.5s — retrying compatible CameraX config")
+                        ServiceStateBus.setLastWebEvent("Camera opened with no frames — retrying compatible mode...")
+                        com.example.data.remote.DirectPairHostBridge.wakeNow()
+                        bindCamera(allowRetry = false, compatFallback = true, onFailure = onFailure)
+                    }
+                }
+                noFrameWatchdog = watchdog
+                mainHandler.postDelayed(watchdog, 4_500L)
+            }
             true
         } catch (e: Exception) {
+            boundAnalysis = null
             if (allowRetry) {
-                runCatching { provider.unbindAll() }
-                android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
+                runCatching { provider.unbind(analysis) }
+                mainHandler.postDelayed({
                     if (active) {
-                        bindCamera(allowRetry = false, onFailure = onFailure)
+                        bindCamera(allowRetry = false, compatFallback = true, onFailure = onFailure)
                     }
-                }, 350L)
+                }, 400L)
                 return true
             }
             active = false
             ServiceStateBus.updateCameraState(false)
             ServiceStateBus.setLastWebEvent("Camera bind failed: ${e.localizedMessage ?: e.javaClass.simpleName}")
+            com.example.data.remote.DirectPairHostBridge.wakeNow()
             stop()
             onFailure?.invoke()
             false
         }
     }
 
-    private fun nv21ToJpeg(nv21: ByteArray, width: Int, height: Int, rotation: Int): ByteArray? {
-        return try {
-            val yuvImage = YuvImage(nv21, ImageFormat.NV21, width, height, null)
-            val rawOut = ByteArrayOutputStream()
-            yuvImage.compressToJpeg(Rect(0, 0, width, height), 72, rawOut)
-            val rawBytes = rawOut.toByteArray()
-            if (rotation == 0) {
-                rawBytes
-            } else {
-                val bmp = BitmapFactory.decodeByteArray(rawBytes, 0, rawBytes.size)
-                val matrix = Matrix().apply { postRotate(rotation.toFloat()) }
-                val rotated = Bitmap.createBitmap(bmp, 0, 0, bmp.width, bmp.height, matrix, true)
-                bmp.recycle()
-                val rotatedOut = ByteArrayOutputStream()
-                rotated.compress(Bitmap.CompressFormat.JPEG, 72, rotatedOut)
-                rotated.recycle()
-                rotatedOut.toByteArray()
-            }
-        } catch (_: Exception) {
-            null
-        }
-    }
-
-    private fun yuv420ToNv21(image: ImageProxy): ByteArray {
-        val width = image.width
-        val height = image.height
-        val yPlane = image.planes[0]
-        val uPlane = image.planes[1]
-        val vPlane = image.planes[2]
-
-        val yBuffer = yPlane.buffer.duplicate().apply { rewind() }
-        val uBuffer = uPlane.buffer.duplicate().apply { rewind() }
-        val vBuffer = vPlane.buffer.duplicate().apply { rewind() }
-
-        val ySize = width * height
-        val nv21 = ByteArray(ySize + ySize / 2)
-
-        val yRowStride = yPlane.rowStride.coerceAtLeast(width)
-        val yPixelStride = yPlane.pixelStride.coerceAtLeast(1)
-        if (yRowStride == width && yPixelStride == 1 && yBuffer.remaining() >= ySize) {
-            yBuffer.get(nv21, 0, ySize)
-        } else {
-            var pos = 0
-            val rowBuf = ByteArray(yRowStride)
-            for (row in 0 until height) {
-                val toRead = minOf(yRowStride, yBuffer.remaining())
-                if (toRead > 0) {
-                    yBuffer.get(rowBuf, 0, toRead)
-                }
-                if (yPixelStride == 1) {
-                    val copyLen = minOf(width, toRead)
-                    if (copyLen > 0) {
-                        System.arraycopy(rowBuf, 0, nv21, pos, copyLen)
-                    }
-                    pos += width
-                } else {
-                    for (col in 0 until width) {
-                        val idx = col * yPixelStride
-                        nv21[pos++] = if (idx < toRead) rowBuf[idx] else 0
-                    }
-                }
-            }
-        }
-
-        val chromaHeight = height / 2
-        val chromaWidth = width / 2
-        val vRowStride = vPlane.rowStride.coerceAtLeast(chromaWidth)
-        val uRowStride = uPlane.rowStride.coerceAtLeast(chromaWidth)
-        val vPixelStride = vPlane.pixelStride.coerceAtLeast(1)
-        val uPixelStride = uPlane.pixelStride.coerceAtLeast(1)
-
-        var uvPos = ySize
-        val vRow = ByteArray(vRowStride)
-        val uRow = ByteArray(uRowStride)
-        for (row in 0 until chromaHeight) {
-            val vRead = minOf(vRowStride, vBuffer.remaining())
-            val uRead = minOf(uRowStride, uBuffer.remaining())
-            if (vRead > 0) vBuffer.get(vRow, 0, vRead)
-            if (uRead > 0) uBuffer.get(uRow, 0, uRead)
-            for (col in 0 until chromaWidth) {
-                val vIdx = col * vPixelStride
-                val uIdx = col * uPixelStride
-                nv21[uvPos++] = if (vIdx < vRead) vRow[vIdx] else 128.toByte()
-                nv21[uvPos++] = if (uIdx < uRead) uRow[uIdx] else 128.toByte()
-            }
-        }
-        return nv21
-    }
 }
 
 class InlineMicController(private val app: DroidLinkApp) {

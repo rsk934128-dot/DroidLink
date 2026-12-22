@@ -34,9 +34,12 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.BatteryChargingFull
+import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.Cameraswitch
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.FlashlightOn
+import androidx.compose.material.icons.filled.FolderOpen
+import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.LocationOn
@@ -53,9 +56,12 @@ import androidx.compose.material.icons.filled.ScreenShare
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.StopCircle
 import androidx.compose.material.icons.filled.Terminal
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material.icons.filled.VideocamOff
 import androidx.compose.material.icons.filled.ViewCarousel
+import androidx.compose.material.icons.automirrored.filled.VolumeOff
+import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -72,6 +78,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -88,7 +95,9 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.example.data.remote.CloudDeviceRecord
 import com.example.data.remote.DirectCommandRecord
+import com.example.data.remote.DirectLiveFrameRecord
 import com.example.ui.DirectPairUiState
+import kotlinx.coroutines.launch
 
 enum class DirectProgram(
     val titleBn: String,
@@ -100,8 +109,14 @@ enum class DirectProgram(
 ) {
     SCREEN("লাইভ স্ক্রিন", "Live Screen", "স্ক্রিন ও নেভিগেশন", "Share & remote nav", Icons.Filled.ScreenShare, "direct_prog_screen"),
     CAMERA("ক্যামেরা", "Camera", "ফ্রন্ট/ব্যাক ও ফ্ল্যাশ", "Lens & flashlight", Icons.Filled.Videocam, "direct_prog_camera"),
-    MIC("মাইক ও অডিও", "Remote Mic", "রিমোট মাইক কন্ট্রোল", "Listen & stop audio", Icons.Filled.Mic, "direct_prog_mic"),
+    MIC("মাইক ও অডিও", "Remote Mic", "লাইভ অডিও শুনুন", "Live listen & mute", Icons.Filled.Mic, "direct_prog_mic"),
+    ALERTS("অ্যালার্ট ফিড", "Live Alerts", "SIM, জিও ও ব্যাটারি", "SIM, geo & battery", Icons.Filled.NotificationsActive, "direct_prog_alerts"),
+    TOOLS("সিস্টেম টুলস", "System Tools", "ভলিউম, আলো ও অ্যাপ", "Vol, light & apps", Icons.Filled.Tune, "direct_prog_tools"),
+    FILES("ফাইল ব্রাউজার", "File Browser", "ফোল্ডার ও ডাউনলোড", "Browse & download", Icons.Filled.FolderOpen, "direct_prog_files"),
+    RECORDINGS("কল রেকর্ডিং", "Recordings", "তালিকা ও প্লেব্যাক", "List & audio play", Icons.Filled.GraphicEq, "direct_prog_recordings"),
+    MACROS("ম্যাক্রো বাটন", "Macros", "১-ট্যাপ অটো কমান্ড", "1-tap automations", Icons.Filled.Bolt, "direct_prog_macros"),
     SECURITY("অ্যালার্ম ও লক", "Security & Alarm", "সাইরেন, লক ও স্টপ", "Siren, lock & panic", Icons.Filled.Security, "direct_prog_security"),
+    EMI("EMI কিয়স্ক", "EMI Kiosk", "লক ও পেমেন্ট আনলক", "Lock & paid unlock", Icons.Filled.Lock, "direct_prog_emi"),
     LOCATION("লোকেশন ও IP", "Location & IP", "GPS ও ম্যাপ ভিউ", "Live GPS & network", Icons.Filled.LocationOn, "direct_prog_location"),
     DEVICE("ডিভাইস তথ্য", "Device Info", "ব্যাটারি ও স্ট্যাটাস", "Battery & health", Icons.Filled.PhoneAndroid, "direct_prog_device"),
     TERMINAL("টার্মিনাল", "Terminal", "কাস্টম কমান্ড চালান", "Run allowlisted cmds", Icons.Filled.Terminal, "direct_prog_terminal"),
@@ -114,7 +129,18 @@ fun DirectProgramFullScreen(
     state: DirectPairUiState,
     useBengali: Boolean,
     onDismiss: () -> Unit,
-    onSendCommand: (type: String, commandText: String) -> Unit
+    onSendCommand: (type: String, commandText: String) -> Unit,
+    onToggleLivePaused: () -> Unit = {},
+    onToggleEcoQuality: () -> Unit = {},
+    onRequestSnapshot: (isScreen: Boolean) -> Unit = {},
+    onTapNormalized: (Float, Float) -> Unit = { _, _ -> },
+    onSwipeNormalized: (Float, Float, Float, Float) -> Unit = { _, _, _, _ -> },
+    onToggleMicListening: () -> Unit = {},
+    onSelectFileFolder: (treeUri: String, docId: String) -> Unit = { _, _ -> },
+    onDownloadFile: (treeUri: String, docId: String, fileName: String, onDone: (Result<String>) -> Unit) -> Unit = { _, _, _, cb ->
+        cb(Result.failure(IllegalStateException("LAN_REQUIRED")))
+    },
+    onBuildRecordingUrl: (String) -> String? = { null }
 ) {
     val dev = state.activeDevice
     Dialog(
@@ -212,10 +238,86 @@ fun DirectProgramFullScreen(
                         .padding(horizontal = 16.dp, vertical = 14.dp)
                 ) {
                     when (program) {
-                        DirectProgram.SCREEN -> ScreenProgramBody(dev, state.commandLogs, useBengali, onSendCommand)
-                        DirectProgram.CAMERA -> CameraProgramBody(dev, state.commandLogs, useBengali, onSendCommand)
-                        DirectProgram.MIC -> MicProgramBody(dev, state.commandLogs, useBengali, onSendCommand)
+                        DirectProgram.SCREEN -> ScreenProgramBody(
+                            dev = dev,
+                            frame = state.screenFrame,
+                            frameBytes = state.screenFrameBytes,
+                            paused = state.livePaused,
+                            ecoQuality = state.ecoQuality,
+                            lanConnected = state.lanConnected,
+                            logs = state.commandLogs,
+                            useBengali = useBengali,
+                            onSendCommand = onSendCommand,
+                            onToggleLivePaused = onToggleLivePaused,
+                            onToggleEcoQuality = onToggleEcoQuality,
+                            onRefreshSnapshot = { onRequestSnapshot(true) },
+                            onTapNormalized = onTapNormalized,
+                            onSwipeNormalized = onSwipeNormalized
+                        )
+                        DirectProgram.CAMERA -> CameraProgramBody(
+                            dev = dev,
+                            frame = state.cameraFrame,
+                            frameBytes = state.cameraFrameBytes,
+                            paused = state.livePaused,
+                            ecoQuality = state.ecoQuality,
+                            lanConnected = state.lanConnected,
+                            logs = state.commandLogs,
+                            useBengali = useBengali,
+                            onSendCommand = onSendCommand,
+                            onToggleLivePaused = onToggleLivePaused,
+                            onToggleEcoQuality = onToggleEcoQuality,
+                            onRefreshSnapshot = { onRequestSnapshot(false) }
+                        )
+                        DirectProgram.MIC -> MicProgramBody(
+                            dev = dev,
+                            micListening = state.micListening,
+                            rmsLevel = state.micRmsLevel,
+                            logs = state.commandLogs,
+                            useBengali = useBengali,
+                            onToggleMicListening = onToggleMicListening,
+                            onSendCommand = onSendCommand
+                        )
+                        DirectProgram.ALERTS -> AlertsProgramBody(
+                            alerts = state.alerts,
+                            useBengali = useBengali,
+                            onSendCommand = onSendCommand
+                        )
+                        DirectProgram.TOOLS -> ToolsProgramBody(
+                            volume = state.volumeSnapshot,
+                            apps = state.installedApps,
+                            useBengali = useBengali,
+                            onSendCommand = onSendCommand
+                        )
+                        DirectProgram.FILES -> FilesProgramBody(
+                            roots = state.fileRoots,
+                            items = state.fileItems,
+                            currentTreeUri = state.currentFileTreeUri,
+                            lanConnected = state.lanConnected,
+                            useBengali = useBengali,
+                            onSendCommand = onSendCommand,
+                            onSelectFolder = onSelectFileFolder,
+                            onDownloadFile = onDownloadFile
+                        )
+                        DirectProgram.RECORDINGS -> RecordingsProgramBody(
+                            recordings = state.recordings,
+                            lanConnected = state.lanConnected,
+                            useBengali = useBengali,
+                            onSendCommand = onSendCommand,
+                            onBuildRecordingUrl = onBuildRecordingUrl
+                        )
+                        DirectProgram.MACROS -> MacrosProgramBody(
+                            macros = state.macros,
+                            logs = state.commandLogs,
+                            useBengali = useBengali,
+                            onSendCommand = onSendCommand
+                        )
                         DirectProgram.SECURITY -> SecurityProgramBody(dev, state.commandLogs, useBengali, onSendCommand)
+                        DirectProgram.EMI -> EmiProgramBody(
+                            emi = state.emiSnapshot,
+                            deviceLocked = dev?.emiLocked == true,
+                            useBengali = useBengali,
+                            onSendCommand = onSendCommand
+                        )
                         DirectProgram.LOCATION -> LocationProgramBody(dev, state.commandLogs, useBengali, onSendCommand)
                         DirectProgram.DEVICE -> DeviceProgramBody(dev, state.commandLogs, useBengali, onSendCommand)
                         DirectProgram.TERMINAL -> TerminalProgramBody(state.commandLogs, state.isSendingCommand, useBengali, onSendCommand)
@@ -286,27 +388,93 @@ private fun ProgramHeroCard(
 @Composable
 private fun ScreenProgramBody(
     dev: CloudDeviceRecord?,
+    frame: DirectLiveFrameRecord?,
+    frameBytes: ByteArray?,
+    paused: Boolean,
+    ecoQuality: Boolean,
+    lanConnected: Boolean,
     logs: List<DirectCommandRecord>,
     useBengali: Boolean,
-    onSendCommand: (String, String) -> Unit
+    onSendCommand: (String, String) -> Unit,
+    onToggleLivePaused: () -> Unit,
+    onToggleEcoQuality: () -> Unit,
+    onRefreshSnapshot: () -> Unit,
+    onTapNormalized: (Float, Float) -> Unit,
+    onSwipeNormalized: (Float, Float, Float, Float) -> Unit
 ) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val active = dev?.screenMonitoring == true
-    LazyColumn(verticalArrangement = Arrangement.spacedBy(14.dp), modifier = Modifier.fillMaxSize()) {
+    var showMediaFullscreen by remember { mutableStateOf(false) }
+
+    fun savePng(bytes: ByteArray) {
+        scope.launch {
+            saveScreenFrameToGallery(context, bytes, prefix = "droidlink-screen")
+                .onSuccess { (w, h, location) ->
+                    Toast.makeText(
+                        context,
+                        if (useBengali) "সেভ হয়েছে ($w×$h): $location" else "Saved ($w×$h): $location",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }
+                .onFailure {
+                    Toast.makeText(
+                        context,
+                        if (useBengali) "সেভ করতে সমস্যা হয়েছে" else "Failed to save screenshot",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }
+        }
+    }
+
+    if (showMediaFullscreen) {
+        DirectFullscreenMediaDialog(
+            isScreen = true,
+            deviceName = dev?.deviceName?.ifBlank { dev.deviceModel }.orEmpty(),
+            frame = frame,
+            frameBytes = frameBytes,
+            streamActive = active,
+            paused = paused,
+            useBengali = useBengali,
+            onDismiss = { showMediaFullscreen = false },
+            onSendCommand = onSendCommand,
+            onRefreshSnapshot = onRefreshSnapshot,
+            onSavePng = ::savePng,
+            onTogglePaused = onToggleLivePaused,
+            onTapNormalized = onTapNormalized,
+            onSwipeNormalized = onSwipeNormalized
+        )
+    }
+
+    LazyColumn(verticalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxSize()) {
         item {
-            ProgramHeroCard(
-                icon = Icons.Filled.ScreenShare,
-                title = if (useBengali) "লাইভ স্ক্রিন শেয়ার" else "Live Screen Share",
-                subtitle = if (useBengali) "হোস্ট ফোনে স্ক্রিন শেয়ার চালু/বন্ধ এবং রিমোট বাটন চাপুন"
-                else "Start/stop screen share and send remote navigation actions",
-                active = active,
-                badge = if (active) (if (useBengali) "চালু" else "LIVE") else (if (useBengali) "বন্ধ" else "IDLE")
+            DirectLiveViewportCard(
+                isScreen = true,
+                frame = frame,
+                frameBytes = frameBytes,
+                streamActive = active,
+                paused = paused,
+                ecoQuality = ecoQuality,
+                useBengali = useBengali,
+                onRefreshSnapshot = onRefreshSnapshot,
+                onSavePng = ::savePng,
+                onTogglePaused = onToggleLivePaused,
+                onToggleEcoQuality = onToggleEcoQuality,
+                onOpenFullscreen = { showMediaFullscreen = true },
+                onTapNormalized = onTapNormalized,
+                onSwipeNormalized = onSwipeNormalized,
+                lanConnected = lanConnected,
+                statusHint = dev?.lastEvent?.takeIf { it.isNotBlank() } ?: logs.firstOrNull {
+                    it.type in setOf("screen_start", "screen_stop", "capture_screen")
+                }?.result,
+                onRetryStream = { onSendCommand("screen_start", "") }
             )
         }
         item {
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
                 Button(
                     onClick = { onSendCommand("screen_start", "") },
-                    modifier = Modifier.weight(1f).heightIn(min = 56.dp)
+                    modifier = Modifier.weight(1f).heightIn(min = 54.dp).testTag("direct_screen_start_btn")
                 ) {
                     Icon(Icons.Filled.ScreenShare, contentDescription = null)
                     Spacer(Modifier.width(8.dp))
@@ -314,7 +482,7 @@ private fun ScreenProgramBody(
                 }
                 OutlinedButton(
                     onClick = { onSendCommand("screen_stop", "") },
-                    modifier = Modifier.weight(1f).heightIn(min = 56.dp)
+                    modifier = Modifier.weight(1f).heightIn(min = 54.dp).testTag("direct_screen_stop_btn")
                 ) {
                     Icon(Icons.Filled.StopCircle, contentDescription = null)
                     Spacer(Modifier.width(8.dp))
@@ -331,17 +499,17 @@ private fun ScreenProgramBody(
         }
         item {
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
-                FilledTonalButton(onClick = { onSendCommand("back", "") }, modifier = Modifier.weight(1f).heightIn(min = 54.dp)) {
+                FilledTonalButton(onClick = { onSendCommand("back", "") }, modifier = Modifier.weight(1f).heightIn(min = 52.dp)) {
                     Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = null)
                     Spacer(Modifier.width(6.dp))
                     Text(if (useBengali) "ব্যাক" else "Back")
                 }
-                FilledTonalButton(onClick = { onSendCommand("home", "") }, modifier = Modifier.weight(1f).heightIn(min = 54.dp)) {
+                FilledTonalButton(onClick = { onSendCommand("home", "") }, modifier = Modifier.weight(1f).heightIn(min = 52.dp)) {
                     Icon(Icons.Filled.Home, contentDescription = null)
                     Spacer(Modifier.width(6.dp))
                     Text(if (useBengali) "হোম" else "Home")
                 }
-                FilledTonalButton(onClick = { onSendCommand("recents", "") }, modifier = Modifier.weight(1f).heightIn(min = 54.dp)) {
+                FilledTonalButton(onClick = { onSendCommand("recents", "") }, modifier = Modifier.weight(1f).heightIn(min = 52.dp)) {
                     Icon(Icons.Filled.ViewCarousel, contentDescription = null)
                     Spacer(Modifier.width(6.dp))
                     Text(if (useBengali) "রিসেন্ট" else "Recents")
@@ -350,49 +518,124 @@ private fun ScreenProgramBody(
         }
         item {
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
-                FilledTonalButton(onClick = { onSendCommand("wake", "") }, modifier = Modifier.weight(1f).heightIn(min = 54.dp)) {
+                FilledTonalButton(onClick = { onSendCommand("wake", "") }, modifier = Modifier.weight(1f).heightIn(min = 52.dp)) {
                     Icon(Icons.Filled.PowerSettingsNew, contentDescription = null)
                     Spacer(Modifier.width(6.dp))
                     Text(if (useBengali) "স্ক্রিন অন" else "Wake")
                 }
-                FilledTonalButton(onClick = { onSendCommand("admin_lock", "") }, modifier = Modifier.weight(1f).heightIn(min = 54.dp)) {
+                FilledTonalButton(onClick = { onSendCommand("admin_lock", "") }, modifier = Modifier.weight(1f).heightIn(min = 52.dp)) {
                     Icon(Icons.Filled.Lock, contentDescription = null)
                     Spacer(Modifier.width(6.dp))
                     Text(if (useBengali) "স্ক্রিন লক" else "Lock")
                 }
             }
         }
-        item { RecentOutputSection(logs.filter { it.type in setOf("screen_start", "screen_stop", "home", "back", "recents", "wake", "admin_lock") }.take(5), useBengali) }
+        item {
+            RecentOutputSection(
+                logs.filter {
+                    it.type in setOf("screen_start", "screen_stop", "capture_screen", "tap", "swipe", "home", "back", "recents", "wake", "admin_lock")
+                }.take(5),
+                useBengali
+            )
+        }
     }
 }
 
 @Composable
 private fun CameraProgramBody(
     dev: CloudDeviceRecord?,
+    frame: DirectLiveFrameRecord?,
+    frameBytes: ByteArray?,
+    paused: Boolean,
+    ecoQuality: Boolean,
+    lanConnected: Boolean,
     logs: List<DirectCommandRecord>,
     useBengali: Boolean,
-    onSendCommand: (String, String) -> Unit
+    onSendCommand: (String, String) -> Unit,
+    onToggleLivePaused: () -> Unit,
+    onToggleEcoQuality: () -> Unit,
+    onRefreshSnapshot: () -> Unit
 ) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val active = dev?.cameraStreaming == true
-    LazyColumn(verticalArrangement = Arrangement.spacedBy(14.dp), modifier = Modifier.fillMaxSize()) {
+    var showMediaFullscreen by remember { mutableStateOf(false) }
+
+    fun savePng(bytes: ByteArray) {
+        scope.launch {
+            saveScreenFrameToGallery(context, bytes, prefix = "droidlink-camera")
+                .onSuccess { (w, h, location) ->
+                    Toast.makeText(
+                        context,
+                        if (useBengali) "ফটো সেভ হয়েছে ($w×$h): $location" else "Photo saved ($w×$h): $location",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }
+                .onFailure {
+                    Toast.makeText(
+                        context,
+                        if (useBengali) "ফটো সেভ ব্যর্থ হয়েছে" else "Failed to save photo",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }
+        }
+    }
+
+    if (showMediaFullscreen) {
+        DirectFullscreenMediaDialog(
+            isScreen = false,
+            deviceName = dev?.deviceName?.ifBlank { dev.deviceModel }.orEmpty(),
+            frame = frame,
+            frameBytes = frameBytes,
+            streamActive = active,
+            paused = paused,
+            useBengali = useBengali,
+            onDismiss = { showMediaFullscreen = false },
+            onSendCommand = onSendCommand,
+            onRefreshSnapshot = onRefreshSnapshot,
+            onSavePng = ::savePng,
+            onTogglePaused = onToggleLivePaused,
+            onTapNormalized = { _, _ -> },
+            onSwipeNormalized = { _, _, _, _ -> }
+        )
+    }
+
+    LazyColumn(verticalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxSize()) {
         item {
-            ProgramHeroCard(
-                icon = Icons.Filled.Videocam,
-                title = if (useBengali) "রিমোট ক্যামেরা স্টুডিও" else "Remote Camera Studio",
-                subtitle = if (useBengali) "ফ্রন্ট/ব্যাক ক্যামেরা পরিবর্তন, ফ্ল্যাশ ও স্ট্রিম নিয়ন্ত্রণ"
-                else "Switch lens, toggle torch, and control camera stream",
-                active = active,
-                badge = if (active) (if (useBengali) "চালু" else "LIVE") else (if (useBengali) "বন্ধ" else "OFF")
+            DirectLiveViewportCard(
+                isScreen = false,
+                frame = frame,
+                frameBytes = frameBytes,
+                streamActive = active,
+                paused = paused,
+                ecoQuality = ecoQuality,
+                useBengali = useBengali,
+                onRefreshSnapshot = onRefreshSnapshot,
+                onSavePng = ::savePng,
+                onTogglePaused = onToggleLivePaused,
+                onToggleEcoQuality = onToggleEcoQuality,
+                onOpenFullscreen = { showMediaFullscreen = true },
+                lanConnected = lanConnected,
+                statusHint = dev?.lastEvent?.takeIf { it.isNotBlank() } ?: logs.firstOrNull {
+                    it.type in setOf("camera_start", "camera_stop", "capture_camera", "camera_switch")
+                }?.result,
+                onRetryStream = { onSendCommand("camera_start", "") }
             )
         }
         item {
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
-                Button(onClick = { onSendCommand("camera_start", "") }, modifier = Modifier.weight(1f).heightIn(min = 58.dp)) {
+                Button(
+                    onClick = { onSendCommand("camera_start", "") },
+                    modifier = Modifier.weight(1f).heightIn(min = 54.dp).testTag("direct_camera_start_btn")
+                ) {
                     Icon(Icons.Filled.Videocam, contentDescription = null)
                     Spacer(Modifier.width(8.dp))
                     Text(if (useBengali) "ক্যামেরা চালু" else "Start Camera", fontWeight = FontWeight.Bold)
                 }
-                OutlinedButton(onClick = { onSendCommand("camera_stop", "") }, modifier = Modifier.weight(1f).heightIn(min = 58.dp)) {
+                OutlinedButton(
+                    onClick = { onSendCommand("camera_stop", "") },
+                    modifier = Modifier.weight(1f).heightIn(min = 54.dp).testTag("direct_camera_stop_btn")
+                ) {
                     Icon(Icons.Filled.VideocamOff, contentDescription = null)
                     Spacer(Modifier.width(8.dp))
                     Text(if (useBengali) "বন্ধ করুন" else "Stop Camera")
@@ -401,27 +644,30 @@ private fun CameraProgramBody(
         }
         item {
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
-                FilledTonalButton(onClick = { onSendCommand("camera_switch", "") }, modifier = Modifier.weight(1f).heightIn(min = 58.dp)) {
+                FilledTonalButton(onClick = { onSendCommand("camera_switch", "") }, modifier = Modifier.weight(1f).heightIn(min = 54.dp)) {
                     Icon(Icons.Filled.Cameraswitch, contentDescription = null)
                     Spacer(Modifier.width(8.dp))
                     Text(if (useBengali) "ক্যামেরা ফ্লিপ" else "Flip Lens")
                 }
-                FilledTonalButton(onClick = { onSendCommand("camera_torch", "") }, modifier = Modifier.weight(1f).heightIn(min = 58.dp)) {
+                FilledTonalButton(onClick = { onSendCommand("camera_torch", "") }, modifier = Modifier.weight(1f).heightIn(min = 54.dp)) {
                     Icon(Icons.Filled.FlashlightOn, contentDescription = null)
                     Spacer(Modifier.width(8.dp))
                     Text(if (useBengali) "ফ্ল্যাশলাইট" else "Flashlight")
                 }
             }
         }
-        item { RecentOutputSection(logs.filter { it.type.startsWith("camera_") }.take(5), useBengali) }
+        item { RecentOutputSection(logs.filter { it.type.startsWith("camera_") || it.type == "capture_camera" }.take(5), useBengali) }
     }
 }
 
 @Composable
 private fun MicProgramBody(
     dev: CloudDeviceRecord?,
+    micListening: Boolean,
+    rmsLevel: Int,
     logs: List<DirectCommandRecord>,
     useBengali: Boolean,
+    onToggleMicListening: () -> Unit,
     onSendCommand: (String, String) -> Unit
 ) {
     val active = dev?.micActive == true
@@ -429,31 +675,71 @@ private fun MicProgramBody(
         item {
             ProgramHeroCard(
                 icon = Icons.Filled.Mic,
-                title = if (useBengali) "রিমোট মাইক ও অডিও" else "Remote Mic & Audio",
-                subtitle = if (useBengali) "হোস্ট ফোনের মাইক্রোফোন চালু বা বন্ধ করুন"
-                else "Start or stop remote microphone capture on Host phone",
+                title = if (useBengali) "রিমোট মাইক ও লাইভ অডিও" else "Remote Mic & Live Audio",
+                subtitle = if (useBengali) "হোস্ট ফোনের মাইক্রোফোন চালু করে সরাসরি শুনুন"
+                else "Start host mic capture and listen live right here",
                 active = active,
-                badge = if (active) (if (useBengali) "চালু" else "LIVE") else (if (useBengali) "বন্ধ" else "OFF")
+                badge = if (active && micListening) (if (useBengali) "শুনছে" else "LISTEN")
+                else if (active) (if (useBengali) "চালু" else "LIVE")
+                else (if (useBengali) "বন্ধ" else "OFF")
+            )
+        }
+        item {
+            DirectMicWaveformCard(
+                active = active,
+                useBengali = useBengali,
+                rmsLevel = rmsLevel,
+                micListening = micListening
             )
         }
         item {
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
-                Button(onClick = { onSendCommand("mic_start", "") }, modifier = Modifier.weight(1f).heightIn(min = 58.dp)) {
+                Button(
+                    onClick = { onSendCommand("mic_start", "") },
+                    modifier = Modifier.weight(1f).heightIn(min = 56.dp).testTag("direct_mic_start_btn")
+                ) {
                     Icon(Icons.Filled.Mic, contentDescription = null)
-                    Spacer(Modifier.width(8.dp))
+                    Spacer(Modifier.width(6.dp))
                     Text(if (useBengali) "মাইক চালু" else "Start Mic", fontWeight = FontWeight.Bold)
                 }
-                OutlinedButton(onClick = { onSendCommand("mic_stop", "") }, modifier = Modifier.weight(1f).heightIn(min = 58.dp)) {
+                OutlinedButton(
+                    onClick = { onSendCommand("mic_stop", "") },
+                    modifier = Modifier.weight(1f).heightIn(min = 56.dp).testTag("direct_mic_stop_btn")
+                ) {
                     Icon(Icons.Filled.MicOff, contentDescription = null)
-                    Spacer(Modifier.width(8.dp))
+                    Spacer(Modifier.width(6.dp))
                     Text(if (useBengali) "মাইক বন্ধ" else "Stop Mic")
                 }
             }
         }
         item {
             FilledTonalButton(
+                onClick = onToggleMicListening,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 54.dp)
+                    .testTag("direct_mic_listen_toggle_btn")
+            ) {
+                Icon(
+                    imageVector = if (micListening) Icons.AutoMirrored.Filled.VolumeUp else Icons.AutoMirrored.Filled.VolumeOff,
+                    contentDescription = null,
+                    tint = if (micListening) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = if (micListening) {
+                        if (useBengali) "লাইভ শোনা বন্ধ করুন (মিউট)" else "Mute Live Listening"
+                    } else {
+                        if (useBengali) "লাইভ অডিও শুনুন (Listen)" else "Listen Live Audio"
+                    },
+                    fontWeight = FontWeight.Bold
+                )
+            }
+        }
+        item {
+            OutlinedButton(
                 onClick = { onSendCommand("admin_stop_all", "") },
-                modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)
+                modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp)
             ) {
                 Icon(Icons.Filled.StopCircle, contentDescription = null)
                 Spacer(Modifier.width(8.dp))

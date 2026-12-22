@@ -29,7 +29,7 @@ private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(
 
 data class AppSettings(
     val websiteUploadUrl: String = "",
-    val pairingPin: String = "482910",
+    val pairingPin: String = "",
     val portalPort: Int = 8080,
     val autoRecordPhoneCalls: Boolean = false,
     val autoUploadAfterCall: Boolean = true,
@@ -184,7 +184,7 @@ class SettingsPreferences(private val context: Context) {
         .map { prefs ->
         AppSettings(
             websiteUploadUrl = prefs[Keys.WEBSITE_UPLOAD_URL] ?: "",
-            pairingPin = prefs[Keys.PAIRING_PIN] ?: "482910",
+            pairingPin = prefs[Keys.PAIRING_PIN] ?: "",
             portalPort = prefs[Keys.PORTAL_PORT] ?: 8080,
             autoRecordPhoneCalls = prefs[Keys.AUTO_RECORD_PHONE_CALLS] ?: false,
             autoUploadAfterCall = prefs[Keys.AUTO_UPLOAD_AFTER_CALL] ?: true,
@@ -248,6 +248,9 @@ class SettingsPreferences(private val context: Context) {
         )
     }
 
+    private fun generateRandomPairingPin(): String =
+        Random.nextInt(100000, 999999).toString()
+
     suspend fun ensureDeviceIdentity() {
         context.dataStore.edit { prefs ->
             if (prefs[Keys.DEVICE_ID].isNullOrBlank()) {
@@ -255,6 +258,9 @@ class SettingsPreferences(private val context: Context) {
             }
             if (prefs[Keys.DEVICE_NAME].isNullOrBlank()) {
                 prefs[Keys.DEVICE_NAME] = defaultDeviceName()
+            }
+            if (prefs[Keys.PAIRING_PIN].isNullOrBlank()) {
+                prefs[Keys.PAIRING_PIN] = generateRandomPairingPin()
             }
         }
     }
@@ -269,13 +275,13 @@ class SettingsPreferences(private val context: Context) {
     }
 
     suspend fun regeneratePairingPin(): String {
-        val newPin = Random.nextInt(100000, 999999).toString()
+        val newPin = generateRandomPairingPin()
         context.dataStore.edit { it[Keys.PAIRING_PIN] = newPin }
         return newPin
     }
 
     suspend fun setPairingPin(pin: String) {
-        val cleaned = pin.filter { it.isDigit() }.take(8).ifEmpty { "482910" }
+        val cleaned = pin.filter { it.isDigit() }.take(8).ifEmpty { generateRandomPairingPin() }
         context.dataStore.edit { it[Keys.PAIRING_PIN] = cleaned }
     }
 

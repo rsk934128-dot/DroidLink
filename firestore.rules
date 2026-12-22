@@ -102,6 +102,35 @@ service cloud.firestore {
              isValidTimestamp(data.updatedAt);
     }
 
+    function isValidLiveFrame(data) {
+      return data.channel is string && data.channel in ['screen', 'camera', 'mic'] &&
+             data.frameBase64 is string && data.frameBase64.size() <= 350000 &&
+             data.width is int && data.width >= 0 && data.width <= 4096 &&
+             data.height is int && data.height >= 0 && data.height <= 48000 &&
+             data.seq is int && data.seq >= 0 &&
+             data.ts is int && data.ts >= 0 &&
+             data.lens is string && data.lens.size() <= 16 &&
+             data.source is string && data.source.size() <= 40 &&
+             data.active is bool &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidAlertRecord(data) {
+      return data.category is string && data.category in ['sim', 'geofence', 'battery', 'emi', 'siren', 'system'] &&
+             data.severity is string && data.severity in ['info', 'warning', 'critical'] &&
+             data.title is string && data.title.size() >= 1 && data.title.size() <= 80 &&
+             data.message is string && data.message.size() >= 1 && data.message.size() <= 300 &&
+             data.ts is int && data.ts >= 0 &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isAuthorizedDeviceController(userId, deviceId) {
+      return isSignedIn() &&
+             exists(/databases/$(database)/documents/users/$(userId)/devices/$(deviceId)) &&
+             'controllerUids' in get(/databases/$(database)/documents/users/$(userId)/devices/$(deviceId)).data &&
+             request.auth.uid in get(/databases/$(database)/documents/users/$(userId)/devices/$(deviceId)).data.controllerUids;
+    }
+
     // Get-only hashed Pairing PIN lookup table (no enumeration/list allowed)
     match /pairLinks/{pinHash} {
       allow get: if isSignedIn() && isValidPinHash(pinHash);
@@ -185,6 +214,52 @@ service cloud.firestore {
                        ]);
 
       allow delete: if isOwner(userId) && isValidId(deviceId);
+
+      match /live/{channel} {
+        allow get: if isValidId(deviceId) &&
+                      channel in ['screen', 'camera', 'mic'] &&
+                      (isOwner(userId) || isAuthorizedDeviceController(userId, deviceId));
+        allow list: if false;
+
+        allow create, update: if isOwner(userId) &&
+                                 isValidId(deviceId) &&
+                                 channel in ['screen', 'camera', 'mic'] &&
+                                 incoming().channel == channel &&
+                                 incoming().keys().hasAll([
+                                   'channel', 'frameBase64', 'width', 'height',
+                                   'seq', 'ts', 'lens', 'source', 'active', 'updatedAt'
+                                 ]) &&
+                                 incoming().keys().hasOnly([
+                                   'channel', 'frameBase64', 'width', 'height',
+                                   'seq', 'ts', 'lens', 'source', 'active', 'updatedAt'
+                                 ]) &&
+                                 isValidLiveFrame(incoming());
+
+        allow delete: if isOwner(userId) &&
+                         isValidId(deviceId) &&
+                         channel in ['screen', 'camera', 'mic'];
+      }
+
+      match /alerts/{alertId} {
+        allow get: if isValidId(deviceId) &&
+                      isValidId(alertId) &&
+                      (isOwner(userId) || isAuthorizedDeviceController(userId, deviceId));
+        allow list: if isValidId(deviceId) &&
+                       (isOwner(userId) || isAuthorizedDeviceController(userId, deviceId));
+
+        allow create, update: if isOwner(userId) &&
+                                 isValidId(deviceId) &&
+                                 isValidId(alertId) &&
+                                 incoming().keys().hasAll([
+                                   'category', 'severity', 'title', 'message', 'ts', 'updatedAt'
+                                 ]) &&
+                                 incoming().keys().hasOnly([
+                                   'category', 'severity', 'title', 'message', 'ts', 'updatedAt'
+                                 ]) &&
+                                 isValidAlertRecord(incoming());
+
+        allow delete: if isOwner(userId) && isValidId(deviceId) && isValidId(alertId);
+      }
     }
 
     match /users/{userId}/recordings/{recordingId} {

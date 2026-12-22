@@ -172,6 +172,10 @@ class DroidLinkApp : Application() {
                         )
                     }
                 }
+                val firebaseSignedIn = runCatching { Firebase.auth.currentUser != null }.getOrDefault(false)
+                if (firebaseSignedIn) {
+                    com.example.data.remote.DirectPairHostBridge.ensureStarted(this@DroidLinkApp, repository)
+                }
                 if (s.autoUploadAfterCall &&
                     syncManager.isNetworkAvailable() &&
                     (s.websiteUploadUrl.isNotBlank() || s.vercelRelayUrl.isNotBlank())

@@ -464,7 +464,7 @@ class LocalWebPortalServer(
                             JSONObject(String(bodyBytes, StandardCharsets.UTF_8))
                         }.getOrNull() ?: JSONObject()
                         val pin = json.optString("pin", "").trim()
-                        if (pin == settings.pairingPin) {
+                        if (pin.isNotBlank() && pin == settings.pairingPin) {
                             val session = repository.authManager.createPinSession(settings.pairedAccountEmail)
                             ServiceStateBus.setLastWebEvent("PIN session connected")
                             sendAuthSuccess(output, session)
@@ -1326,18 +1326,31 @@ class LocalWebPortalServer(
                         }
 
                         val shizukuActive = com.example.shizuku.ShizukuManager.status.value.isPrivilegedActive
+                        val a11yCanShot = com.example.service.RemoteControlAccessibilityService.canTakeScreenshots()
                         val hqPng = if (wantHq && shizukuActive) {
                             com.example.shizuku.ShizukuManager.captureScreenshotPng()
                         } else {
                             null
                         }
-                        val frame = ServiceStateBus.latestScreenFrame
+                        val refreshedA11y = if (!com.example.service.ScreenMonitorService.hasActiveGrant && a11yCanShot &&
+                            (ServiceStateBus.latestScreenFrame == null || com.example.service.RemoteControlAccessibilityService.isA11yLiveScreenActive)
+                        ) {
+                            com.example.service.RemoteControlAccessibilityService.captureScreenshotJpegBlocking(
+                                maxWidth = if (wantHq) 1080 else 720,
+                                quality = if (wantHq) 80 else 62,
+                                maxBytes = if (wantHq) 800_000 else 185_000
+                            )
+                        } else {
+                            null
+                        }
+                        val frame = refreshedA11y ?: ServiceStateBus.latestScreenFrame
                         when {
                             hqPng != null && hqPng.isNotEmpty() -> {
                                 writeFrame(hqPng, "image/png", "png", "shizuku-hq")
                             }
                             frame != null && frame.isNotEmpty() -> {
-                                writeFrame(frame, "image/jpeg", "jpg", "screen-live")
+                                val label = if (refreshedA11y != null) "accessibility" else "screen-live"
+                                writeFrame(frame, "image/jpeg", "jpg", label)
                             }
                             shizukuActive -> {
                                 val shizukuFallback = if (wantHq) {

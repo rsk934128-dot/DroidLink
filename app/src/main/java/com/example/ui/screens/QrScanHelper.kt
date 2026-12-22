@@ -73,15 +73,23 @@ object QrScanClassifier {
         if (trimmed.startsWith("droidlink://", ignoreCase = true)) {
             val uri = runCatching { Uri.parse(trimmed) }.getOrNull()
             val email = uri?.getQueryParameter("email").orEmpty().trim().lowercase(Locale.ROOT)
-            val code = uri?.getQueryParameter("code").orEmpty().trim()
-            val url = uri?.getQueryParameter("url").orEmpty().trim()
+            val code = uri?.getQueryParameter("code")
+                ?: uri?.getQueryParameter("pin")
+                ?: ""
+            val cleanCode = code.trim()
+            val rawUrl = uri?.getQueryParameter("url").orEmpty().trim()
+            val ip = uri?.getQueryParameter("ip").orEmpty().trim()
+            val port = uri?.getQueryParameter("port").orEmpty().trim().ifBlank { "8080" }
+            val resolvedUrl = rawUrl.ifBlank {
+                if (ip.isNotBlank() && ip != "0.0.0.0") "http://$ip:$port" else ""
+            }
             val host = uri?.host.orEmpty().lowercase(Locale.ROOT)
-            if (host == "pair" || email.isNotEmpty() || code.isNotEmpty() || url.isNotEmpty()) {
+            if (host == "pair" || email.isNotEmpty() || cleanCode.isNotEmpty() || resolvedUrl.isNotEmpty()) {
                 return ScannedQrAction.DroidLinkPairing(
                     rawText = trimmed,
                     email = email,
-                    code = code,
-                    url = url
+                    code = cleanCode,
+                    url = resolvedUrl
                 )
             }
             return ScannedQrAction.ExternalUri(
@@ -96,8 +104,11 @@ object QrScanClassifier {
             val json = runCatching { JSONObject(trimmed) }.getOrNull()
             if (json != null) {
                 val email = json.optString("email", "").trim().lowercase(Locale.ROOT)
-                val code = json.optString("code", "").trim()
+                val code = json.optString("code", json.optString("pin", "")).trim()
+                val ip = json.optString("ip", "").trim()
+                val port = json.optInt("port", 8080).coerceIn(1, 65535)
                 val url = json.optString("url", json.optString("vercelUrl", "")).trim()
+                    .ifBlank { if (ip.isNotBlank() && ip != "0.0.0.0") "http://$ip:$port" else "" }
                 if (email.isNotEmpty() || code.isNotEmpty() || url.isNotEmpty()) {
                     return ScannedQrAction.DroidLinkPairing(
                         rawText = trimmed,

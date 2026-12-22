@@ -533,11 +533,11 @@ class WebPortalService : Service(), LifecycleOwner {
                                 cancelKeepaliveAlarm(applicationContext)
                             }
                             relay.start()
-                            val bridge = directPairBridge ?: DirectPairHostBridge(
-                                this@WebPortalService,
+                            val bridge = DirectPairHostBridge.ensureStarted(
+                                applicationContext,
                                 app.repository
-                            ).also { directPairBridge = it }
-                            bridge.start()
+                            )
+                            directPairBridge = bridge
                             runCatching { DeviceTelemetryHelper.startLiveLocationTracking(this@WebPortalService) }
                             startEmiWatchdog()
                             NotificationHelper.refreshActivePortalNotification(this@WebPortalService)
@@ -787,7 +787,6 @@ class WebPortalService : Service(), LifecycleOwner {
         DeviceTelemetryHelper.stopLiveLocationTracking(this)
         vercelRelay?.stop()
         vercelRelay = null
-        directPairBridge?.stop()
         directPairBridge = null
         webServer?.stop()
         webServer = null

@@ -45,12 +45,15 @@ import androidx.compose.material.icons.filled.MicOff
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.ScreenShare
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.ViewCarousel
 import androidx.compose.material.icons.filled.Videocam
+import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -60,8 +63,10 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -307,6 +312,22 @@ fun ControllerLiveTab(
                     var dragStart by remember { mutableStateOf(Offset.Zero) }
                     var dragEnd by remember { mutableStateOf(Offset.Zero) }
 
+                    var screenWaitSec by remember(isScreenOn, state.livePaused, frameBitmap != null) {
+                        mutableLongStateOf(0L)
+                    }
+                    LaunchedEffect(isScreenOn, state.livePaused, frameBitmap != null) {
+                        if (isScreenOn && !state.livePaused && frameBitmap == null) {
+                            screenWaitSec = 0L
+                            while (screenWaitSec < 60L) {
+                                kotlinx.coroutines.delay(1000L)
+                                screenWaitSec++
+                            }
+                        } else {
+                            screenWaitSec = 0L
+                        }
+                    }
+                    val screenTimedOut = isScreenOn && !state.livePaused && frameBitmap == null && screenWaitSec >= 7L
+
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -352,21 +373,68 @@ fun ControllerLiveTab(
                                 verticalArrangement = Arrangement.spacedBy(8.dp),
                                 modifier = Modifier.padding(20.dp)
                             ) {
-                                Icon(
-                                    Icons.Filled.ScreenShare,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(42.dp)
-                                )
+                                when {
+                                    screenTimedOut -> Icon(
+                                        Icons.Filled.WarningAmber,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.error,
+                                        modifier = Modifier.size(40.dp)
+                                    )
+                                    isScreenOn && !state.livePaused -> CircularProgressIndicator(
+                                        strokeWidth = 3.dp,
+                                        modifier = Modifier.size(34.dp)
+                                    )
+                                    else -> Icon(
+                                        Icons.Filled.ScreenShare,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(42.dp)
+                                    )
+                                }
                                 Text(
-                                    text = if (useBengali) {
-                                        "\"স্ক্রিন শুরু\" চাপুন — লাইভ ফ্রেম দেখালে ট্যাপ বা সোয়াইপ করে নিয়ন্ত্রণ করুন"
-                                    } else {
-                                        "Tap Start Screen — once live frames appear, tap or swipe directly"
+                                    text = when {
+                                        screenTimedOut -> if (useBengali) {
+                                            "লাইভ স্ক্রিন ফ্রেম আসেনি — হোস্ট ফোনের Accessibility একবার OFF/ON করে আবার চেষ্টা করুন"
+                                        } else {
+                                            "No live screen frame yet — toggle Accessibility OFF/ON on host phone and retry"
+                                        }
+                                        isScreenOn && !state.livePaused -> if (useBengali) {
+                                            "লাইভ স্ক্রিন ফ্রেমের জন্য অপেক্ষা করছে..."
+                                        } else {
+                                            "Waiting for live screen frame..."
+                                        }
+                                        else -> if (useBengali) {
+                                            "\"স্ক্রিন শুরু\" চাপুন — লাইভ ফ্রেম দেখালে ট্যাপ বা সোয়াইপ করে নিয়ন্ত্রণ করুন"
+                                        } else {
+                                            "Tap Start Screen — once live frames appear, tap or swipe directly"
+                                        }
                                     },
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
+                                val hostHint = state.feedbackMessage?.trim().orEmpty()
+                                if (hostHint.isNotEmpty()) {
+                                    Text(
+                                        text = hostHint,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f)
+                                    )
+                                }
+                                if (screenTimedOut) {
+                                    FilledTonalButton(
+                                        onClick = {
+                                            screenWaitSec = 0L
+                                            onCommand("screen_start", emptyMap())
+                                        },
+                                        modifier = Modifier
+                                            .heightIn(min = 48.dp)
+                                            .testTag("ctrl_screen_retry_btn")
+                                    ) {
+                                        Icon(Icons.Filled.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                                        Spacer(Modifier.width(6.dp))
+                                        Text(if (useBengali) "আবার চেষ্টা করুন" else "Retry")
+                                    }
+                                }
                             }
                         }
                     }
@@ -507,21 +575,64 @@ fun ControllerLiveTab(
                                 modifier = Modifier.fillMaxSize()
                             )
                         } else {
+                            var camWaitSec by remember(isCamOn, state.livePaused) { mutableLongStateOf(0L) }
+                            LaunchedEffect(isCamOn, state.livePaused) {
+                                if (isCamOn && !state.livePaused) {
+                                    camWaitSec = 0L
+                                    while (camWaitSec < 60L) {
+                                        kotlinx.coroutines.delay(1000L)
+                                        camWaitSec++
+                                    }
+                                } else {
+                                    camWaitSec = 0L
+                                }
+                            }
                             Column(
                                 horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.padding(16.dp)
                             ) {
-                                Icon(
-                                    Icons.Filled.Videocam,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(42.dp)
-                                )
+                                if (isCamOn && !state.livePaused && camWaitSec < 7L) {
+                                    androidx.compose.material3.CircularProgressIndicator(
+                                        modifier = Modifier.size(34.dp),
+                                        strokeWidth = 3.dp
+                                    )
+                                } else {
+                                    Icon(
+                                        Icons.Filled.Videocam,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(42.dp)
+                                    )
+                                }
                                 Text(
-                                    text = if (useBengali) "ক্যামেরা চালু করতে স্টার্ট চাপুন" else "Tap Start to view remote camera",
+                                    text = when {
+                                        isCamOn && camWaitSec >= 7L -> {
+                                            if (useBengali) "এখনো ক্যামেরা ফ্রেম আসেনি — আবার চেষ্টা করুন"
+                                            else "No camera frame received yet — tap Retry"
+                                        }
+                                        isCamOn -> {
+                                            if (useBengali) "ক্যামেরা ফ্রেম আসছে..." else "Waiting for camera frame..."
+                                        }
+                                        else -> {
+                                            if (useBengali) "ক্যামেরা চালু করতে স্টার্ট চাপুন" else "Tap Start to view remote camera"
+                                        }
+                                    },
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    textAlign = androidx.compose.ui.text.style.TextAlign.Center
                                 )
+                                if (isCamOn && camWaitSec >= 7L) {
+                                    FilledTonalButton(
+                                        onClick = {
+                                            camWaitSec = 0L
+                                            onCommand("camera_start", mapOf("lens" to state.cameraLens))
+                                        },
+                                        modifier = Modifier.heightIn(min = 48.dp)
+                                    ) {
+                                        Text(if (useBengali) "পুনরায় চেষ্টা" else "Retry")
+                                    }
+                                }
                             }
                         }
                     }
@@ -876,9 +987,10 @@ private fun FullScreenLiveOverlay(
     }
 }
 
-private suspend fun saveScreenFrameToGallery(
+internal suspend fun saveScreenFrameToGallery(
     context: Context,
-    frameBytes: ByteArray
+    frameBytes: ByteArray,
+    prefix: String = "droidlink-screen"
 ): Result<Triple<Int, Int, String>> = withContext(Dispatchers.IO) {
     runCatching {
         val bmp = BitmapFactory.decodeByteArray(frameBytes, 0, frameBytes.size)
@@ -886,7 +998,8 @@ private suspend fun saveScreenFrameToGallery(
         val width = bmp.width
         val height = bmp.height
         val stamp = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date())
-        val fileName = "droidlink-screen-$stamp.png"
+        val safePrefix = prefix.trim().replace(Regex("[^a-zA-Z0-9_-]"), "-").ifBlank { "droidlink-frame" }
+        val fileName = "$safePrefix-$stamp.png"
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 val values = ContentValues().apply {

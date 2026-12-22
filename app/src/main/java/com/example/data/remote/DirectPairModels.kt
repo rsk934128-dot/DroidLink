@@ -71,3 +71,82 @@ data class DirectDeviceTelemetry(
     val gpsLat: Double? = null,
     val gpsLon: Double? = null
 )
+
+@Keep
+@IgnoreExtraProperties
+data class DirectLiveFrameRecord(
+    @DocumentId val id: String = "",
+    val channel: String = "screen",
+    val frameBase64: String = "",
+    val width: Int = 0,
+    val height: Int = 0,
+    val seq: Long = 0L,
+    val ts: Long = 0L,
+    val lens: String = "",
+    val source: String = "",
+    val active: Boolean = false,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class DirectAlertRecord(
+    @DocumentId val id: String = "",
+    val category: String = "system",
+    val severity: String = "info",
+    val title: String = "",
+    val message: String = "",
+    val ts: Long = 0L,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+data class DirectVolumeSnapshot(
+    val masterPercent: Int = 50,
+    val mediaPercent: Int = 50,
+    val notificationPercent: Int = 50
+)
+
+data class DirectAppItem(
+    val label: String,
+    val packageName: String
+)
+
+data class DirectFileRoot(
+    val treeUri: String,
+    val docId: String,
+    val name: String,
+    val writable: Boolean
+)
+
+data class DirectFileItem(
+    val docId: String,
+    val name: String,
+    val mimeType: String,
+    val isDir: Boolean,
+    val sizeBytes: Long
+)
+
+data class DirectRecordingItem(
+    val id: String,
+    val title: String,
+    val callMode: String,
+    val durationMs: Long,
+    val fileSizeBytes: Long
+)
+
+data class DirectMacroItem(
+    val id: String,
+    val name: String,
+    val commands: List<String>
+)
+
+data class DirectEmiSnapshot(
+    val enabled: Boolean = false,
+    val locked: Boolean = false,
+    val status: String = "INACTIVE",
+    val customerName: String = "",
+    val dueDate: String = "",
+    val dueAmount: String = ""
+)
+
+

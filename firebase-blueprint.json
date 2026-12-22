@@ -176,6 +176,56 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "DirectLiveFrameRecord": {
+      "title": "DirectLiveFrameRecord",
+      "description": "Latest compressed JPEG live preview frame relayed from a Host phone for in-app remote viewing",
+      "type": "object",
+      "properties": {
+        "channel": {
+          "type": "string",
+          "enum": ["screen", "camera", "mic"],
+          "description": "Live media channel (screen JPEG, camera JPEG, or mic PCM8k audio chunk)"
+        },
+        "frameBase64": {
+          "type": "string",
+          "description": "Base64-encoded compressed JPEG frame or PCM audio chunk (NO_WRAP, capped under 350000 chars)"
+        },
+        "width": { "type": "integer", "description": "Encoded frame width in pixels, or mic RMS level (0-100)" },
+        "height": { "type": "integer", "description": "Encoded frame height in pixels, or mic sample rate Hz" },
+        "seq": { "type": "integer", "description": "Monotonic frame sequence number" },
+        "ts": { "type": "integer", "description": "Host capture timestamp in epoch millis" },
+        "lens": { "type": "string", "description": "Camera lens label (front/back) or empty" },
+        "source": { "type": "string", "description": "Capture source (screen_share, shizuku, camera, mic_pcm8k)" },
+        "active": { "type": "boolean", "description": "Whether the live stream is actively publishing" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "channel",
+        "frameBase64",
+        "width",
+        "height",
+        "seq",
+        "ts",
+        "lens",
+        "source",
+        "active",
+        "updatedAt"
+      ]
+    },
+    "DirectAlertRecord": {
+      "title": "DirectAlertRecord",
+      "description": "Host security or health alert surfaced in the Direct Mode live alert feed",
+      "type": "object",
+      "properties": {
+        "category": { "type": "string", "enum": ["sim", "geofence", "battery", "emi", "siren", "system"] },
+        "severity": { "type": "string", "enum": ["info", "warning", "critical"] },
+        "title": { "type": "string" },
+        "message": { "type": "string" },
+        "ts": { "type": "integer" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["category", "severity", "title", "message", "ts", "updatedAt"]
     }
   },
   "firestore": {
@@ -198,6 +248,14 @@
     "/users/{userId}/commands/{cmdId}": {
       "schema": { "$ref": "#/entities/DirectCommandRecord" },
       "description": "Direct real-time command queue for host devices (owner or verified paired controller)"
+    },
+    "/users/{userId}/devices/{deviceId}/live/{channel}": {
+      "schema": { "$ref": "#/entities/DirectLiveFrameRecord" },
+      "description": "Latest live screen/camera/mic frame doc (get-only for owner or device controllerUids, writable only by owner)"
+    },
+    "/users/{userId}/devices/{deviceId}/alerts/{alertId}": {
+      "schema": { "$ref": "#/entities/DirectAlertRecord" },
+      "description": "Host security & health alert feed readable by owner or device controllerUids, writable only by owner"
     }
   }
 }

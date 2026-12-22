@@ -165,9 +165,9 @@ fun AuthScreen(
             onHostPinUnlock()
         } else {
             hostPinError = if (useBengali) {
-                "পেয়ারিং পিন মেলেনি। এই ফোনের সঠিক পিন দিন (নতুন অ্যাপে ডিফল্ট: 482910)।"
+                "পেয়ারিং পিন মেলেনি। হোস্ট ফোনের ড্যাশবোর্ডে দেখানো সঠিক পিনটি দিন।"
             } else {
-                "Pairing PIN does not match. Enter this device's PIN (default on fresh install: 482910)."
+                "Pairing PIN does not match. Enter the PIN shown on the host phone dashboard."
             }
         }
     }

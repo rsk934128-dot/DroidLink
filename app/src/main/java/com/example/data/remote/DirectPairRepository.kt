@@ -556,6 +556,188 @@ class DirectPairRepository(
         }
     }
 
+    suspend fun pushLiveFrame(
+        deviceId: String,
+        channel: String,
+        frameBase64: String,
+        width: Int,
+        height: Int,
+        seq: Long,
+        ts: Long,
+        lens: String = "",
+        source: String = "",
+        active: Boolean = true
+    ): Result<Unit> {
+        val safeChannel = when (channel) {
+            "camera" -> "camera"
+            "mic" -> "mic"
+            else -> "screen"
+        }
+        val safeDeviceId = sanitizeDocId(deviceId, "dl")
+        val docPath = "users/${currentUserId() ?: "unauth"}/devices/$safeDeviceId/live/$safeChannel"
+        return try {
+            val uid = requireUserId()
+            val safeB64 = if (frameBase64.length <= 350_000) frameBase64 else return Result.failure(
+                IllegalArgumentException("Frame payload exceeds limit")
+            )
+            val payload = mapOf<String, Any>(
+                "channel" to safeChannel,
+                "frameBase64" to safeB64,
+                "width" to width.coerceIn(0, 4096).toLong(),
+                "height" to height.coerceIn(0, 48000).toLong(),
+                "seq" to seq.coerceAtLeast(0L),
+                "ts" to ts.coerceAtLeast(0L),
+                "lens" to lens.trim().take(16),
+                "source" to source.trim().take(40),
+                "active" to active,
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            db.collection("users")
+                .document(uid)
+                .collection("devices")
+                .document(safeDeviceId)
+                .collection("live")
+                .document(safeChannel)
+                .set(payload)
+                .await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    fun observeLiveFrame(
+        hostUid: String,
+        deviceId: String,
+        channel: String,
+        myUid: String
+    ): Flow<DirectLiveFrameRecord?> = flow {
+        val uid = requireUserId()
+        check(uid == myUid) { "Authenticated user mismatch" }
+        val safeHostUid = sanitizeDocId(hostUid, "host")
+        val safeDeviceId = sanitizeDocId(deviceId, "dl")
+        val safeChannel = when (channel) {
+            "camera" -> "camera"
+            "mic" -> "mic"
+            else -> "screen"
+        }
+        val path = "users/$safeHostUid/devices/$safeDeviceId/live/$safeChannel"
+        emitAll(
+            db.collection("users")
+                .document(safeHostUid)
+                .collection("devices")
+                .document(safeDeviceId)
+                .collection("live")
+                .document(safeChannel)
+                .snapshots()
+                .map { snap ->
+                    if (!snap.exists()) null
+                    else snap.toObject(
+                        DirectLiveFrameRecord::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    )
+                }
+                .catch { error ->
+                    logFlowError(error, OperationType.GET, path, uid)
+                    throw error
+                }
+        )
+    }
+
+    suspend fun pushAlert(
+        deviceId: String,
+        category: String,
+        severity: String,
+        title: String,
+        message: String,
+        ts: Long = System.currentTimeMillis()
+    ): Result<Unit> {
+        val safeDeviceId = sanitizeDocId(deviceId, "dl")
+        val alertId = "al_${ts}_${UUID.randomUUID().toString().replace("-", "").take(6)}"
+        val safeCategory = if (category in setOf("sim", "geofence", "battery", "emi", "siren", "system")) category else "system"
+        val safeSeverity = if (severity in setOf("info", "warning", "critical")) severity else "info"
+        val docPath = "users/${currentUserId() ?: "unauth"}/devices/$safeDeviceId/alerts/$alertId"
+        return try {
+            val uid = requireUserId()
+            val payload = mapOf<String, Any>(
+                "category" to safeCategory,
+                "severity" to safeSeverity,
+                "title" to title.trim().ifBlank { "Alert" }.take(80),
+                "message" to message.trim().ifBlank { "Host status changed." }.take(300),
+                "ts" to ts.coerceAtLeast(0L),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            db.collection("users")
+                .document(uid)
+                .collection("devices")
+                .document(safeDeviceId)
+                .collection("alerts")
+                .document(alertId)
+                .set(payload)
+                .await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    fun observeAlerts(
+        hostUid: String,
+        deviceId: String,
+        myUid: String
+    ): Flow<List<DirectAlertRecord>> = flow {
+        val uid = requireUserId()
+        check(uid == myUid) { "Authenticated user mismatch" }
+        val safeHostUid = sanitizeDocId(hostUid, "host")
+        val safeDeviceId = sanitizeDocId(deviceId, "dl")
+        val path = "users/$safeHostUid/devices/$safeDeviceId/alerts"
+        emitAll(
+            db.collection("users")
+                .document(safeHostUid)
+                .collection("devices")
+                .document(safeDeviceId)
+                .collection("alerts")
+                .snapshots()
+                .map { snap ->
+                    snap.toObjects(
+                        DirectAlertRecord::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    ).sortedByDescending { it.ts }.take(30)
+                }
+                .catch { error ->
+                    logFlowError(error, OperationType.LIST, path, uid)
+                    throw error
+                }
+        )
+    }
+
+    suspend fun clearAlerts(deviceId: String): Result<Unit> {
+        val safeDeviceId = sanitizeDocId(deviceId, "dl")
+        val docPath = "users/${currentUserId() ?: "unauth"}/devices/$safeDeviceId/alerts"
+        return try {
+            val uid = requireUserId()
+            val col = db.collection("users").document(uid)
+                .collection("devices").document(safeDeviceId)
+                .collection("alerts")
+            val snap = col.get().await()
+            for (doc in snap.documents) {
+                runCatching { doc.reference.delete().await() }
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, docPath)
+            Result.failure(e)
+        }
+    }
+
     private fun logFlowError(
         error: Throwable,
         op: OperationType,

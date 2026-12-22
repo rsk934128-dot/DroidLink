@@ -4651,10 +4651,10 @@
 
       if (entry.fallbackTimer) clearTimeout(entry.fallbackTimer);
       entry.fallbackTimer = setTimeout(() => {
-        if (!entry.mjpegFallback && videoEl.readyState < 2) {
+        if (!entry.mjpegFallback && ((videoEl.videoWidth || 0) <= 0 || videoEl.readyState < 2)) {
           enableMjpegFallback(channel);
         }
-      }, 10500);
+      }, 3200);
 
       try {
         const pc = new RTCPeerConnection(createPeerConfig());
@@ -4742,15 +4742,21 @@
       entry.mjpegFallback = true;
       const videoEl = channel === 'screen' ? screenVideo : cameraVideo;
       const imgEl = channel === 'screen' ? screenImg : cameraImg;
-      videoEl.style.display = 'none';
-      videoEl.srcObject = null;
+      if ((videoEl.videoWidth || 0) <= 0) {
+        videoEl.style.display = 'none';
+      }
+      imgEl.onload = () => {
+        if (entry.mjpegFallback && (videoEl.videoWidth || 0) <= 0) {
+          imgEl.style.display = 'block';
+        }
+      };
       imgEl.onerror = () => {
         if (entry.mjpegFallback) {
           setTimeout(() => {
-            if (entry.mjpegFallback) {
-              closePeer(channel, false);
+            if (entry.mjpegFallback && (videoEl.videoWidth || 0) <= 0) {
+              imgEl.src = withToken(`/api/${channel}/stream?t=` + Date.now());
             }
-          }, 2000);
+          }, 1200);
         }
       };
       imgEl.style.display = 'block';

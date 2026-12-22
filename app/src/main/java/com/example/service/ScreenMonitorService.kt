@@ -191,6 +191,7 @@ class ScreenMonitorService : Service() {
                     hasActiveGrant = true
                     ServiceStateBus.updateScreenMonitorState(true, fullScreenWidth, fullScreenHeight)
                     ServiceStateBus.setLastWebEvent("Screen Monitor active (${fullScreenWidth}x${fullScreenHeight})")
+                    com.example.data.remote.DirectPairHostBridge.wakeNow()
                 } else if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE && hasCachedConsent()) {
                     if (!startForegroundInternal()) {
                         stopScreenCapture()
@@ -347,7 +348,11 @@ class ScreenMonitorService : Service() {
                 if (now - lastJpegEmitMs >= 130L) {
                     lastJpegEmitMs = now
                     encodeI420FrameToJpeg(frame)?.let { jpeg ->
+                        val hadFrame = ServiceStateBus.latestScreenFrame != null
                         ServiceStateBus.updateScreenFrame(jpeg)
+                        if (!hadFrame) {
+                            com.example.data.remote.DirectPairHostBridge.wakeNow()
+                        }
                     }
                 }
             }
@@ -368,8 +373,26 @@ class ScreenMonitorService : Service() {
                 ServiceStateBus.updateScreenMonitorState(false)
                 ServiceStateBus.setLastWebEvent("Screen Share armed in standby — website ready without touching phone")
             } else {
+                RemoteControlAccessibilityService.isA11yLiveScreenActive = false
                 ServiceStateBus.updateScreenMonitorState(true, fullW, fullH)
                 ServiceStateBus.setLastWebEvent("Screen Monitor active (${fullW}x${fullH})")
+                com.example.data.remote.DirectPairHostBridge.wakeNow()
+                threadHandler.postDelayed({
+                    if (isStreamingActive && ServiceStateBus.latestScreenFrame == null) {
+                        if (RemoteControlAccessibilityService.canTakeScreenshots()) {
+                            Thread {
+                                RemoteControlAccessibilityService.captureScreenshotJpegBlocking(
+                                    maxWidth = 580,
+                                    quality = 58,
+                                    maxBytes = 155_000
+                                )
+                                com.example.data.remote.DirectPairHostBridge.wakeNow()
+                            }.start()
+                        } else {
+                            ServiceStateBus.setLastWebEvent("Screen share started — move screen once or enable Accessibility")
+                        }
+                    }
+                }, 2200L)
             }
         } catch (e: Exception) {
             hasActiveGrant = false
@@ -384,8 +407,9 @@ class ScreenMonitorService : Service() {
     private fun encodeI420FrameToJpeg(frame: VideoFrame): ByteArray? {
         val i420 = runCatching { frame.buffer.toI420() }.getOrNull() ?: return null
         return try {
-            val w = i420.width
-            val h = i420.height
+            val w = i420.width and 1.inv()
+            val h = i420.height and 1.inv()
+            if (w <= 0 || h <= 0) return null
             val ySize = w * h
             val nv21 = ByteArray(ySize + ySize / 2)
 
@@ -415,7 +439,9 @@ class ScreenMonitorService : Service() {
             val out = ByteArrayOutputStream()
             YuvImage(nv21, ImageFormat.NV21, w, h, null).compressToJpeg(Rect(0, 0, w, h), 62, out)
             out.toByteArray()
-        } catch (_: Exception) {
+        } catch (err: Exception) {
+            android.util.Log.w("ScreenMonitorService", "encodeI420FrameToJpeg failed", err)
+            ServiceStateBus.setLastWebEvent("Screen frame encode error: ${err.javaClass.simpleName}")
             null
         } finally {
             i420.release()

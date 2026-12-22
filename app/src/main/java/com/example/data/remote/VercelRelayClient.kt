@@ -742,11 +742,28 @@ class VercelRelayClient(
                     var sentSeq = -1L
 
                     if (st.isScreenMonitoring) {
-                        val seq = ServiceStateBus.screenFrameSeq.get()
-                        val frameBytes = ServiceStateBus.latestScreenFrame
-                        if (frameBytes != null && frameBytes.isNotEmpty() && seq != lastSentSeq) {
-                            compactJpeg = compressScreenFrameForCloudRelay(frameBytes)
-                            sentSeq = seq
+                        if (!com.example.service.ScreenMonitorService.hasActiveGrant &&
+                            com.example.service.RemoteControlAccessibilityService.isA11yLiveScreenActive
+                        ) {
+                            val shot = com.example.service.RemoteControlAccessibilityService.captureScreenshotJpegSuspend(
+                                maxWidth = 540,
+                                quality = 56,
+                                maxBytes = 140_000,
+                                minIntervalMs = 1050L,
+                                publishToBus = true
+                            )
+                            if (shot != null && shot.isNotEmpty()) {
+                                compactJpeg = shot
+                                sentSeq = ServiceStateBus.screenFrameSeq.get()
+                                source = "accessibility"
+                            }
+                        } else {
+                            val seq = ServiceStateBus.screenFrameSeq.get()
+                            val frameBytes = ServiceStateBus.latestScreenFrame
+                            if (frameBytes != null && frameBytes.isNotEmpty() && seq != lastSentSeq) {
+                                compactJpeg = compressScreenFrameForCloudRelay(frameBytes)
+                                sentSeq = seq
+                            }
                         }
                     } else if (useShizukuFallback && now - lastShizukuShotMs >= 950L) {
                         lastShizukuShotMs = now
@@ -973,12 +990,19 @@ class VercelRelayClient(
                 val st = ServiceStateBus.state.value
                 if (!st.isScreenMonitoring) {
                     val shizukuActive = com.example.shizuku.ShizukuManager.status.value.isPrivilegedActive
-                    if (!st.isScreenProjectionArmed && shizukuActive) {
+                    val a11yCanShot = com.example.service.RemoteControlAccessibilityService.canTakeScreenshots()
+                    if (!st.isScreenProjectionArmed && a11yCanShot) {
+                        com.example.service.RemoteControlAccessibilityService.setLiveScreenMode(true)
+                        com.example.data.remote.DirectPairHostBridge.wakeNow()
+                    } else if (!st.isScreenProjectionArmed && shizukuActive) {
                         screenFallbackActiveUntilMs = System.currentTimeMillis() + 60_000L
                         ServiceStateBus.setLastWebEvent("Screen share falling back to Shizuku relay")
                         wakeNow()
                     } else if (ScreenConsentActivity.launch(context)) {
                         ServiceStateBus.setLastWebEvent("Screen share consent requested")
+                    } else if (a11yCanShot) {
+                        com.example.service.RemoteControlAccessibilityService.setLiveScreenMode(true)
+                        com.example.data.remote.DirectPairHostBridge.wakeNow()
                     } else if (shizukuActive) {
                         screenFallbackActiveUntilMs = System.currentTimeMillis() + 60_000L
                         ServiceStateBus.setLastWebEvent("Screen share falling back to Shizuku relay")
@@ -995,6 +1019,7 @@ class VercelRelayClient(
 
             "screen_stop" -> {
                 screenFallbackActiveUntilMs = 0L
+                com.example.service.RemoteControlAccessibilityService.setLiveScreenMode(false)
                 ScreenMonitorService.stop(context)
             }
 
