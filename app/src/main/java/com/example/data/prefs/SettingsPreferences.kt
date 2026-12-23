@@ -89,7 +89,16 @@ data class AppSettings(
     val calculatorLockEnabled: Boolean = false,
     val calculatorPinHash: String = "",
     val calculatorPinSalt: String = "",
-    val calculatorAutoLockOnBg: Boolean = true
+    val calculatorAutoLockOnBg: Boolean = true,
+    val allowPairedScreen: Boolean = true,
+    val allowPairedCamera: Boolean = true,
+    val allowPairedMic: Boolean = true,
+    val allowPairedFiles: Boolean = true,
+    val allowPairedAdmin: Boolean = true,
+    val controllerInactivityLockMinutes: Int = 5,
+    val recordingAutoDeleteDays: Int = 0,
+    val starredRecordingIds: String = "",
+    val customQuickActions: String = "screen,camera,mic,portal,recordings,export"
 )
 
 class SettingsPreferences(private val context: Context) {
@@ -156,6 +165,15 @@ class SettingsPreferences(private val context: Context) {
         val CALCULATOR_PIN_HASH = stringPreferencesKey("calculator_pin_hash")
         val CALCULATOR_PIN_SALT = stringPreferencesKey("calculator_pin_salt")
         val CALCULATOR_AUTO_LOCK_ON_BG = booleanPreferencesKey("calculator_auto_lock_on_bg")
+        val ALLOW_PAIRED_SCREEN = booleanPreferencesKey("allow_paired_screen")
+        val ALLOW_PAIRED_CAMERA = booleanPreferencesKey("allow_paired_camera")
+        val ALLOW_PAIRED_MIC = booleanPreferencesKey("allow_paired_mic")
+        val ALLOW_PAIRED_FILES = booleanPreferencesKey("allow_paired_files")
+        val ALLOW_PAIRED_ADMIN = booleanPreferencesKey("allow_paired_admin")
+        val CONTROLLER_INACTIVITY_LOCK_MINUTES = intPreferencesKey("controller_inactivity_lock_minutes")
+        val RECORDING_AUTO_DELETE_DAYS = intPreferencesKey("recording_auto_delete_days")
+        val STARRED_RECORDING_IDS = stringPreferencesKey("starred_recording_ids")
+        val CUSTOM_QUICK_ACTIONS = stringPreferencesKey("custom_quick_actions")
     }
 
     private fun defaultDeviceName(): String =
@@ -244,7 +262,16 @@ class SettingsPreferences(private val context: Context) {
             calculatorLockEnabled = prefs[Keys.CALCULATOR_LOCK_ENABLED] ?: false,
             calculatorPinHash = prefs[Keys.CALCULATOR_PIN_HASH] ?: "",
             calculatorPinSalt = prefs[Keys.CALCULATOR_PIN_SALT] ?: "",
-            calculatorAutoLockOnBg = prefs[Keys.CALCULATOR_AUTO_LOCK_ON_BG] ?: true
+            calculatorAutoLockOnBg = prefs[Keys.CALCULATOR_AUTO_LOCK_ON_BG] ?: true,
+            allowPairedScreen = prefs[Keys.ALLOW_PAIRED_SCREEN] ?: true,
+            allowPairedCamera = prefs[Keys.ALLOW_PAIRED_CAMERA] ?: true,
+            allowPairedMic = prefs[Keys.ALLOW_PAIRED_MIC] ?: true,
+            allowPairedFiles = prefs[Keys.ALLOW_PAIRED_FILES] ?: true,
+            allowPairedAdmin = prefs[Keys.ALLOW_PAIRED_ADMIN] ?: true,
+            controllerInactivityLockMinutes = (prefs[Keys.CONTROLLER_INACTIVITY_LOCK_MINUTES] ?: 5).coerceIn(0, 60),
+            recordingAutoDeleteDays = (prefs[Keys.RECORDING_AUTO_DELETE_DAYS] ?: 0).coerceIn(0, 365),
+            starredRecordingIds = prefs[Keys.STARRED_RECORDING_IDS] ?: "",
+            customQuickActions = prefs[Keys.CUSTOM_QUICK_ACTIONS] ?: "screen,camera,mic,portal,recordings,export"
         )
     }
 
@@ -543,6 +570,52 @@ class SettingsPreferences(private val context: Context) {
             if (pinSalt != null) prefs[Keys.CALCULATOR_PIN_SALT] = pinSalt.trim()
             if (pinHash != null) prefs[Keys.CALCULATOR_PIN_HASH] = pinHash.trim()
             if (autoLockOnBg != null) prefs[Keys.CALCULATOR_AUTO_LOCK_ON_BG] = autoLockOnBg
+        }
+    }
+
+    suspend fun setPairedPermission(feature: String, allowed: Boolean) {
+        context.dataStore.edit { prefs ->
+            when (feature.lowercase()) {
+                "screen" -> prefs[Keys.ALLOW_PAIRED_SCREEN] = allowed
+                "camera" -> prefs[Keys.ALLOW_PAIRED_CAMERA] = allowed
+                "mic" -> prefs[Keys.ALLOW_PAIRED_MIC] = allowed
+                "files" -> prefs[Keys.ALLOW_PAIRED_FILES] = allowed
+                "admin" -> prefs[Keys.ALLOW_PAIRED_ADMIN] = allowed
+            }
+        }
+    }
+
+    suspend fun setControllerInactivityLockMinutes(minutes: Int) {
+        context.dataStore.edit { prefs ->
+            prefs[Keys.CONTROLLER_INACTIVITY_LOCK_MINUTES] = minutes.coerceIn(0, 60)
+        }
+    }
+
+    suspend fun setRecordingAutoDeleteDays(days: Int) {
+        context.dataStore.edit { prefs ->
+            prefs[Keys.RECORDING_AUTO_DELETE_DAYS] = days.coerceIn(0, 365)
+        }
+    }
+
+    suspend fun toggleStarredRecording(recordingId: Long): Set<Long> {
+        var result = emptySet<Long>()
+        context.dataStore.edit { prefs ->
+            val current = (prefs[Keys.STARRED_RECORDING_IDS] ?: "")
+                .split(",")
+                .mapNotNull { it.trim().toLongOrNull() }
+                .toMutableSet()
+            if (!current.add(recordingId)) {
+                current.remove(recordingId)
+            }
+            result = current.toSet()
+            prefs[Keys.STARRED_RECORDING_IDS] = current.sorted().joinToString(",")
+        }
+        return result
+    }
+
+    suspend fun setCustomQuickActions(actionCsv: String) {
+        context.dataStore.edit { prefs ->
+            prefs[Keys.CUSTOM_QUICK_ACTIONS] = actionCsv.trim()
         }
     }
 }

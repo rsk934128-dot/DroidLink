@@ -48,12 +48,15 @@ import java.util.Date
 import java.util.Locale
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
 
 class InlineCameraController(
     private val app: DroidLinkApp,
     private val lifecycleOwner: LifecycleOwner
 ) {
     private var cameraExecutor: ExecutorService? = null
+    private var jpegExecutor: ExecutorService? = null
+    private val jpegEncodeInFlight = AtomicBoolean(false)
     private var cameraProvider: ProcessCameraProvider? = null
     private var camera: Camera? = null
     private var boundAnalysis: ImageAnalysis? = null
@@ -85,6 +88,9 @@ class InlineCameraController(
         }
         if (cameraExecutor == null || cameraExecutor?.isShutdown == true) {
             cameraExecutor = Executors.newSingleThreadExecutor()
+        }
+        if (jpegExecutor == null || jpegExecutor?.isShutdown == true) {
+            jpegExecutor = Executors.newSingleThreadExecutor()
         }
         app.webRtcHost.ensureInitialized()
         ServiceStateBus.setLastWebEvent("Camera foreground active — opening lens...")
@@ -178,6 +184,8 @@ class InlineCameraController(
         if (shutdownExecutor) {
             runCatching { cameraExecutor?.shutdown() }
             cameraExecutor = null
+            runCatching { jpegExecutor?.shutdown() }
+            jpegExecutor = null
         }
     }
 
@@ -192,6 +200,12 @@ class InlineCameraController(
             Executors.newSingleThreadExecutor().also { cameraExecutor = it }
         } else {
             currentExec
+        }
+        val curJpegExec = jpegExecutor
+        val jExec = if (curJpegExec == null || curJpegExec.isShutdown) {
+            Executors.newSingleThreadExecutor().also { jpegExecutor = it }
+        } else {
+            curJpegExec
         }
         if (!compatFallback) {
             compatFallbackTried = false
@@ -237,22 +251,57 @@ class InlineCameraController(
                 }
 
                 val now = System.currentTimeMillis()
-                if (now - lastJpegEmitMs >= 100L) {
-                    val jpeg = (nv21?.let {
-                        CameraFrameConverter.nv21ToJpeg(it, imageProxy.width, imageProxy.height, rotation)
-                    } ?: CameraFrameConverter.imageProxyToJpegFallback(imageProxy, rotation))
-                    if (jpeg != null && jpeg.isNotEmpty()) {
-                        lastJpegEmitMs = now
-                        ServiceStateBus.updateCameraFrame(jpeg)
-                        if (!firstFrameEmitted) {
-                            firstFrameEmitted = true
-                            ServiceStateBus.setLastWebEvent("Camera live frame active (${imageProxy.width}x${imageProxy.height})")
-                            com.example.data.remote.DirectPairHostBridge.wakeNow()
+                val minJpegIntervalMs = if (app.webRtcHost.isChannelConnected("camera")) 250L else 75L
+                if (now - lastJpegEmitMs >= minJpegIntervalMs) {
+                    if (nv21 != null) {
+                        val frameW = imageProxy.width
+                        val frameH = imageProxy.height
+                        if (jpegEncodeInFlight.compareAndSet(false, true)) {
+                            lastJpegEmitMs = now
+                            runCatching {
+                                jExec.execute {
+                                    try {
+                                        val jpeg = CameraFrameConverter.nv21ToJpeg(nv21, frameW, frameH, rotation)
+                                        if (jpeg != null && jpeg.isNotEmpty()) {
+                                            ServiceStateBus.updateCameraFrame(jpeg)
+                                            if (!firstFrameEmitted) {
+                                                firstFrameEmitted = true
+                                                ServiceStateBus.setLastWebEvent("Camera live frame active (${frameW}x${frameH})")
+                                                com.example.data.remote.DirectPairHostBridge.wakeNow()
+                                            }
+                                        } else if (!loggedFrameError) {
+                                            loggedFrameError = true
+                                            Log.w("InlineCameraController", "Camera frame encode returned empty (${frameW}x${frameH})")
+                                            ServiceStateBus.setLastWebEvent("Camera frame encoding failed on device")
+                                        }
+                                    } catch (e: Throwable) {
+                                        if (!loggedFrameError) {
+                                            loggedFrameError = true
+                                            Log.w("InlineCameraController", "Camera JPEG encode error", e)
+                                        }
+                                    } finally {
+                                        jpegEncodeInFlight.set(false)
+                                    }
+                                }
+                            }.onFailure {
+                                jpegEncodeInFlight.set(false)
+                            }
                         }
-                    } else if (!loggedFrameError) {
-                        loggedFrameError = true
-                        Log.w("InlineCameraController", "Camera frame encode returned empty (fmt=${imageProxy.format}, ${imageProxy.width}x${imageProxy.height})")
-                        ServiceStateBus.setLastWebEvent("Camera frame encoding failed on device format ${imageProxy.format}")
+                    } else {
+                        val jpeg = CameraFrameConverter.imageProxyToJpegFallback(imageProxy, rotation)
+                        if (jpeg != null && jpeg.isNotEmpty()) {
+                            lastJpegEmitMs = now
+                            ServiceStateBus.updateCameraFrame(jpeg)
+                            if (!firstFrameEmitted) {
+                                firstFrameEmitted = true
+                                ServiceStateBus.setLastWebEvent("Camera live frame active (${imageProxy.width}x${imageProxy.height})")
+                                com.example.data.remote.DirectPairHostBridge.wakeNow()
+                            }
+                        } else if (!loggedFrameError) {
+                            loggedFrameError = true
+                            Log.w("InlineCameraController", "Camera frame encode returned empty (fmt=${imageProxy.format}, ${imageProxy.width}x${imageProxy.height})")
+                            ServiceStateBus.setLastWebEvent("Camera frame encoding failed on device format ${imageProxy.format}")
+                        }
                     }
                 }
             } catch (e: Throwable) {

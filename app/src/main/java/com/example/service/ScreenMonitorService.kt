@@ -377,22 +377,36 @@ class ScreenMonitorService : Service() {
                 ServiceStateBus.updateScreenMonitorState(true, fullW, fullH)
                 ServiceStateBus.setLastWebEvent("Screen Monitor active (${fullW}x${fullH})")
                 com.example.data.remote.DirectPairHostBridge.wakeNow()
-                threadHandler.postDelayed({
-                    if (isStreamingActive && ServiceStateBus.latestScreenFrame == null) {
-                        if (RemoteControlAccessibilityService.canTakeScreenshots()) {
+                val keepAliveRunnable = object : Runnable {
+                    override fun run() {
+                        if (!isStreamingActive) return
+                        val cachedJpeg = ServiceStateBus.latestScreenFrame
+                        if (cachedJpeg != null && cachedJpeg.isNotEmpty() && webRtcHost.hasActiveSessionFor("screen")) {
+                            val lastMs = lastJpegEmitMs
+                            if (System.currentTimeMillis() - lastMs >= 1600L) {
+                                Thread {
+                                    webRtcHost.pushScreenJpegFrame(cachedJpeg)
+                                }.start()
+                            }
+                        } else if (cachedJpeg == null && RemoteControlAccessibilityService.canTakeScreenshots()) {
                             Thread {
-                                RemoteControlAccessibilityService.captureScreenshotJpegBlocking(
+                                val shot = RemoteControlAccessibilityService.captureScreenshotJpegBlocking(
                                     maxWidth = 580,
                                     quality = 58,
                                     maxBytes = 155_000
                                 )
+                                if (shot != null && shot.isNotEmpty()) {
+                                    webRtcHost.pushScreenJpegFrame(shot)
+                                }
                                 com.example.data.remote.DirectPairHostBridge.wakeNow()
                             }.start()
-                        } else {
+                        } else if (cachedJpeg == null) {
                             ServiceStateBus.setLastWebEvent("Screen share started — move screen once or enable Accessibility")
                         }
+                        handler?.postDelayed(this, 1800L)
                     }
-                }, 2200L)
+                }
+                threadHandler.postDelayed(keepAliveRunnable, 1800L)
             }
         } catch (e: Exception) {
             hasActiveGrant = false

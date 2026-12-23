@@ -23,7 +23,9 @@ object DirectLanFastClient {
 
     data class LanSession(
         val baseUrl: String,
-        val token: String
+        val token: String,
+        val transport: String = "LAN",
+        val latencyMs: Long = 0L
     )
 
     private fun normalizeBaseUrl(rawIpOrUrl: String, port: Int = 8080): String {
@@ -41,12 +43,14 @@ object DirectLanFastClient {
         hostIpOrUrl: String,
         pin: String,
         port: Int = 8080,
-        timeoutMs: Int = 900
+        timeoutMs: Int = 900,
+        transport: String = "LAN"
     ): LanSession? = withContext(Dispatchers.IO) {
         val baseUrl = normalizeBaseUrl(hostIpOrUrl, port)
         val cleanPin = pin.filter { it.isDigit() }
         if (baseUrl.isBlank() || cleanPin.length < 4) return@withContext null
         var conn: HttpURLConnection? = null
+        val startNs = System.nanoTime()
         try {
             conn = (URL("$baseUrl/api/auth/pin").openConnection() as HttpURLConnection).apply {
                 requestMethod = "POST"
@@ -61,7 +65,65 @@ object DirectLanFastClient {
             val text = conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
             val json = JSONObject(text)
             val token = json.optString("token", "").trim()
-            if (token.isBlank()) null else LanSession(baseUrl = baseUrl, token = token)
+            val rttMs = ((System.nanoTime() - startNs) / 1_000_000L).coerceAtLeast(1L)
+            if (token.isBlank()) null else LanSession(
+                baseUrl = baseUrl,
+                token = token,
+                transport = transport,
+                latencyMs = rttMs
+            )
+        } catch (_: Throwable) {
+            null
+        } finally {
+            conn?.disconnect()
+        }
+    }
+
+    suspend fun fetchFrameTimed(
+        session: LanSession,
+        isScreen: Boolean,
+        highQuality: Boolean = false
+    ): Pair<ByteArray, Long>? = withContext(Dispatchers.IO) {
+        val path = if (isScreen) {
+            if (highQuality) "/api/screen/frame?hq=1" else "/api/screen/frame"
+        } else {
+            "/api/camera/snapshot"
+        }
+        var conn: HttpURLConnection? = null
+        val startNs = System.nanoTime()
+        try {
+            conn = (URL("${session.baseUrl}$path").openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                connectTimeout = 700
+                readTimeout = 1400
+                setRequestProperty("Authorization", "Bearer ${session.token}")
+                setRequestProperty("Cache-Control", "no-store")
+            }
+            if (conn.responseCode !in 200..299) return@withContext null
+            val bytes = conn.inputStream.use { it.readBytes() }
+            val rttMs = ((System.nanoTime() - startNs) / 1_000_000L).coerceAtLeast(1L)
+            if (bytes.size > 64) bytes to rttMs else null
+        } catch (_: Throwable) {
+            null
+        } finally {
+            conn?.disconnect()
+        }
+    }
+
+    suspend fun pingLatencyMs(session: LanSession, timeoutMs: Int = 900): Long? = withContext(Dispatchers.IO) {
+        var conn: HttpURLConnection? = null
+        val startNs = System.nanoTime()
+        try {
+            conn = (URL("${session.baseUrl}/api/status").openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                connectTimeout = timeoutMs
+                readTimeout = timeoutMs + 300
+                setRequestProperty("Authorization", "Bearer ${session.token}")
+                setRequestProperty("Cache-Control", "no-store")
+            }
+            if (conn.responseCode !in 200..299) return@withContext null
+            conn.inputStream.use { it.read() }
+            ((System.nanoTime() - startNs) / 1_000_000L).coerceAtLeast(1L)
         } catch (_: Throwable) {
             null
         } finally {

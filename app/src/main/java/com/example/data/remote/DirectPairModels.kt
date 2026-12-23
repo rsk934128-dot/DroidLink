@@ -61,6 +61,7 @@ data class DirectDeviceTelemetry(
     val vercelUrl: String = "",
     val controllerUids: List<String> = emptyList(),
     val localIp: String = "",
+    val tailscaleIp: String = "",
     val lastEvent: String = "",
     val sirenActive: Boolean = false,
     val cameraStreaming: Boolean = false,

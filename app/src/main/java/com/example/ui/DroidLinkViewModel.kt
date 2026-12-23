@@ -104,6 +104,9 @@ data class NetworkSearchState(
 data class UiFeedback(
     val message: String? = null,
     val playingRecordingId: Long? = null,
+    val playingPositionMs: Long = 0L,
+    val playingDurationMs: Long = 0L,
+    val playbackSpeed: Float = 1.0f,
     val isTestingConnection: Boolean = false,
     val testConnectionResult: String? = null,
     val selectedFilter: RecordingFilter = RecordingFilter.ALL,
@@ -1384,6 +1387,8 @@ class DroidLinkViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
+    private var playbackTickerJob: kotlinx.coroutines.Job? = null
+
     fun toggleAudioPlayback(recording: CallRecordingEntity) {
         if (_feedback.value.playingRecordingId == recording.id) {
             stopAudioPlayback()
@@ -1391,26 +1396,140 @@ class DroidLinkViewModel(application: Application) : AndroidViewModel(applicatio
         }
         stopAudioPlayback()
         try {
+            val speed = _feedback.value.playbackSpeed.coerceIn(0.5f, 2.5f)
             val player = MediaPlayer().apply {
                 setDataSource(recording.filePath)
                 setOnCompletionListener {
                     stopAudioPlayback()
                 }
                 prepare()
+                if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.M) {
+                    runCatching {
+                        playbackParams = playbackParams.setSpeed(speed)
+                    }
+                }
                 start()
             }
             mediaPlayer = player
-            _feedback.update { it.copy(playingRecordingId = recording.id) }
+            val durMs = runCatching { player.duration.toLong() }.getOrDefault(recording.durationMs).coerceAtLeast(recording.durationMs)
+            _feedback.update {
+                it.copy(
+                    playingRecordingId = recording.id,
+                    playingPositionMs = 0L,
+                    playingDurationMs = durMs
+                )
+            }
+            playbackTickerJob = viewModelScope.launch {
+                while (mediaPlayer != null) {
+                    val pos = runCatching { mediaPlayer?.currentPosition?.toLong() ?: 0L }.getOrDefault(0L)
+                    val dur = runCatching { mediaPlayer?.duration?.toLong() ?: durMs }.getOrDefault(durMs)
+                    _feedback.update { it.copy(playingPositionMs = pos, playingDurationMs = dur.coerceAtLeast(1L)) }
+                    kotlinx.coroutines.delay(250L)
+                }
+            }
         } catch (e: Exception) {
             showMessage("Unable to play audio: ${e.localizedMessage}")
         }
     }
 
+    fun setPlaybackSpeed(speed: Float) {
+        val clamped = speed.coerceIn(0.5f, 2.5f)
+        _feedback.update { it.copy(playbackSpeed = clamped) }
+        val mp = mediaPlayer ?: return
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.M) {
+            runCatching {
+                val wasPlaying = mp.isPlaying
+                mp.playbackParams = mp.playbackParams.setSpeed(clamped)
+                if (!wasPlaying) mp.pause()
+            }
+        }
+    }
+
+    fun seekPlaybackTo(fraction: Float) {
+        val mp = mediaPlayer ?: return
+        val dur = runCatching { mp.duration }.getOrDefault(0)
+        if (dur > 0) {
+            val target = (dur * fraction.coerceIn(0f, 1f)).toInt()
+            runCatching { mp.seekTo(target) }
+            _feedback.update { it.copy(playingPositionMs = target.toLong()) }
+        }
+    }
+
     private fun stopAudioPlayback() {
+        playbackTickerJob?.cancel()
+        playbackTickerJob = null
         runCatching { mediaPlayer?.stop() }
         runCatching { mediaPlayer?.release() }
         mediaPlayer = null
-        _feedback.update { it.copy(playingRecordingId = null) }
+        _feedback.update {
+            it.copy(
+                playingRecordingId = null,
+                playingPositionMs = 0L,
+                playingDurationMs = 0L
+            )
+        }
+    }
+
+    fun setPairedPermission(feature: String, allowed: Boolean) {
+        viewModelScope.launch {
+            repo.setPairedPermission(feature, allowed)
+            showMessage("${feature.replaceFirstChar { it.uppercase() }} for paired devices: ${if (allowed) "Allowed" else "Blocked"}")
+        }
+    }
+
+    fun toggleStarredRecording(recordingId: Long) {
+        viewModelScope.launch {
+            repo.toggleStarredRecording(recordingId)
+        }
+    }
+
+    fun setRecordingAutoDeleteDays(days: Int) {
+        viewModelScope.launch {
+            repo.setRecordingAutoDeleteDays(days)
+            if (days > 0) {
+                val deleted = cleanupExpiredRecordings(days)
+                showMessage(
+                    if (deleted > 0) "Auto-delete: ${days}d • Removed $deleted old recording(s)."
+                    else "Auto-delete enabled: ${days}d (starred kept safe)."
+                )
+            } else {
+                showMessage("Auto-delete turned off.")
+            }
+        }
+    }
+
+    fun runRecordingAutoCleanupIfNeeded() {
+        viewModelScope.launch {
+            val days = repo.getSettings().recordingAutoDeleteDays
+            if (days > 0) {
+                cleanupExpiredRecordings(days)
+            }
+        }
+    }
+
+    private suspend fun cleanupExpiredRecordings(days: Int): Int {
+        val currentSettings = repo.getSettings()
+        val starred = currentSettings.starredRecordingIds
+            .split(",")
+            .mapNotNull { it.trim().toLongOrNull() }
+            .toSet()
+        val cutoffMs = System.currentTimeMillis() - days * 86_400_000L
+        val toDelete = recordings.value.filter { rec ->
+            rec.createdAt < cutoffMs && rec.id !in starred
+        }
+        toDelete.forEach { rec ->
+            if (_feedback.value.playingRecordingId == rec.id) {
+                stopAudioPlayback()
+            }
+            runCatching { repo.deleteRecording(rec) }
+        }
+        return toDelete.size
+    }
+
+    fun setCustomQuickActions(actionCsv: String) {
+        viewModelScope.launch {
+            repo.setCustomQuickActions(actionCsv)
+        }
     }
 
     fun setFilter(filter: RecordingFilter) {

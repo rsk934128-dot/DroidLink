@@ -5,6 +5,8 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.media.Image
 import android.os.BatteryManager
 import android.os.Build
@@ -21,6 +23,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -256,6 +261,15 @@ class WebRtcHostManager(private val context: Context) {
     private var micAudioTrack: AudioTrack? = null
 
     @Volatile
+    private var usingSoftwareVideo: Boolean = false
+
+    @Volatile
+    private var screenFramesPushed: Long = 0L
+
+    @Volatile
+    private var lastScreenPushErrAtMs: Long = 0L
+
+    @Volatile
     private var cachedExternalIceSpecs: List<IceServerSpec> = emptyList()
 
     @Volatile
@@ -309,10 +323,19 @@ class WebRtcHostManager(private val context: Context) {
         return WebRtcCapabilityHelper.specsToJsonArray(merged)
     }
 
+    data class ActivePeerSessionSnapshot(
+        val sessionId: String,
+        val channel: String,
+        val state: String,
+        val icePath: String,
+        val createdAtMs: Long
+    )
+
     private data class PeerSession(
         val sessionId: String,
         val channel: String,
         val peerConnection: PeerConnection,
+        val createdAtMs: Long = System.currentTimeMillis(),
         val localIceQueue: ConcurrentLinkedQueue<IceCandidate> = ConcurrentLinkedQueue(),
         val pendingRemoteIce: ConcurrentLinkedQueue<IceCandidate> = ConcurrentLinkedQueue(),
         val iceGatheringComplete: CompletableDeferred<Unit> = CompletableDeferred(),
@@ -328,6 +351,26 @@ class WebRtcHostManager(private val context: Context) {
     private val sessionsByChannel = ConcurrentHashMap<String, PeerSession>()
     private val sessionsById = ConcurrentHashMap<String, PeerSession>()
     private val channelOfferLocks = ConcurrentHashMap<String, Mutex>()
+    private val _activePeers = MutableStateFlow<List<ActivePeerSessionSnapshot>>(emptyList())
+    val activePeersFlow: StateFlow<List<ActivePeerSessionSnapshot>> = _activePeers.asStateFlow()
+
+    private fun publishActivePeers() {
+        val snapshot = sessionsById.values
+            .filterNot { it.closedExplicitlyByServer }
+            .map { s ->
+                val pcState = runCatching { s.peerConnection.connectionState()?.name }.getOrNull() ?: "NEW"
+                val icePath = s.selectedPath ?: s.bestGatheredPath ?: "Negotiating"
+                ActivePeerSessionSnapshot(
+                    sessionId = s.sessionId,
+                    channel = s.channel,
+                    state = pcState,
+                    icePath = icePath,
+                    createdAtMs = s.createdAtMs
+                )
+            }
+            .sortedByDescending { it.createdAtMs }
+        _activePeers.value = snapshot
+    }
 
     init {
         scope.launch {
@@ -387,10 +430,11 @@ class WebRtcHostManager(private val context: Context) {
                 getOrCreateEglBase()?.eglBaseContext
             }
             val encoderFactory = if (sharedEglContext != null) {
-                DefaultVideoEncoderFactory(sharedEglContext, true, true)
+                DefaultVideoEncoderFactory(sharedEglContext, true, false)
             } else {
                 SoftwareVideoEncoderFactory()
             }
+            usingSoftwareVideo = (sharedEglContext == null)
             val decoderFactory = if (sharedEglContext != null) {
                 DefaultVideoDecoderFactory(sharedEglContext)
             } else {
@@ -474,10 +518,112 @@ class WebRtcHostManager(private val context: Context) {
         return SurfaceTextureHelper.create(threadName, eglContext)
     }
 
+    fun isUsingSoftwareVideo(): Boolean = usingSoftwareVideo
+
     fun pushScreenFrame(frame: VideoFrame) {
         if (!initialized) return
+        val obs = screenVideoSource?.capturerObserver ?: return
+        try {
+            if (usingSoftwareVideo && frame.buffer is VideoFrame.TextureBuffer) {
+                val i420 = frame.buffer.toI420() ?: return
+                val cpuFrame = VideoFrame(i420, frame.rotation, frame.timestampNs)
+                try {
+                    obs.onFrameCaptured(cpuFrame)
+                    screenFramesPushed++
+                } finally {
+                    cpuFrame.release()
+                }
+            } else {
+                obs.onFrameCaptured(frame)
+                screenFramesPushed++
+            }
+        } catch (err: Throwable) {
+            val now = System.currentTimeMillis()
+            if (now - lastScreenPushErrAtMs > 5000L) {
+                lastScreenPushErrAtMs = now
+                Log.w("WebRtcHostManager", "pushScreenFrame failed", err)
+                ServiceStateBus.setLastWebEvent("WebRTC screen encode warning: ${err.javaClass.simpleName}")
+            }
+        }
+    }
+
+    fun pushScreenNv21Frame(nv21: ByteArray, width: Int, height: Int, rotationDegrees: Int = 0) {
+        if (!initialized) return
+        val obs = screenVideoSource?.capturerObserver ?: return
+        if (width <= 0 || height <= 0 || nv21.size < (width * height * 3) / 2) return
         runCatching {
-            screenVideoSource?.capturerObserver?.onFrameCaptured(frame)
+            val buffer = NV21Buffer(nv21, width, height, null)
+            val frame = VideoFrame(buffer, rotationDegrees, System.nanoTime())
+            try {
+                obs.onFrameCaptured(frame)
+                screenFramesPushed++
+            } finally {
+                frame.release()
+            }
+        }.onFailure { err ->
+            Log.w("WebRtcHostManager", "pushScreenNv21Frame failed", err)
+        }
+    }
+
+    fun pushScreenJpegFrame(jpeg: ByteArray, maxWidth: Int = 720) {
+        if (!initialized || jpeg.isEmpty()) return
+        runCatching {
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeByteArray(jpeg, 0, jpeg.size, bounds)
+            if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return
+            var sample = 1
+            while ((bounds.outWidth / sample) > maxWidth * 2) sample *= 2
+            val decoded = BitmapFactory.decodeByteArray(
+                jpeg,
+                0,
+                jpeg.size,
+                BitmapFactory.Options().apply { inSampleSize = sample }
+            ) ?: return
+            val targetW = (if (decoded.width > maxWidth) maxWidth else decoded.width) and 1.inv()
+            val rawH = if (decoded.width > maxWidth) {
+                ((decoded.height.toFloat() / decoded.width.toFloat()) * targetW).toInt()
+            } else {
+                decoded.height
+            }
+            val targetH = (rawH.coerceAtLeast(160)) and 1.inv()
+            if (targetW < 16 || targetH < 16) {
+                decoded.recycle()
+                return
+            }
+            val scaled = if (decoded.width != targetW || decoded.height != targetH) {
+                Bitmap.createScaledBitmap(decoded, targetW, targetH, true).also {
+                    if (it !== decoded) decoded.recycle()
+                }
+            } else {
+                decoded
+            }
+            try {
+                val argb = IntArray(targetW * targetH)
+                scaled.getPixels(argb, 0, targetW, 0, 0, targetW, targetH)
+                val ySize = targetW * targetH
+                val nv21 = ByteArray(ySize + ySize / 2)
+                var yIndex = 0
+                var uvIndex = ySize
+                for (j in 0 until targetH) {
+                    for (i in 0 until targetW) {
+                        val c = argb[j * targetW + i]
+                        val r = (c shr 16) and 0xFF
+                        val g = (c shr 8) and 0xFF
+                        val b = c and 0xFF
+                        val y = ((66 * r + 129 * g + 25 * b + 128) shr 8) + 16
+                        nv21[yIndex++] = y.coerceIn(0, 255).toByte()
+                        if ((j and 1) == 0 && (i and 1) == 0 && uvIndex + 1 < nv21.size) {
+                            val u = ((-38 * r - 74 * g + 112 * b + 128) shr 8) + 128
+                            val v = ((112 * r - 94 * g - 18 * b + 128) shr 8) + 128
+                            nv21[uvIndex++] = v.coerceIn(0, 255).toByte()
+                            nv21[uvIndex++] = u.coerceIn(0, 255).toByte()
+                        }
+                    }
+                }
+                pushScreenNv21Frame(nv21, targetW, targetH, 0)
+            } finally {
+                scaled.recycle()
+            }
         }
     }
 
@@ -570,6 +716,12 @@ class WebRtcHostManager(private val context: Context) {
                     ServiceStateBus.updateWebRtcChannelState(channel, true)
                     RemoteSessionWatchdog.onWebRtcChannelConnected(appContext, channel, sessionId)
                     refreshSessionStats(session)
+                    if (channel == "screen") {
+                        ServiceStateBus.latestScreenFrame?.let { cached ->
+                            scope.launch { pushScreenJpegFrame(cached) }
+                        }
+                    }
+                    publishActivePeers()
                 } else if (newState == PeerConnection.IceConnectionState.FAILED ||
                     newState == PeerConnection.IceConnectionState.CLOSED
                 ) {
@@ -577,8 +729,10 @@ class WebRtcHostManager(private val context: Context) {
                     session.disconnectJob = null
                     ServiceStateBus.updateWebRtcChannelState(channel, false)
                     RemoteSessionWatchdog.onWebRtcChannelDisconnected(appContext, channel, sessionId, permanent = true)
+                    publishActivePeers()
                 } else if (newState == PeerConnection.IceConnectionState.DISCONNECTED) {
                     scheduleTransientDisconnectCheck(session)
+                    publishActivePeers()
                 }
             }
 
@@ -591,6 +745,7 @@ class WebRtcHostManager(private val context: Context) {
                     ServiceStateBus.updateWebRtcChannelState(channel, true)
                     RemoteSessionWatchdog.onWebRtcChannelConnected(appContext, channel, sessionId)
                     refreshSessionStats(session)
+                    publishActivePeers()
                 } else if (newState == PeerConnection.PeerConnectionState.FAILED ||
                     newState == PeerConnection.PeerConnectionState.CLOSED
                 ) {
@@ -598,8 +753,10 @@ class WebRtcHostManager(private val context: Context) {
                     session.disconnectJob = null
                     ServiceStateBus.updateWebRtcChannelState(channel, false)
                     RemoteSessionWatchdog.onWebRtcChannelDisconnected(appContext, channel, sessionId, permanent = true)
+                    publishActivePeers()
                 } else if (newState == PeerConnection.PeerConnectionState.DISCONNECTED) {
                     scheduleTransientDisconnectCheck(session)
+                    publishActivePeers()
                 }
             }
 
@@ -686,6 +843,7 @@ class WebRtcHostManager(private val context: Context) {
         session = PeerSession(sessionId = sessionId, channel = channel, peerConnection = pc)
         sessionsByChannel[channel] = session
         sessionsById[sessionId] = session
+        publishActivePeers()
 
         val remoteDesc = SessionDescription(SessionDescription.Type.OFFER, sdpOffer)
         val setRemoteResult = CompletableDeferred<Unit>()
@@ -709,9 +867,9 @@ class WebRtcHostManager(private val context: Context) {
 
         // Bind outgoing media tracks to matching Unified Plan transceivers
         when (channel) {
-            "screen" -> screenVideoTrack?.let { bindVideoTrackToTransceiver(pc, it) }
+            "screen" -> screenVideoTrack?.let { bindVideoTrackToTransceiver(pc, it, maxBitrateBps = 1_500_000, maxFramerate = 15) }
             "camera" -> {
-                cameraVideoTrack?.let { bindVideoTrackToTransceiver(pc, it) }
+                cameraVideoTrack?.let { bindVideoTrackToTransceiver(pc, it, maxBitrateBps = 1_800_000, maxFramerate = 24) }
                 if (includeAudio) {
                     getOrCreateMicAudioTrack()?.let {
                         bindAudioTrackToTransceiver(pc, it, RtpTransceiver.RtpTransceiverDirection.SEND_ONLY)
@@ -742,7 +900,13 @@ class WebRtcHostManager(private val context: Context) {
             override fun onSetFailure(err: String?) {}
         }, answerConstraints)
 
-        val answerDesc = answerDescDeferred.await()
+        val rawAnswerDesc = answerDescDeferred.await()
+        val optimizedSdp = if (channel == "screen" || channel == "camera") {
+            preferVp8AndH264BaselineSdp(rawAnswerDesc.description)
+        } else {
+            rawAnswerDesc.description
+        }
+        val answerDesc = SessionDescription(rawAnswerDesc.type, optimizedSdp)
         val setLocalDeferred = CompletableDeferred<Unit>()
         pc.setLocalDescription(object : SdpObserver {
             override fun onCreateSuccess(desc: SessionDescription?) {}
@@ -848,16 +1012,94 @@ class WebRtcHostManager(private val context: Context) {
         }
     }
 
-    private fun bindVideoTrackToTransceiver(pc: PeerConnection, track: VideoTrack) {
+    private fun bindVideoTrackToTransceiver(
+        pc: PeerConnection,
+        track: VideoTrack,
+        maxBitrateBps: Int = 1_500_000,
+        maxFramerate: Int = 15
+    ) {
+        track.setEnabled(true)
         val transceiver = pc.transceivers.firstOrNull {
             it.mediaType == MediaStreamTrack.MediaType.MEDIA_TYPE_VIDEO
         }
-        if (transceiver != null) {
+        val sender = if (transceiver != null) {
             transceiver.sender.setTrack(track, false)
             transceiver.setDirection(RtpTransceiver.RtpTransceiverDirection.SEND_ONLY)
+            transceiver.sender
         } else {
             pc.addTrack(track, listOf("droidlink_stream"))
         }
+        runCatching {
+            val params = sender.parameters
+            if (params.encodings.isNotEmpty()) {
+                params.encodings[0].maxBitrateBps = maxBitrateBps
+                params.encodings[0].maxFramerate = maxFramerate
+            }
+            params.degradationPreference = org.webrtc.RtpParameters.DegradationPreference.BALANCED
+            sender.parameters = params
+        }
+    }
+
+    /**
+     * Reorders video codec payload types in answer SDP (preserving every codec) so VP8 and
+     * H.264 Constrained Baseline (42e01f / 42001f) are preferred for maximum browser/device decoding.
+     */
+    private fun preferVp8AndH264BaselineSdp(sdp: String): String {
+        return runCatching {
+            val lineSep = if (sdp.contains("\r\n")) "\r\n" else "\n"
+            val lines = sdp.split(lineSep).toMutableList()
+            val mVideoIdx = lines.indexOfFirst { it.startsWith("m=video ") }
+            if (mVideoIdx < 0) return sdp
+            val mParts = lines[mVideoIdx].split(" ").toMutableList()
+            if (mParts.size <= 4) return sdp
+            val payloadTypes = mParts.subList(3, mParts.size).toList()
+
+            val rtpmapRegex = Regex("^a=rtpmap:(\\d+)\\s+([A-Za-z0-9_\\-]+)/", RegexOption.IGNORE_CASE)
+            val fmtpRegex = Regex("^a=fmtp:(\\d+)\\s+(.+)$", RegexOption.IGNORE_CASE)
+            val codecByPt = mutableMapOf<String, String>()
+            val fmtpByPt = mutableMapOf<String, String>()
+            val rtxAptByPt = mutableMapOf<String, String>()
+
+            var inVideo = false
+            for (line in lines) {
+                if (line.startsWith("m=")) {
+                    inVideo = line.startsWith("m=video ")
+                    continue
+                }
+                if (!inVideo) continue
+                rtpmapRegex.find(line)?.let { m ->
+                    codecByPt[m.groupValues[1]] = m.groupValues[2].uppercase()
+                }
+                fmtpRegex.find(line)?.let { m ->
+                    val pt = m.groupValues[1]
+                    val params = m.groupValues[2]
+                    fmtpByPt[pt] = params
+                    Regex("apt=(\\d+)", RegexOption.IGNORE_CASE).find(params)?.let { apt ->
+                        rtxAptByPt[pt] = apt.groupValues[1]
+                    }
+                }
+            }
+
+            fun codecRank(pt: String): Int {
+                val basePt = rtxAptByPt[pt] ?: pt
+                val name = codecByPt[basePt] ?: return 5
+                val fmtp = fmtpByPt[basePt].orEmpty().lowercase()
+                return when {
+                    name == "VP8" -> 0
+                    name == "H264" && (fmtp.contains("profile-level-id=42e0") || fmtp.contains("profile-level-id=4200")) -> 1
+                    name == "H264" -> 2
+                    name == "VP9" -> 3
+                    name == "RTX" || name == "RED" || name == "ULPFEC" -> 4
+                    else -> 5
+                }
+            }
+
+            val reordered = payloadTypes.withIndex()
+                .sortedWith(compareBy<IndexedValue<String>>({ codecRank(it.value) }, { it.index }))
+                .map { it.value }
+            lines[mVideoIdx] = (mParts.subList(0, 3) + reordered).joinToString(" ")
+            lines.joinToString(lineSep)
+        }.getOrDefault(sdp)
     }
 
     private fun bindAudioTrackToTransceiver(
@@ -932,6 +1174,13 @@ class WebRtcHostManager(private val context: Context) {
             pcState == PeerConnection.PeerConnectionState.NEW
     }
 
+    fun isChannelConnected(channel: String): Boolean {
+        val session = sessionsByChannel[channel] ?: return false
+        if (session.closedExplicitlyByServer) return false
+        val pcState = runCatching { session.peerConnection.connectionState() }.getOrNull()
+        return pcState == PeerConnection.PeerConnectionState.CONNECTED
+    }
+
     fun hasConnectingSession(): Boolean {
         return sessionsByChannel.values.any { session ->
             if (session.closedExplicitlyByServer) return@any false
@@ -965,7 +1214,13 @@ class WebRtcHostManager(private val context: Context) {
         if (!hasAnyConnectedSession() && !hasConnectingSession()) {
             ServiceStateBus.updateWebRtcDiagnostics(icePath = "Standby")
         }
+        publishActivePeers()
         return session.channel
+    }
+
+    fun kickPeerSession(sessionId: String): Boolean {
+        val closedChannel = closeSessionById(sessionId)
+        return closedChannel != null
     }
 
     fun closeChannel(channel: String) {
@@ -993,12 +1248,14 @@ class WebRtcHostManager(private val context: Context) {
         if (!hasAnyConnectedSession() && !hasConnectingSession()) {
             ServiceStateBus.updateWebRtcDiagnostics(icePath = "Standby")
         }
+        publishActivePeers()
     }
 
     fun closeAll() {
         sessionsByChannel.keys.toList().forEach { closeChannel(it) }
         ServiceStateBus.updateWebRtcRtt(null)
         ServiceStateBus.updateWebRtcDiagnostics(icePath = "Standby")
+        publishActivePeers()
     }
 
     fun onNetworkHandover() {

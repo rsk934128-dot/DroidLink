@@ -46,6 +46,7 @@ service cloud.firestore {
              (!('vercelUrl' in data) || (data.vercelUrl is string && data.vercelUrl.size() <= 300)) &&
              (!('controllerUids' in data) || (data.controllerUids is list && data.controllerUids.size() <= 20)) &&
              (!('localIp' in data) || (data.localIp is string && data.localIp.size() <= 64)) &&
+             (!('tailscaleIp' in data) || (data.tailscaleIp is string && data.tailscaleIp.size() <= 64)) &&
              (!('lastEvent' in data) || (data.lastEvent is string && data.lastEvent.size() <= 200)) &&
              (!('sirenActive' in data) || data.sirenActive is bool) &&
              (!('cameraStreaming' in data) || data.cameraStreaming is bool) &&
@@ -193,7 +194,7 @@ service cloud.firestore {
                        incoming().keys().hasOnly([
                          'userId', 'deviceName', 'deviceModel', 'androidVersion',
                          'online', 'batteryPercent', 'accessibilityReady', 'vercelUrl',
-                         'controllerUids', 'localIp', 'lastEvent', 'sirenActive',
+                         'controllerUids', 'localIp', 'tailscaleIp', 'lastEvent', 'sirenActive',
                          'cameraStreaming', 'screenMonitoring', 'micActive', 'emiLocked',
                          'shizukuReady', 'gpsLat', 'gpsLon', 'createdAt', 'updatedAt'
                        ]) &&
@@ -208,7 +209,7 @@ service cloud.firestore {
                        incoming().diff(existing()).affectedKeys().hasOnly([
                          'deviceName', 'deviceModel', 'androidVersion',
                          'online', 'batteryPercent', 'accessibilityReady', 'vercelUrl',
-                         'controllerUids', 'localIp', 'lastEvent', 'sirenActive',
+                         'controllerUids', 'localIp', 'tailscaleIp', 'lastEvent', 'sirenActive',
                          'cameraStreaming', 'screenMonitoring', 'micActive', 'emiLocked',
                          'shizukuReady', 'gpsLat', 'gpsLon', 'updatedAt'
                        ]);

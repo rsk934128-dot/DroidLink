@@ -72,6 +72,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.data.remote.ControllerTab
@@ -109,6 +115,11 @@ fun RemoteControllerShell(
     val snackbarHostState = remember { SnackbarHostState() }
     val lifecycleOwner = LocalLifecycleOwner.current
     val context = LocalContext.current
+    val droidRepo = remember(context) { (context.applicationContext as? com.example.DroidLinkApp)?.repository }
+    val appSettings by (droidRepo?.settingsFlow ?: kotlinx.coroutines.flow.flowOf(com.example.data.prefs.AppSettings()))
+        .collectAsStateWithLifecycle(initialValue = com.example.data.prefs.AppSettings())
+    val shellScope = rememberCoroutineScope()
+    var lastTouchAtMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
     var showDirectQrScanner by remember { mutableStateOf(false) }
     var hasCameraPermission by remember {
         mutableStateOf(
@@ -248,7 +259,39 @@ fun RemoteControllerShell(
         )
     }
 
-    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+    LaunchedEffect(
+        state.isAuthenticated,
+        state.lockEnabled,
+        state.isControllerLocked,
+        appSettings.controllerInactivityLockMinutes
+    ) {
+        val timeoutMin = appSettings.controllerInactivityLockMinutes
+        if (!state.isAuthenticated || !state.lockEnabled || state.isControllerLocked || timeoutMin <= 0) {
+            return@LaunchedEffect
+        }
+        val timeoutMs = timeoutMin * 60_000L
+        lastTouchAtMs = System.currentTimeMillis()
+        while (true) {
+            delay(10_000L)
+            if (System.currentTimeMillis() - lastTouchAtMs >= timeoutMs) {
+                controllerVm.lockController(useBengali)
+                break
+            }
+        }
+    }
+
+    BoxWithConstraints(
+        modifier = Modifier
+            .fillMaxSize()
+            .pointerInput(Unit) {
+                awaitPointerEventScope {
+                    while (true) {
+                        awaitPointerEvent(pass = PointerEventPass.Initial)
+                        lastTouchAtMs = System.currentTimeMillis()
+                    }
+                }
+            }
+    ) {
         val useRail = maxWidth >= 700.dp
 
         Scaffold(
@@ -474,6 +517,8 @@ fun RemoteControllerShell(
                         onSendCommand = { type, cmdText -> directVm.sendCommand(type, cmdText, useBengali) },
                         onToggleLivePaused = { directVm.toggleLivePaused() },
                         onToggleEcoQuality = { directVm.toggleEcoQuality(useBengali) },
+                        onSetStreamMode = { mode -> directVm.setStreamMode(mode, useBengali) },
+                        onReconnect = { directVm.reconnectAndSelfHeal(useBengali) },
                         onRequestSnapshot = { isScreen -> directVm.requestSnapshot(isScreen, useBengali) },
                         onTapNormalized = { x, y -> directVm.sendTap(x, y, useBengali) },
                         onSwipeNormalized = { x1, y1, x2, y2 -> directVm.sendSwipe(x1, y1, x2, y2, useBengali) },
@@ -631,6 +676,12 @@ fun RemoteControllerShell(
                                     onRemovePin = { controllerVm.removeControllerPin(useBengali) },
                                     onToggleBiometricLock = { controllerVm.setControllerBiometricEnabled(it, useBengali) },
                                     onToggleAutoLockBg = { controllerVm.setControllerAutoLockOnBackground(it) },
+                                    inactivityLockMinutes = appSettings.controllerInactivityLockMinutes,
+                                    onSetInactivityLockMinutes = { mins ->
+                                        shellScope.launch {
+                                            droidRepo?.setControllerInactivityLockMinutes(mins)
+                                        }
+                                    },
                                     onLockNow = { controllerVm.lockController(useBengali) }
                                 )
                             }

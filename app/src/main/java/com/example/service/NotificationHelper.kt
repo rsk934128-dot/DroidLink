@@ -30,6 +30,7 @@ object NotificationHelper {
     const val NOTIF_ID_SIM_ALERT = 1010
     const val NOTIF_ID_ANTI_THEFT_SIREN = 1011
     const val NOTIF_ID_SHIZUKU_REBOOT = 1012
+    const val NOTIF_ID_CRITICAL_HOST_ALERT = 1013
 
     private const val STEALTH_PREFS_NAME = "droidlink_stealth_prefs"
     private const val KEY_HIDE_MOBILE_NOTIFICATIONS = "hide_mobile_notifications"
@@ -517,5 +518,37 @@ object NotificationHelper {
     fun cancelShizukuRestartNotification(context: Context) {
         val manager = notificationManager(context) ?: return
         runCatching { manager.cancel(NOTIF_ID_SHIZUKU_REBOOT) }
+    }
+
+    fun showCriticalHostAlertNotification(
+        context: Context,
+        title: String,
+        message: String,
+        category: String = "system"
+    ): Boolean {
+        if (!isSystemNotificationsEnabled(context)) return false
+        ensureChannel(context)
+        val openAppIntent = Intent(context, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        }
+        val pending = PendingIntent.getActivity(
+            context,
+            NOTIF_ID_CRITICAL_HOST_ALERT + category.hashCode().and(0xFF),
+            openAppIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val notification = NotificationCompat.Builder(context, ALERT_CHANNEL_ID)
+            .setSmallIcon(android.R.drawable.stat_sys_warning)
+            .setContentTitle(title.ifBlank { "Critical Host Alert" })
+            .setContentText(message.ifBlank { "Check your paired host device." })
+            .setStyle(NotificationCompat.BigTextStyle().bigText(message.ifBlank { title }))
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setCategory(NotificationCompat.CATEGORY_ALARM)
+            .setAutoCancel(true)
+            .setContentIntent(pending)
+            .build()
+        val manager = notificationManager(context) ?: return false
+        val notifId = NOTIF_ID_CRITICAL_HOST_ALERT + category.hashCode().and(0x1F)
+        return runCatching { manager.notify(notifId, notification) }.isSuccess
     }
 }

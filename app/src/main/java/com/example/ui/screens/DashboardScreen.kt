@@ -112,6 +112,7 @@ fun DashboardScreen(
     onRequestShizukuPermission: () -> Unit = {},
     onShizukuAutoGrantAndBoost: () -> Unit = {},
     onShizukuBoostOnly: () -> Unit = {},
+    onSaveCustomQuickActions: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -146,6 +147,20 @@ fun DashboardScreen(
                     strings = strings,
                     liveState = liveState,
                     allPermissionsReady = allPermissionsReady
+                )
+            }
+
+            // 1.0 Compact Daily Fleet Summary, Custom Quick Actions & Report Export
+            item {
+                HomeFleetSummaryCard(
+                    settings = settings,
+                    liveState = liveState,
+                    onTogglePortal = onTogglePortal,
+                    onOpenRecordings = onOpenRecordings,
+                    onOpenQrScanner = onOpenQrScanner,
+                    onStopAllSessions = onStopAllSessions,
+                    onSaveCustomQuickActions = onSaveCustomQuickActions,
+                    onStatusMessage = onCopiedMessage
                 )
             }
 

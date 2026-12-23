@@ -23,6 +23,7 @@ import com.example.data.remote.DirectPairRepository
 import com.example.data.remote.DirectRecordingItem
 import com.example.data.remote.DirectVolumeSnapshot
 import com.example.data.remote.PairedHostRecord
+import com.example.service.NotificationHelper
 import com.example.service.ServiceStateBus
 import com.example.service.WebPortalService
 import com.google.firebase.Firebase
@@ -63,8 +64,12 @@ data class DirectPairUiState(
     val cameraFrameBytes: ByteArray? = null,
     val livePaused: Boolean = false,
     val ecoQuality: Boolean = false,
+    val streamMode: String = "AUTO", // "AUTO" | "ECO" | "HD"
     val lanConnected: Boolean = false,
     val lanBaseUrl: String = "",
+    val connectionTransport: String = "CLOUD", // "TAILSCALE" | "LAN" | "CLOUD"
+    val connectionLatencyMs: Long? = null,
+    val isReconnecting: Boolean = false,
     val micListening: Boolean = false,
     val micRmsLevel: Int = 0,
     val alerts: List<DirectAlertRecord> = emptyList(),
@@ -114,6 +119,8 @@ class DirectPairViewModel(application: Application) : AndroidViewModel(applicati
     private val micPlayer = DirectMicAudioPlayer()
     private val cachedPinsByHost = mutableMapOf<String, String>()
     private var activeLanSession: DirectLanFastClient.LanSession? = null
+    private var alertsInitialLoaded: Boolean = false
+    private var lastNotifiedAlertId: String = ""
     @Volatile
     private var localDeviceId: String = ""
     @Volatile
@@ -598,21 +605,80 @@ class DirectPairViewModel(application: Application) : AndroidViewModel(applicati
     fun toggleLivePaused() {
         val nextPaused = !_state.value.livePaused
         _state.update { it.copy(livePaused = nextPaused) }
+        val cur = _state.value
+        val hasActiveMedia = cur.activeDevice?.screenMonitoring == true || cur.activeDevice?.cameraStreaming == true
         if (nextPaused) {
+            if (hasActiveMedia) {
+                sendCommand("viewer_pause", "", useBengali = false)
+            }
             stopLiveObservers()
         } else {
-            val cur = _state.value
             val myUid = cur.userId ?: return
             val hostUid = cur.selectedHostUid.ifBlank { myUid }
             val devId = cur.activeDevice?.id.orEmpty()
+            if (hasActiveMedia) {
+                sendCommand("viewer_resume", "", useBengali = false)
+            }
             if (devId.isNotBlank()) observeLiveFrames(hostUid, devId, myUid)
         }
     }
 
+    fun setStreamMode(mode: String, useBengali: Boolean) {
+        val normalized = when (mode.trim().uppercase()) {
+            "ECO" -> "ECO"
+            "HD" -> "HD"
+            else -> "AUTO"
+        }
+        val ecoFlag = normalized == "ECO"
+        _state.update { it.copy(streamMode = normalized, ecoQuality = ecoFlag) }
+        sendCommand("stream_quality", normalized.lowercase(), useBengali)
+    }
+
     fun toggleEcoQuality(useBengali: Boolean) {
-        val nextEco = !_state.value.ecoQuality
-        _state.update { it.copy(ecoQuality = nextEco) }
-        sendCommand("stream_quality", if (nextEco) "eco" else "hd", useBengali)
+        val nextMode = when (_state.value.streamMode) {
+            "AUTO" -> "ECO"
+            "ECO" -> "HD"
+            else -> "AUTO"
+        }
+        setStreamMode(nextMode, useBengali)
+    }
+
+    fun reconnectAndSelfHeal(useBengali: Boolean) {
+        val cur = _state.value
+        val myUid = cur.userId ?: return
+        val hostUid = cur.selectedHostUid.ifBlank { myUid }
+        val devId = cur.activeDevice?.id.orEmpty()
+        _state.update {
+            it.copy(
+                isReconnecting = true,
+                livePaused = false,
+                errorMessage = null,
+                statusMessage = if (useBengali) "Tailscale / LAN রিকানেক্ট হচ্ছে..." else "Reconnecting Tailscale / LAN..."
+            )
+        }
+        activeLanSession = null
+        lastLanScreenFrameAtMs = 0L
+        lastLanCameraFrameAtMs = 0L
+        sendCommand("refresh_endpoint", "", useBengali)
+        if (devId.isNotBlank()) {
+            stopLiveObservers()
+            observeLiveFrames(hostUid, devId, myUid)
+        }
+        viewModelScope.launch(errHandler) {
+            delay(1800L)
+            _state.update {
+                val label = when (it.connectionTransport) {
+                    "TAILSCALE" -> "Tailscale Mesh"
+                    "LAN" -> "LAN FAST"
+                    else -> "Cloud"
+                }
+                val rtt = it.connectionLatencyMs?.let { ms -> " (${ms}ms)" }.orEmpty()
+                it.copy(
+                    isReconnecting = false,
+                    statusMessage = if (useBengali) "কানেকশন: $label$rtt" else "Connected via $label$rtt"
+                )
+            }
+        }
     }
 
     fun requestSnapshot(isScreen: Boolean, useBengali: Boolean) {
@@ -808,9 +874,29 @@ class DirectPairViewModel(application: Application) : AndroidViewModel(applicati
             }
         }
 
+        alertsInitialLoaded = false
         alertsJob = viewModelScope.launch(errHandler) {
             runCatching {
                 pairRepo.observeAlerts(hostUid, deviceId, myUid).collectLatest { list ->
+                    if (!alertsInitialLoaded) {
+                        alertsInitialLoaded = true
+                        lastNotifiedAlertId = list.firstOrNull()?.id.orEmpty()
+                    } else {
+                        val newest = list.firstOrNull()
+                        if (newest != null && newest.id.isNotBlank() && newest.id != lastNotifiedAlertId) {
+                            lastNotifiedAlertId = newest.id
+                            if (newest.severity.equals("critical", ignoreCase = true) ||
+                                newest.severity.equals("warning", ignoreCase = true)
+                            ) {
+                                NotificationHelper.showCriticalHostAlertNotification(
+                                    context = appCtx,
+                                    title = newest.title,
+                                    message = newest.message,
+                                    category = newest.category
+                                )
+                            }
+                        }
+                    }
                     _state.update { it.copy(alerts = list) }
                 }
             }.onFailure { err ->
@@ -890,21 +976,46 @@ class DirectPairViewModel(application: Application) : AndroidViewModel(applicati
         lanFastJob?.cancel()
         lanFastJob = viewModelScope.launch(errHandler) {
             var failCount = 0
+            var lastPingAtMs = 0L
             while (isActive && !_state.value.livePaused) {
                 val cur = _state.value
                 val dev = cur.activeDevice
-                val ip = dev?.localIp.orEmpty().trim()
+                val tailscaleIp = dev?.tailscaleIp.orEmpty().trim()
+                val lanIp = dev?.localIp.orEmpty().trim()
                 val pin = cachedPinsByHost[hostUid]
                     ?: if (hostUid == cur.userId) cur.myPairingPin else ""
 
                 var session = activeLanSession
-                if (session == null && ip.isNotBlank() && ip != "0.0.0.0" && DirectPairRepository.isValidPin(pin)) {
-                    session = DirectLanFastClient.authenticateByPin(ip, pin)
+                if (session == null && DirectPairRepository.isValidPin(pin)) {
+                    // Priority: Tailscale Mesh (anywhere, unlimited) -> Local LAN -> Cloud fallback
+                    val candidates = buildList {
+                        if (tailscaleIp.isNotBlank() && tailscaleIp != "0.0.0.0") {
+                            add("TAILSCALE" to tailscaleIp)
+                        }
+                        if (lanIp.isNotBlank() && lanIp != "0.0.0.0" && lanIp != tailscaleIp) {
+                            add("LAN" to lanIp)
+                        }
+                    }
+                    for ((transport, candidateIp) in candidates) {
+                        val timeout = if (transport == "TAILSCALE") 1300 else 850
+                        val connected = DirectLanFastClient.authenticateByPin(
+                            hostIpOrUrl = candidateIp,
+                            pin = pin,
+                            timeoutMs = timeout,
+                            transport = transport
+                        )
+                        if (connected != null) {
+                            session = connected
+                            break
+                        }
+                    }
                     activeLanSession = session
                     _state.update {
                         it.copy(
                             lanConnected = session != null,
-                            lanBaseUrl = session?.baseUrl.orEmpty()
+                            lanBaseUrl = session?.baseUrl.orEmpty(),
+                            connectionTransport = session?.transport ?: "CLOUD",
+                            connectionLatencyMs = session?.latencyMs
                         )
                     }
                     if (session == null) {
@@ -914,14 +1025,17 @@ class DirectPairViewModel(application: Application) : AndroidViewModel(applicati
                 }
 
                 if (session == null) {
+                    _state.update { it.copy(connectionTransport = "CLOUD") }
                     delay(3500L)
                     continue
                 }
 
                 var anySuccess = false
+                val highQuality = cur.streamMode == "HD" || (cur.streamMode == "AUTO" && session.latencyMs in 1..250)
                 if (dev?.screenMonitoring == true) {
-                    val bytes = DirectLanFastClient.fetchFrame(session, isScreen = true, highQuality = !cur.ecoQuality)
-                    if (bytes != null) {
+                    val timed = DirectLanFastClient.fetchFrameTimed(session, isScreen = true, highQuality = highQuality)
+                    if (timed != null) {
+                        val (bytes, rttMs) = timed
                         anySuccess = true
                         failCount = 0
                         lastLanScreenFrameAtMs = System.currentTimeMillis()
@@ -929,10 +1043,12 @@ class DirectPairViewModel(application: Application) : AndroidViewModel(applicati
                             it.copy(
                                 lanConnected = true,
                                 lanBaseUrl = session.baseUrl,
+                                connectionTransport = session.transport,
+                                connectionLatencyMs = rttMs,
                                 screenFrameBytes = bytes,
                                 screenFrame = (it.screenFrame ?: DirectLiveFrameRecord(channel = "screen")).copy(
                                     ts = System.currentTimeMillis(),
-                                    source = "lan_fast",
+                                    source = if (session.transport == "TAILSCALE") "tailscale_fast" else "lan_fast",
                                     active = true
                                 )
                             )
@@ -940,8 +1056,9 @@ class DirectPairViewModel(application: Application) : AndroidViewModel(applicati
                     }
                 }
                 if (dev?.cameraStreaming == true) {
-                    val bytes = DirectLanFastClient.fetchFrame(session, isScreen = false)
-                    if (bytes != null) {
+                    val timed = DirectLanFastClient.fetchFrameTimed(session, isScreen = false)
+                    if (timed != null) {
+                        val (bytes, rttMs) = timed
                         anySuccess = true
                         failCount = 0
                         lastLanCameraFrameAtMs = System.currentTimeMillis()
@@ -949,10 +1066,12 @@ class DirectPairViewModel(application: Application) : AndroidViewModel(applicati
                             it.copy(
                                 lanConnected = true,
                                 lanBaseUrl = session.baseUrl,
+                                connectionTransport = session.transport,
+                                connectionLatencyMs = rttMs,
                                 cameraFrameBytes = bytes,
                                 cameraFrame = (it.cameraFrame ?: DirectLiveFrameRecord(channel = "camera")).copy(
                                     ts = System.currentTimeMillis(),
-                                    source = "lan_fast",
+                                    source = if (session.transport == "TAILSCALE") "tailscale_fast" else "lan_fast",
                                     active = true
                                 )
                             )
@@ -960,21 +1079,52 @@ class DirectPairViewModel(application: Application) : AndroidViewModel(applicati
                     }
                 }
 
-                if (!anySuccess && (dev?.screenMonitoring == true || dev?.cameraStreaming == true)) {
-                    failCount++
-                    if (failCount >= 3) {
-                        activeLanSession = null
-                        lastLanScreenFrameAtMs = 0L
-                        lastLanCameraFrameAtMs = 0L
+                val nowMs = System.currentTimeMillis()
+                if (!anySuccess && dev?.screenMonitoring != true && dev?.cameraStreaming != true && nowMs - lastPingAtMs >= 5000L) {
+                    lastPingAtMs = nowMs
+                    val rtt = DirectLanFastClient.pingLatencyMs(session)
+                    if (rtt != null) {
+                        anySuccess = true
                         failCount = 0
-                        _state.update { it.copy(lanConnected = false, lanBaseUrl = "") }
+                        _state.update {
+                            it.copy(
+                                lanConnected = true,
+                                connectionTransport = session.transport,
+                                connectionLatencyMs = rtt
+                            )
+                        }
+                    } else {
+                        failCount++
+                    }
+                } else if (!anySuccess && (dev?.screenMonitoring == true || dev?.cameraStreaming == true)) {
+                    failCount++
+                }
+
+                if (failCount >= 3) {
+                    activeLanSession = null
+                    lastLanScreenFrameAtMs = 0L
+                    lastLanCameraFrameAtMs = 0L
+                    failCount = 0
+                    _state.update {
+                        it.copy(
+                            lanConnected = false,
+                            lanBaseUrl = "",
+                            connectionTransport = "CLOUD",
+                            connectionLatencyMs = null
+                        )
                     }
                 }
 
                 delay(
                     when {
-                        dev?.screenMonitoring == true || dev?.cameraStreaming == true -> if (cur.ecoQuality) 850L else 320L
-                        else -> 2800L
+                        dev?.screenMonitoring == true || dev?.cameraStreaming == true -> {
+                            when (cur.streamMode) {
+                                "ECO" -> 850L
+                                "HD" -> 220L
+                                else -> if ((cur.connectionLatencyMs ?: 0L) > 350L) 650L else 300L
+                            }
+                        }
+                        else -> 3200L
                     }
                 )
             }
@@ -1009,7 +1159,15 @@ class DirectPairViewModel(application: Application) : AndroidViewModel(applicati
         lastLocalCameraFrameAtMs = 0L
         activeLanSession = null
         micPlayer.release()
-        _state.update { it.copy(lanConnected = false, lanBaseUrl = "", micRmsLevel = 0) }
+        _state.update {
+            it.copy(
+                lanConnected = false,
+                lanBaseUrl = "",
+                connectionTransport = "CLOUD",
+                connectionLatencyMs = null,
+                micRmsLevel = 0
+            )
+        }
         lastObservedLiveKey = ""
         lastDecodedScreenKey = ""
         lastDecodedCameraKey = ""

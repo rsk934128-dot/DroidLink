@@ -129,6 +129,7 @@ import com.example.ui.AppStrings
 import com.example.ui.CloudSyncViewModel
 import com.example.ui.DroidLinkViewModel
 import com.example.ui.RemoteControllerViewModel
+import com.example.ui.screens.ActiveViewerDrawerContainer
 import com.example.ui.screens.AdminScreen
 import com.example.ui.screens.AuthScreen
 import com.example.ui.screens.CalculatorLockScreen
@@ -138,6 +139,7 @@ import com.example.ui.screens.PortalScreen
 import com.example.ui.screens.QrScannerScreen
 import com.example.ui.screens.RecordingsScreen
 import com.example.ui.screens.SettingsScreen
+import com.example.ui.screens.TopBarActiveViewersButton
 import com.example.ui.screens.WebRtcSignalDialog
 import com.example.ui.screens.WebRtcSignalIndicator
 import com.example.ui.screens.controller.PartitionSwitcherBar
@@ -1223,6 +1225,86 @@ private fun DroidLinkAuthenticatedShell(
         )
     }
 
+    val viewerDrawerState = androidx.compose.material3.rememberDrawerState(
+        initialValue = androidx.compose.material3.DrawerValue.Closed
+    )
+    val droidApp = remember(context) { context.applicationContext as? DroidLinkApp }
+    val activeWebRtcPeers by (droidApp?.webRtcHost?.activePeersFlow
+        ?: kotlinx.coroutines.flow.flowOf(emptyList()))
+        .collectAsStateWithLifecycle(initialValue = emptyList())
+    val activePairedControllers by com.example.data.remote.DirectPairHostBridge
+        .activeControllersFlow
+        .collectAsStateWithLifecycle()
+    val totalActiveViewers = activeWebRtcPeers.size + activePairedControllers.size
+
+    ActiveViewerDrawerContainer(
+        drawerState = viewerDrawerState,
+        useBengali = settings.useBengaliUi,
+        activePeers = activeWebRtcPeers,
+        pairedControllers = activePairedControllers,
+        onCloseDrawer = {
+            coroutineScope.launch { viewerDrawerState.close() }
+        },
+        onKickPeerSession = { sessionId ->
+            val kicked = droidApp?.webRtcHost?.kickPeerSession(sessionId) == true
+            if (kicked) {
+                com.example.data.remote.HostAuditLogStore.record(
+                    context = context,
+                    senderUid = firebaseUserId.orEmpty(),
+                    senderEmail = "Host",
+                    commandType = "kick_webrtc_peer",
+                    outcome = "OK",
+                    detail = "Disconnected WebRTC peer ${sessionId.take(8)}",
+                    isOwner = true
+                )
+            }
+            viewModel.showMessage(
+                if (kicked) {
+                    if (settings.useBengaliUi) "রিমোট পিয়ার সেশন ডিসকানেক্ট করা হয়েছে।"
+                    else "Remote peer session disconnected."
+                } else {
+                    if (settings.useBengaliUi) "সেশনটি আগেই বন্ধ হয়ে গেছে।"
+                    else "Peer session already closed."
+                }
+            )
+        },
+        onKickPairedController = { targetUid ->
+            if (settings.pairingPin.isNotBlank()) {
+                com.example.data.remote.DirectPairHostBridge.kickSingleController(
+                    pin = settings.pairingPin,
+                    targetUid = targetUid
+                ) { _, msg ->
+                    viewModel.showMessage(msg)
+                }
+            }
+        },
+        onKickAll = {
+            val peerCount = activeWebRtcPeers.size
+            droidApp?.webRtcHost?.closeAll()
+            if (peerCount > 0) {
+                com.example.data.remote.HostAuditLogStore.record(
+                    context = context,
+                    senderUid = firebaseUserId.orEmpty(),
+                    senderEmail = "Host",
+                    commandType = "kick_all_peers",
+                    outcome = "OK",
+                    detail = "Disconnected $peerCount WebRTC peer session(s)",
+                    isOwner = true
+                )
+            }
+            if (activePairedControllers.isNotEmpty() && settings.pairingPin.isNotBlank()) {
+                com.example.data.remote.DirectPairHostBridge.revokeAllControllers(settings.pairingPin) { _, msg ->
+                    viewModel.showMessage(msg)
+                }
+            } else {
+                viewModel.showMessage(
+                    if (settings.useBengaliUi) "সব রিমোট পিয়ার ডিসকানেক্ট করা হয়েছে।"
+                    else "All remote peer sessions disconnected."
+                )
+            }
+            coroutineScope.launch { viewerDrawerState.close() }
+        }
+    ) {
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val useRail = maxWidth >= 700.dp
 
@@ -1249,6 +1331,14 @@ private fun DroidLinkAuthenticatedShell(
                         )
                     },
                     actions = {
+                        TopBarActiveViewersButton(
+                            totalCount = totalActiveViewers,
+                            useBengali = settings.useBengaliUi,
+                            onClick = {
+                                coroutineScope.launch { viewerDrawerState.open() }
+                            },
+                            modifier = Modifier.padding(end = 6.dp)
+                        )
                         if (currentRoute != Routes.ROUTE_QR_SCANNER) {
                             FilledTonalIconButton(
                                 onClick = { navController.navigate(Routes.ROUTE_QR_SCANNER) },
@@ -1565,7 +1655,8 @@ private fun DroidLinkAuthenticatedShell(
                             },
                             fileManagerRefreshNonce = fileManagerRefreshNonce,
                             onToggleRemoteControl = { viewModel.setRemoteControlEnabled(it) },
-                            onOpenRecordings = { navController.navigate(Routes.ROUTE_RECORDINGS) }
+                            onOpenRecordings = { navController.navigate(Routes.ROUTE_RECORDINGS) },
+                            onSaveCustomQuickActions = { viewModel.setCustomQuickActions(it) }
                         )
                     }
 
@@ -1583,7 +1674,10 @@ private fun DroidLinkAuthenticatedShell(
                                 navController.navigate(Routes.ROUTE_QR_SCANNER)
                             },
                             onCopiedMessage = { viewModel.showMessage(it) },
-                            onToggleRemoteControl = { viewModel.setRemoteControlEnabled(it) }
+                            onToggleRemoteControl = { viewModel.setRemoteControlEnabled(it) },
+                            onSetPairedPermission = { feature, allowed ->
+                                viewModel.setPairedPermission(feature, allowed)
+                            }
                         )
                     }
 
@@ -1704,6 +1798,15 @@ private fun DroidLinkAuthenticatedShell(
                     }
 
                     composable(Routes.ROUTE_RECORDINGS) {
+                        val starredIds = remember(settings.starredRecordingIds) {
+                            settings.starredRecordingIds
+                                .split(",")
+                                .mapNotNull { it.trim().toLongOrNull() }
+                                .toSet()
+                        }
+                        LaunchedEffect(settings.recordingAutoDeleteDays) {
+                            viewModel.runRecordingAutoCleanupIfNeeded()
+                        }
                         RecordingsScreen(
                             strings = strings,
                             recordings = recordings,
@@ -1731,7 +1834,17 @@ private fun DroidLinkAuthenticatedShell(
                             onAddTag = { id, tag -> viewModel.addRecordingTag(id, tag) },
                             onRemoveTag = { id, tag -> viewModel.removeRecordingTag(id, tag) },
                             onSaveNotes = { id, notes -> viewModel.updateRecordingNotes(id, notes) },
-                            onBack = { navController.popBackStack() }
+                            onBack = { navController.popBackStack() },
+                            playingPositionMs = feedback.playingPositionMs,
+                            playingDurationMs = feedback.playingDurationMs,
+                            playbackSpeed = feedback.playbackSpeed,
+                            onChangePlaybackSpeed = { viewModel.setPlaybackSpeed(it) },
+                            onSeekPlaybackFraction = { viewModel.seekPlaybackTo(it) },
+                            starredIds = starredIds,
+                            onToggleStar = { viewModel.toggleStarredRecording(it) },
+                            retentionDays = settings.recordingAutoDeleteDays,
+                            onSetRetentionDays = { viewModel.setRecordingAutoDeleteDays(it) },
+                            portalBaseUrl = liveState.portalUrl
                         )
                     }
 
@@ -1824,5 +1937,6 @@ private fun DroidLinkAuthenticatedShell(
             }
             }
         }
+    }
     }
 }

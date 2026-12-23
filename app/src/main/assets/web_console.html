@@ -2827,8 +2827,8 @@
     // WebRTC peer connections per channel: 'control' | 'screen' | 'camera' | 'mic'
     const rtcPeers = {
       control: { pc: null, dc: null, sessionId: null, connecting: false, offerStartedAt: 0, openedAt: 0, lastPongAt: 0, retryCount: 0, iceTimer: null, pingTimer: null, disconnectTimer: null, localIceFlushTimer: null, icePath: '', pendingLocalIce: [] },
-      screen: { pc: null, sessionId: null, connecting: false, offerStartedAt: 0, retryCount: 0, iceTimer: null, fallbackTimer: null, disconnectTimer: null, localIceFlushTimer: null, icePath: '', mjpegFallback: false, pendingLocalIce: [] },
-      camera: { pc: null, sessionId: null, connecting: false, offerStartedAt: 0, retryCount: 0, iceTimer: null, fallbackTimer: null, disconnectTimer: null, localIceFlushTimer: null, icePath: '', mjpegFallback: false, pendingLocalIce: [] },
+      screen: { pc: null, sessionId: null, connecting: false, offerStartedAt: 0, retryCount: 0, iceTimer: null, fallbackTimer: null, frameWatchTimer: null, snapPollTimer: null, snapStartTimer: null, mjpegRetryTimer: null, snapInFlight: false, mjpegReady: false, disconnectTimer: null, localIceFlushTimer: null, icePath: '', mjpegFallback: false, hasDecodedFrame: false, pendingLocalIce: [] },
+      camera: { pc: null, sessionId: null, connecting: false, offerStartedAt: 0, retryCount: 0, iceTimer: null, fallbackTimer: null, frameWatchTimer: null, disconnectTimer: null, localIceFlushTimer: null, icePath: '', mjpegFallback: false, hasDecodedFrame: false, pendingLocalIce: [] },
       mic: { pc: null, sessionId: null, connecting: false, offerStartedAt: 0, retryCount: 0, iceTimer: null, disconnectTimer: null, localIceFlushTimer: null, icePath: '', audioTransceiver: null, remoteStream: null, pendingLocalIce: [] }
     };
 
@@ -4640,6 +4640,7 @@
       entry.connecting = true;
       entry.offerStartedAt = Date.now();
       entry.mjpegFallback = false;
+      entry.hasDecodedFrame = false;
       updateWebRtcPill();
 
       const videoEl = channel === 'screen' ? screenVideo : cameraVideo;
@@ -4649,20 +4650,98 @@
         videoEl.muted = !includeAudio;
       }
 
+      const hasRealVideoFrame = () => (videoEl.videoWidth || 0) > 0 && videoEl.readyState >= 2;
+      const revealIfFrameDecoded = (pcRef) => {
+        if (entry.pc !== pcRef) return;
+        if (!hasRealVideoFrame()) return;
+        entry.hasDecodedFrame = true;
+        if (entry.fallbackTimer) { clearTimeout(entry.fallbackTimer); entry.fallbackTimer = null; }
+        if (entry.frameWatchTimer) { clearInterval(entry.frameWatchTimer); entry.frameWatchTimer = null; }
+        if (channel === 'screen') {
+          stopScreenSnapFallbackPoller(true);
+          if (entry.mjpegRetryTimer) { clearTimeout(entry.mjpegRetryTimer); entry.mjpegRetryTimer = null; }
+          entry.mjpegReady = false;
+        }
+        entry.mjpegFallback = false;
+        fallbackImg.style.display = 'none';
+        fallbackImg.removeAttribute('src');
+        videoEl.style.display = 'block';
+        const emptyEl = document.getElementById(channel === 'screen' ? 'screenEmpty' : 'cameraEmpty');
+        if (emptyEl) emptyEl.style.display = 'none';
+        updateWebRtcPill();
+      };
+
+      // Initial grace window accounts for browser ICE warmup (650ms) + host ICE gather (up to 2400ms) + first keyframe
       if (entry.fallbackTimer) clearTimeout(entry.fallbackTimer);
       entry.fallbackTimer = setTimeout(() => {
-        if (!entry.mjpegFallback && ((videoEl.videoWidth || 0) <= 0 || videoEl.readyState < 2)) {
+        if (!entry.mjpegFallback && !hasRealVideoFrame()) {
           enableMjpegFallback(channel);
         }
-      }, 3200);
+      }, 4500);
 
       try {
         const pc = new RTCPeerConnection(createPeerConfig());
         entry.pc = pc;
-        pc.addTransceiver('video', { direction: 'recvonly' });
+        const videoTx = pc.addTransceiver('video', { direction: 'recvonly' });
+        try {
+          const caps = (typeof RTCRtpReceiver !== 'undefined' && RTCRtpReceiver.getCapabilities)
+            ? RTCRtpReceiver.getCapabilities('video')
+            : (typeof RTCRtpSender !== 'undefined' && RTCRtpSender.getCapabilities
+              ? RTCRtpSender.getCapabilities('video')
+              : null);
+          if (caps && Array.isArray(caps.codecs) && typeof videoTx.setCodecPreferences === 'function') {
+            const rankCodec = (c) => {
+              const mime = String(c.mimeType || '').toLowerCase();
+              const fmtp = String(c.sdpFmtpLine || '').toLowerCase();
+              if (mime === 'video/vp8') return 0;
+              if (mime === 'video/h264' && (fmtp.includes('profile-level-id=42e0') || fmtp.includes('profile-level-id=4200'))) return 1;
+              if (mime === 'video/h264') return 2;
+              if (mime === 'video/vp9') return 3;
+              if (mime === 'video/rtx' || mime === 'video/red' || mime === 'video/ulpfec') return 4;
+              return 5;
+            };
+            const ordered = caps.codecs.slice().sort((a, b) => rankCodec(a) - rankCodec(b));
+            if (ordered.length > 0) videoTx.setCodecPreferences(ordered);
+          }
+        } catch (_codecErr) {}
         if (includeAudio) {
           pc.addTransceiver('audio', { direction: 'recvonly' });
         }
+
+        // Continuously verify decoded H.264/VP8 frames even after ICE reports connected
+        if (entry.frameWatchTimer) clearInterval(entry.frameWatchTimer);
+        let connectedAtMs = 0;
+        entry.frameWatchTimer = setInterval(async () => {
+          if (entry.pc !== pc) {
+            clearInterval(entry.frameWatchTimer);
+            entry.frameWatchTimer = null;
+            return;
+          }
+          if (hasRealVideoFrame()) {
+            revealIfFrameDecoded(pc);
+            return;
+          }
+          if (pc.connectionState === 'connected' || pc.iceConnectionState === 'connected' || pc.iceConnectionState === 'completed') {
+            if (!connectedAtMs) connectedAtMs = Date.now();
+            try {
+              const stats = await pc.getStats();
+              let framesDecoded = 0;
+              stats.forEach((st) => {
+                if (st.type === 'inbound-rtp' && st.kind === 'video') {
+                  framesDecoded = Math.max(framesDecoded, Number(st.framesDecoded || 0));
+                }
+              });
+              if (framesDecoded > 0) {
+                videoEl.play().catch(() => {});
+                revealIfFrameDecoded(pc);
+                return;
+              }
+            } catch (_statsErr) {}
+            if (!entry.mjpegFallback && Date.now() - connectedAtMs >= 2600) {
+              enableMjpegFallback(channel);
+            }
+          }
+        }, 750);
 
         const remoteStream = new MediaStream();
         pc.ontrack = (event) => {
@@ -4673,18 +4752,21 @@
             remoteStream.addTrack(event.track);
             videoEl.srcObject = remoteStream;
           }
-          const revealIfFrameDecoded = () => {
+          const tryPlayAndReveal = () => {
             if (entry.pc !== pc) return;
-            if ((videoEl.videoWidth || 0) <= 0) return;
-            if (entry.fallbackTimer) { clearTimeout(entry.fallbackTimer); entry.fallbackTimer = null; }
-            entry.mjpegFallback = false;
-            fallbackImg.style.display = 'none';
-            fallbackImg.removeAttribute('src');
-            videoEl.style.display = 'block';
+            videoEl.play().catch(() => {});
+            revealIfFrameDecoded(pc);
           };
-          videoEl.onloadeddata = revealIfFrameDecoded;
-          videoEl.onplaying = revealIfFrameDecoded;
-          videoEl.onresize = revealIfFrameDecoded;
+          videoEl.onloadedmetadata = tryPlayAndReveal;
+          videoEl.onloadeddata = tryPlayAndReveal;
+          videoEl.oncanplay = tryPlayAndReveal;
+          videoEl.onplaying = tryPlayAndReveal;
+          videoEl.onresize = tryPlayAndReveal;
+          if (typeof videoEl.requestVideoFrameCallback === 'function') {
+            try {
+              videoEl.requestVideoFrameCallback(() => revealIfFrameDecoded(pc));
+            } catch (_rvfcErr) {}
+          }
           videoEl.play().catch(() => {});
           updateWebRtcPill();
         };
@@ -4702,7 +4784,10 @@
           const iceSt = pc.iceConnectionState;
           if (st === 'connected' || iceSt === 'connected' || iceSt === 'completed') {
             if (entry.disconnectTimer) { clearTimeout(entry.disconnectTimer); entry.disconnectTimer = null; }
-            if (entry.fallbackTimer) { clearTimeout(entry.fallbackTimer); entry.fallbackTimer = null; }
+            // Keep fallbackTimer alive until an actual H.264/VP8 video frame decodes
+            if (hasRealVideoFrame()) {
+              revealIfFrameDecoded(pc);
+            }
             detectPeerIcePath(pc, channel);
           } else if (st === 'failed' || st === 'closed' || iceSt === 'failed' || iceSt === 'closed') {
             enableMjpegFallback(channel);
@@ -4734,12 +4819,75 @@
       }
     }
 
+    function fetchFallbackScreenSnapshotOnce() {
+      const entry = rtcPeers.screen;
+      if (!sessionVerified || !entry || entry.snapInFlight || entry.mjpegReady || !entry.mjpegFallback) return;
+      if ((screenVideo.videoWidth || 0) > 0 && screenVideo.readyState >= 2) {
+        stopScreenSnapFallbackPoller(false);
+        return;
+      }
+      entry.snapInFlight = true;
+      fetch('/api/screen/frame?ts=' + Date.now(), {
+        credentials: 'same-origin',
+        cache: 'no-store',
+        headers: authHeaders()
+      }).then((res) => {
+        if (!res.ok) return null;
+        return res.blob();
+      }).then((blob) => {
+        if (!blob || !blob.size || !screenImg || !entry.mjpegFallback || entry.mjpegReady) return;
+        if ((screenVideo.videoWidth || 0) > 0 && screenVideo.readyState >= 2) return;
+        const nextUrl = URL.createObjectURL(blob);
+        const prevUrl = screenImg.dataset.fallbackObjUrl || '';
+        screenImg.src = nextUrl;
+        screenImg.dataset.fallbackObjUrl = nextUrl;
+        screenImg.style.display = 'block';
+        screenVideo.style.display = 'none';
+        if (prevUrl) setTimeout(() => URL.revokeObjectURL(prevUrl), 400);
+        const scrEmpty = document.getElementById('screenEmpty');
+        if (scrEmpty) scrEmpty.style.display = 'none';
+      }).catch(() => {}).finally(() => {
+        entry.snapInFlight = false;
+      });
+    }
+
+    function startScreenSnapFallbackPoller() {
+      const entry = rtcPeers.screen;
+      if (!entry || entry.mjpegReady || entry.snapPollTimer) return;
+      if (entry.snapStartTimer) { clearTimeout(entry.snapStartTimer); entry.snapStartTimer = null; }
+      fetchFallbackScreenSnapshotOnce();
+      entry.snapPollTimer = setInterval(fetchFallbackScreenSnapshotOnce, 950);
+    }
+
+    function stopScreenSnapFallbackPoller(clearObjUrl) {
+      const entry = rtcPeers.screen;
+      if (!entry) return;
+      if (entry.snapStartTimer) {
+        clearTimeout(entry.snapStartTimer);
+        entry.snapStartTimer = null;
+      }
+      if (entry.snapPollTimer) {
+        clearInterval(entry.snapPollTimer);
+        entry.snapPollTimer = null;
+      }
+      entry.snapInFlight = false;
+      if (clearObjUrl && screenImg && screenImg.dataset.fallbackObjUrl) {
+        URL.revokeObjectURL(screenImg.dataset.fallbackObjUrl);
+        delete screenImg.dataset.fallbackObjUrl;
+      }
+    }
+
     function enableMjpegFallback(channel) {
       const entry = rtcPeers[channel];
       if (!entry) return;
       if (entry.fallbackTimer) { clearTimeout(entry.fallbackTimer); entry.fallbackTimer = null; }
       if (entry.disconnectTimer) { clearTimeout(entry.disconnectTimer); entry.disconnectTimer = null; }
       entry.mjpegFallback = true;
+      if (channel === 'screen') {
+        entry.mjpegReady = false;
+        if (entry.mjpegRetryTimer) { clearTimeout(entry.mjpegRetryTimer); entry.mjpegRetryTimer = null; }
+        stopScreenSnapFallbackPoller(false);
+      }
       const videoEl = channel === 'screen' ? screenVideo : cameraVideo;
       const imgEl = channel === 'screen' ? screenImg : cameraImg;
       if ((videoEl.videoWidth || 0) <= 0) {
@@ -4748,19 +4896,55 @@
       imgEl.onload = () => {
         if (entry.mjpegFallback && (videoEl.videoWidth || 0) <= 0) {
           imgEl.style.display = 'block';
+          if (channel === 'screen') {
+            const scrEmpty = document.getElementById('screenEmpty');
+            if (scrEmpty) scrEmpty.style.display = 'none';
+            const loadedSrc = String(imgEl.currentSrc || imgEl.src || '');
+            // Only stop the snapshot poller when the real MJPEG stream delivers a frame (not a blob snapshot)
+            if (loadedSrc && !loadedSrc.startsWith('blob:')) {
+              entry.mjpegReady = true;
+              if (entry.mjpegRetryTimer) { clearTimeout(entry.mjpegRetryTimer); entry.mjpegRetryTimer = null; }
+              stopScreenSnapFallbackPoller(true);
+            }
+          }
         }
       };
       imgEl.onerror = () => {
-        if (entry.mjpegFallback) {
+        if (!entry.mjpegFallback) return;
+        const failedSrc = String(imgEl.currentSrc || imgEl.src || '');
+        if (channel === 'screen') {
+          if (failedSrc.startsWith('blob:')) {
+            return;
+          }
+          entry.mjpegReady = false;
+          startScreenSnapFallbackPoller();
+          if (!entry.mjpegRetryTimer && !entry.snapPollTimer) {
+            entry.mjpegRetryTimer = setTimeout(() => {
+              entry.mjpegRetryTimer = null;
+              if (entry.mjpegFallback && !entry.mjpegReady && (videoEl.videoWidth || 0) <= 0) {
+                imgEl.src = withToken('/api/screen/stream?t=' + Date.now());
+              }
+            }, 3000);
+          }
+        } else {
           setTimeout(() => {
             if (entry.mjpegFallback && (videoEl.videoWidth || 0) <= 0) {
               imgEl.src = withToken(`/api/${channel}/stream?t=` + Date.now());
             }
-          }, 1200);
+          }, 1800);
         }
       };
       imgEl.style.display = 'block';
       imgEl.src = withToken(`/api/${channel}/stream?t=` + Date.now());
+      if (channel === 'screen') {
+        // Give MJPEG stream a brief head start; switch to snapshot polling if it hasn't rendered a frame yet
+        entry.snapStartTimer = setTimeout(() => {
+          entry.snapStartTimer = null;
+          if (entry.mjpegFallback && !entry.mjpegReady && (videoEl.videoWidth || 0) <= 0) {
+            startScreenSnapFallbackPoller();
+          }
+        }, 1200);
+      }
     }
 
     function reconnectMedia(channel) {
@@ -4789,10 +4973,17 @@
       if (entry.iceTimer) { clearInterval(entry.iceTimer); entry.iceTimer = null; }
       if (entry.pingTimer) { clearInterval(entry.pingTimer); entry.pingTimer = null; }
       if (entry.fallbackTimer) { clearTimeout(entry.fallbackTimer); entry.fallbackTimer = null; }
+      if (entry.frameWatchTimer) { clearInterval(entry.frameWatchTimer); entry.frameWatchTimer = null; }
+      if (channel === 'screen') {
+        stopScreenSnapFallbackPoller(true);
+        if (entry.mjpegRetryTimer) { clearTimeout(entry.mjpegRetryTimer); entry.mjpegRetryTimer = null; }
+        entry.mjpegReady = false;
+      }
       if (entry.disconnectTimer) { clearTimeout(entry.disconnectTimer); entry.disconnectTimer = null; }
       const sid = entry.sessionId;
       entry.sessionId = null;
       entry.mjpegFallback = false;
+      entry.hasDecodedFrame = false;
       if (entry.dc) {
         try { entry.dc.close(); } catch (_e) {}
         entry.dc = null;
@@ -5546,10 +5737,16 @@
         const screenEmpty = document.getElementById('screenEmpty');
         if (s.screenMonitoring) {
           stopLocalShizukuScreenFallback(false);
-          const modeLabel = rtcPeers.screen.mjpegFallback ? 'MJPEG' : 'WebRTC LIVE';
+          const rtcDecoded = (screenVideo.videoWidth || 0) > 0 && screenVideo.readyState >= 2;
+          const imgReady = (screenImg.naturalWidth || 0) > 0;
+          const modeLabel = rtcDecoded
+            ? 'WebRTC LIVE'
+            : (rtcPeers.screen.mjpegFallback ? (imgReady ? 'MJPEG / SNAP' : 'Fallback Loading...') : 'Connecting...');
           screenBadge.textContent = `${s.screenWidth}x${s.screenHeight} • ${modeLabel}`;
           screenBadge.className = 'pill live';
-          screenEmpty.style.display = 'none';
+          if (rtcDecoded || imgReady) {
+            screenEmpty.style.display = 'none';
+          }
           ensureMediaWebRtc('screen');
         } else {
           const onScreenTab = Boolean(document.getElementById('tab-screen')?.classList.contains('active'));

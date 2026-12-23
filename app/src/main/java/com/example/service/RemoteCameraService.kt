@@ -30,6 +30,7 @@ import com.example.DroidLinkApp
 import com.example.data.remote.DirectPairHostBridge
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
 
 class RemoteCameraService : Service(), LifecycleOwner {
 
@@ -131,6 +132,8 @@ class RemoteCameraService : Service(), LifecycleOwner {
     override val lifecycle: Lifecycle get() = lifecycleRegistry
 
     private lateinit var cameraExecutor: ExecutorService
+    private lateinit var jpegExecutor: ExecutorService
+    private val jpegEncodeInFlight = AtomicBoolean(false)
     private var cameraProvider: ProcessCameraProvider? = null
     private var camera: Camera? = null
     private var boundAnalysis: ImageAnalysis? = null
@@ -152,6 +155,7 @@ class RemoteCameraService : Service(), LifecycleOwner {
         lifecycleRegistry = LifecycleRegistry(this)
         lifecycleRegistry.currentState = Lifecycle.State.CREATED
         cameraExecutor = Executors.newSingleThreadExecutor()
+        jpegExecutor = Executors.newSingleThreadExecutor()
         (application as? DroidLinkApp)?.webRtcHost?.ensureInitialized()
     }
 
@@ -314,6 +318,9 @@ class RemoteCameraService : Service(), LifecycleOwner {
         if (cameraExecutor.isShutdown) {
             cameraExecutor = Executors.newSingleThreadExecutor()
         }
+        if (jpegExecutor.isShutdown) {
+            jpegExecutor = Executors.newSingleThreadExecutor()
+        }
         if (!compatFallback) {
             compatFallbackTried = false
         }
@@ -359,22 +366,57 @@ class RemoteCameraService : Service(), LifecycleOwner {
                 }
 
                 val now = System.currentTimeMillis()
-                if (now - lastJpegEmitMs >= 100L) {
-                    val jpeg = (nv21?.let {
-                        CameraFrameConverter.nv21ToJpeg(it, imageProxy.width, imageProxy.height, rotation)
-                    } ?: CameraFrameConverter.imageProxyToJpegFallback(imageProxy, rotation))
-                    if (jpeg != null && jpeg.isNotEmpty()) {
-                        lastJpegEmitMs = now
-                        ServiceStateBus.updateCameraFrame(jpeg)
-                        if (!firstFrameEmitted) {
-                            firstFrameEmitted = true
-                            ServiceStateBus.setLastWebEvent("Camera live frame active (${imageProxy.width}x${imageProxy.height})")
-                            DirectPairHostBridge.wakeNow()
+                val minJpegIntervalMs = if (webRtcHost?.isChannelConnected("camera") == true) 250L else 75L
+                if (now - lastJpegEmitMs >= minJpegIntervalMs) {
+                    if (nv21 != null) {
+                        val frameW = imageProxy.width
+                        val frameH = imageProxy.height
+                        if (jpegEncodeInFlight.compareAndSet(false, true)) {
+                            lastJpegEmitMs = now
+                            runCatching {
+                                jpegExecutor.execute {
+                                    try {
+                                        val jpeg = CameraFrameConverter.nv21ToJpeg(nv21, frameW, frameH, rotation)
+                                        if (jpeg != null && jpeg.isNotEmpty()) {
+                                            ServiceStateBus.updateCameraFrame(jpeg)
+                                            if (!firstFrameEmitted) {
+                                                firstFrameEmitted = true
+                                                ServiceStateBus.setLastWebEvent("Camera live frame active (${frameW}x${frameH})")
+                                                DirectPairHostBridge.wakeNow()
+                                            }
+                                        } else if (!loggedFrameError) {
+                                            loggedFrameError = true
+                                            Log.w("RemoteCameraService", "Camera frame encode returned empty (${frameW}x${frameH})")
+                                            ServiceStateBus.setLastWebEvent("Camera frame encoding failed on device")
+                                        }
+                                    } catch (e: Throwable) {
+                                        if (!loggedFrameError) {
+                                            loggedFrameError = true
+                                            Log.w("RemoteCameraService", "Camera JPEG encode error", e)
+                                        }
+                                    } finally {
+                                        jpegEncodeInFlight.set(false)
+                                    }
+                                }
+                            }.onFailure {
+                                jpegEncodeInFlight.set(false)
+                            }
                         }
-                    } else if (!loggedFrameError) {
-                        loggedFrameError = true
-                        Log.w("RemoteCameraService", "Camera frame encode returned empty (fmt=${imageProxy.format}, ${imageProxy.width}x${imageProxy.height})")
-                        ServiceStateBus.setLastWebEvent("Camera frame encoding failed on device format ${imageProxy.format}")
+                    } else {
+                        val jpeg = CameraFrameConverter.imageProxyToJpegFallback(imageProxy, rotation)
+                        if (jpeg != null && jpeg.isNotEmpty()) {
+                            lastJpegEmitMs = now
+                            ServiceStateBus.updateCameraFrame(jpeg)
+                            if (!firstFrameEmitted) {
+                                firstFrameEmitted = true
+                                ServiceStateBus.setLastWebEvent("Camera live frame active (${imageProxy.width}x${imageProxy.height})")
+                                DirectPairHostBridge.wakeNow()
+                            }
+                        } else if (!loggedFrameError) {
+                            loggedFrameError = true
+                            Log.w("RemoteCameraService", "Camera frame encode returned empty (fmt=${imageProxy.format}, ${imageProxy.width}x${imageProxy.height})")
+                            ServiceStateBus.setLastWebEvent("Camera frame encoding failed on device format ${imageProxy.format}")
+                        }
                     }
                 }
             } catch (e: Throwable) {
@@ -449,6 +491,7 @@ class RemoteCameraService : Service(), LifecycleOwner {
             lifecycleRegistry.currentState = Lifecycle.State.DESTROYED
         }
         cameraExecutor.shutdown()
+        jpegExecutor.shutdown()
         (application as? DroidLinkApp)?.webRtcHost?.closeChannel("camera")
         ServiceStateBus.updateCameraState(false)
         ServiceStateBus.clearCameraFrame()

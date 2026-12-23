@@ -57,6 +57,7 @@ fun PortalScreen(
     onOpenQrScanner: () -> Unit,
     onCopiedMessage: (String) -> Unit,
     onToggleRemoteControl: (Boolean) -> Unit = {},
+    onSetPairedPermission: (String, Boolean) -> Unit = { _, _ -> },
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -251,6 +252,22 @@ fun PortalScreen(
                         }
                     }
                 }
+            }
+
+            item {
+                ConnectionDiagnosticsCard(
+                    liveState = liveState,
+                    settings = settings,
+                    onCopiedMessage = onCopiedMessage
+                )
+            }
+
+            item {
+                HostSecurityCard(
+                    settings = settings,
+                    onSetPairedPermission = onSetPairedPermission,
+                    onStatusMessage = onCopiedMessage
+                )
             }
 
             // Read-Only Website Stream Status (No in-app camera or screen preview)

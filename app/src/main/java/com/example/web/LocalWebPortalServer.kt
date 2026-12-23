@@ -869,6 +869,12 @@ class LocalWebPortalServer(
                                 val answer = runBlocking {
                                     webRtcHost.handleOffer(channel, sdp, includeAudio, iceServersJson)
                                 }
+                                if (channel == "screen") {
+                                    val cached = ServiceStateBus.latestScreenFrame
+                                    if (cached != null && cached.isNotEmpty()) {
+                                        Thread { webRtcHost.pushScreenJpegFrame(cached) }.start()
+                                    }
+                                }
                                 ServiceStateBus.setLastWebEvent("WebRTC $channel connected")
                                 sendJson(
                                     output,
@@ -1081,36 +1087,65 @@ class LocalWebPortalServer(
                     }
 
                     method == "POST" && path == "/api/screen/start" -> {
-                        if (ServiceStateBus.state.value.isScreenMonitoring) {
-                            sendJson(output, 200, JSONObject().put("message", "Screen Monitor already active"))
-                        } else {
-                            val openedImmediately = ScreenConsentActivity.launch(context)
-                            if (openedImmediately) {
-                                ServiceStateBus.setLastWebEvent("Screen share prompt opened on device")
-                                sendJson(
-                                    output,
-                                    200,
-                                    JSONObject().put("message", "Screen share prompt opened on mobile device")
+                        val shizukuActive = com.example.shizuku.ShizukuManager.status.value.isPrivilegedActive
+                        val a11yCanShot = com.example.service.RemoteControlAccessibilityService.canTakeScreenshots()
+                        when {
+                            ServiceStateBus.state.value.isScreenMonitoring -> {
+                                sendJson(output, 200, JSONObject().put("message", "Screen Monitor already active"))
+                            }
+                            com.example.service.ScreenMonitorService.hasActiveGrant -> {
+                                com.example.service.RemoteControlAccessibilityService.isA11yLiveScreenActive = false
+                                ScreenMonitorService.resume(context)
+                                sendJson(output, 200, JSONObject().put("message", "Screen Monitor resumed"))
+                            }
+                            a11yCanShot -> {
+                                com.example.service.RemoteControlAccessibilityService.setLiveScreenMode(true)
+                                val shot = com.example.service.RemoteControlAccessibilityService.captureScreenshotJpegBlocking(
+                                    maxWidth = 720,
+                                    quality = 62,
+                                    maxBytes = 185_000
                                 )
-                            } else {
-                                val reasonMsg = if (!NotificationHelper.canShowInteractiveNotifications(context)) {
-                                    "Phone notifications are off — enable Accessibility Service on phone for 1-click silent Screen Share"
-                                } else {
-                                    "Tap the DroidLink notification on your phone (or use Approve Screen Share button) to allow Screen Share"
+                                if (shot != null && shot.isNotEmpty()) {
+                                    Thread { webRtcHost.pushScreenJpegFrame(shot) }.start()
                                 }
-                                sendJson(
-                                    output,
-                                    409,
-                                    JSONObject()
-                                        .put("error", reasonMsg)
-                                        .put("needsApproval", true)
-                                        .put("approvalAction", "screen")
-                                )
+                                com.example.data.remote.DirectPairHostBridge.wakeNow()
+                                sendJson(output, 200, JSONObject().put("message", "Live screen started via Accessibility (no popup needed)"))
+                            }
+                            shizukuActive -> {
+                                ServiceStateBus.updateScreenMonitorState(true, 720, 1280)
+                                com.example.data.remote.DirectPairHostBridge.wakeNow()
+                                sendJson(output, 200, JSONObject().put("message", "Live screen started via Shizuku"))
+                            }
+                            else -> {
+                                val openedImmediately = ScreenConsentActivity.launch(context)
+                                if (openedImmediately) {
+                                    ServiceStateBus.setLastWebEvent("Screen share prompt opened on device")
+                                    sendJson(
+                                        output,
+                                        200,
+                                        JSONObject().put("message", "Screen share prompt opened on mobile device")
+                                    )
+                                } else {
+                                    val reasonMsg = if (!NotificationHelper.canShowInteractiveNotifications(context)) {
+                                        "Phone notifications are off — enable Accessibility Service on phone for 1-click silent Screen Share"
+                                    } else {
+                                        "Tap the DroidLink notification on your phone (or use Approve Screen Share button) to allow Screen Share"
+                                    }
+                                    sendJson(
+                                        output,
+                                        409,
+                                        JSONObject()
+                                            .put("error", reasonMsg)
+                                            .put("needsApproval", true)
+                                            .put("approvalAction", "screen")
+                                    )
+                                }
                             }
                         }
                     }
 
                     method == "POST" && path == "/api/screen/stop" -> {
+                        com.example.service.RemoteControlAccessibilityService.setLiveScreenMode(false)
                         ScreenMonitorService.stop(context)
                         ServiceStateBus.setLastWebEvent("Screen Monitor stopped from Web")
                         sendJson(output, 200, JSONObject().put("message", "Screen Monitor stopped"))
@@ -1291,9 +1326,38 @@ class LocalWebPortalServer(
                         try {
                             streamMjpeg(
                                 output = output,
-                                isActiveCheck = { running && ServiceStateBus.state.value.isScreenMonitoring },
+                                isActiveCheck = {
+                                    running && (
+                                        ServiceStateBus.state.value.isScreenMonitoring ||
+                                            com.example.service.RemoteControlAccessibilityService.isA11yLiveScreenActive ||
+                                            com.example.shizuku.ShizukuManager.status.value.isPrivilegedActive
+                                        )
+                                },
                                 frameProvider = { ServiceStateBus.latestScreenFrame },
-                                seqProvider = { ServiceStateBus.screenFrameSeq.get() }
+                                seqProvider = { ServiceStateBus.screenFrameSeq.get() },
+                                frameRefresher = {
+                                    val a11yActive = com.example.service.RemoteControlAccessibilityService.isA11yLiveScreenActive
+                                    val a11yCanShot = com.example.service.RemoteControlAccessibilityService.canTakeScreenshots()
+                                    when {
+                                        !com.example.service.ScreenMonitorService.hasActiveGrant && a11yCanShot &&
+                                            (ServiceStateBus.latestScreenFrame == null || a11yActive) ->
+                                            com.example.service.RemoteControlAccessibilityService.captureScreenshotJpegBlocking(
+                                                maxWidth = 720,
+                                                quality = 60,
+                                                maxBytes = 185_000
+                                            )?.also { webRtcHost.pushScreenJpegFrame(it) }
+                                        ServiceStateBus.latestScreenFrame == null &&
+                                            com.example.shizuku.ShizukuManager.status.value.isPrivilegedActive ->
+                                            com.example.shizuku.ShizukuManager.captureScreenshotJpeg(
+                                                maxWidth = 720,
+                                                quality = 62
+                                            )?.also {
+                                                ServiceStateBus.updateScreenFrame(it)
+                                                webRtcHost.pushScreenJpegFrame(it)
+                                            }
+                                        else -> null
+                                    }
+                                }
                             )
                         } finally {
                             RemoteSessionWatchdog.onMjpegClosed(context, "screen")
@@ -1858,6 +1922,7 @@ class LocalWebPortalServer(
 
                     method == "POST" && path == "/api/admin/stop-all" -> {
                         val st = ServiceStateBus.state.value
+                        com.example.service.RemoteControlAccessibilityService.setLiveScreenMode(false)
                         if (st.isCallRecording) CallRecorderService.stop(context)
                         if (st.isCameraStreaming) RemoteCameraService.stop(context)
                         if (st.isScreenMonitoring) ScreenMonitorService.stop(context)
@@ -2514,7 +2579,8 @@ class LocalWebPortalServer(
         output: OutputStream,
         isActiveCheck: () -> Boolean,
         frameProvider: () -> ByteArray?,
-        seqProvider: () -> Long
+        seqProvider: () -> Long,
+        frameRefresher: (() -> ByteArray?)? = null
     ) {
         val boundary = "frame"
         val headers = (
@@ -2528,11 +2594,21 @@ class LocalWebPortalServer(
         output.flush()
 
         var lastSeq = -1L
+        var lastRefreshAtMs = 0L
         while (isActiveCheck()) {
+            val now = System.currentTimeMillis()
             val seq = seqProvider()
-            val frame = frameProvider()
-            if (frame != null && seq != lastSeq) {
-                lastSeq = seq
+            var frame = frameProvider()
+            if (frameRefresher != null && now - lastRefreshAtMs >= 1050L && (frame == null || seq == lastSeq)) {
+                lastRefreshAtMs = now
+                val refreshed = runCatching { frameRefresher() }.getOrNull()
+                if (refreshed != null && refreshed.isNotEmpty()) {
+                    frame = refreshed
+                }
+            }
+            val currentSeq = seqProvider()
+            if (frame != null && frame.isNotEmpty() && currentSeq != lastSeq) {
+                lastSeq = currentSeq
                 val partHeader = (
                     "--$boundary\r\n" +
                         "Content-Type: image/jpeg\r\n" +
@@ -2543,7 +2619,7 @@ class LocalWebPortalServer(
                 output.write("\r\n".toByteArray(StandardCharsets.UTF_8))
                 output.flush()
             } else {
-                runBlocking { delay(40L) }
+                runBlocking { delay(80L) }
             }
         }
     }

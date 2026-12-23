@@ -92,6 +92,8 @@ fun ControllerAdminTab(
     onRemovePin: () -> Unit = {},
     onToggleBiometricLock: (Boolean) -> Unit = {},
     onToggleAutoLockBg: (Boolean) -> Unit = {},
+    inactivityLockMinutes: Int = 5,
+    onSetInactivityLockMinutes: (Int) -> Unit = {},
     onLockNow: () -> Unit = {}
 ) {
     val context = LocalContext.current
@@ -310,6 +312,26 @@ fun ControllerAdminTab(
                         onCheckedChange = onToggleAutoLockBg,
                         modifier = Modifier.testTag("ctrl_lock_autolock_switch")
                     )
+                }
+
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        text = if (useBengali) "নিষ্ক্রিয় থাকলে অটো-লক" else "Auto-lock after inactivity",
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        listOf(0 to "Off", 1 to "1m", 5 to "5m", 15 to "15m").forEach { (mins, lbl) ->
+                            androidx.compose.material3.FilterChip(
+                                selected = inactivityLockMinutes == mins,
+                                onClick = { onSetInactivityLockMinutes(mins) },
+                                label = { Text(lbl) },
+                                modifier = Modifier.testTag("ctrl_inactivity_lock_${mins}m")
+                            )
+                        }
+                    }
                 }
 
                 FlowRow(

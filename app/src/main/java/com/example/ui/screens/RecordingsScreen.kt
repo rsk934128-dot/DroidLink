@@ -60,7 +60,10 @@ import androidx.compose.material.icons.filled.Phone
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.SimCard
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.StarOutline
 import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.AlertDialog
@@ -151,7 +154,17 @@ fun RecordingsScreen(
     onAddTag: (Long, String) -> Unit = { _, _ -> },
     onRemoveTag: (Long, String) -> Unit = { _, _ -> },
     onSaveNotes: (Long, String) -> Unit = { _, _ -> },
-    onBack: (() -> Unit)? = null
+    onBack: (() -> Unit)? = null,
+    playingPositionMs: Long = 0L,
+    playingDurationMs: Long = 0L,
+    playbackSpeed: Float = 1.0f,
+    onChangePlaybackSpeed: (Float) -> Unit = {},
+    onSeekPlaybackFraction: (Float) -> Unit = {},
+    starredIds: Set<Long> = emptySet(),
+    onToggleStar: (Long) -> Unit = {},
+    retentionDays: Int = 0,
+    onSetRetentionDays: (Int) -> Unit = {},
+    portalBaseUrl: String? = null
 ) {
     if (onBack != null) {
         BackHandler(onBack = onBack)
@@ -165,6 +178,7 @@ fun RecordingsScreen(
     var filterHasGpsOnly by rememberSaveable { mutableStateOf(false) }
     var filterHasNotesOnly by rememberSaveable { mutableStateOf(false) }
     var filterHasTagsOnly by rememberSaveable { mutableStateOf(false) }
+    var filterStarredOnly by rememberSaveable { mutableStateOf(false) }
     var tagTargetRecording by remember { mutableStateOf<CallRecordingEntity?>(null) }
     var mapTargetRecording by remember { mutableStateOf<CallRecordingEntity?>(null) }
     var notesModalTargetRecording by remember { mutableStateOf<CallRecordingEntity?>(null) }
@@ -188,7 +202,9 @@ fun RecordingsScreen(
         activePhoneFilter,
         filterHasGpsOnly,
         filterHasNotesOnly,
-        filterHasTagsOnly
+        filterHasTagsOnly,
+        filterStarredOnly,
+        starredIds
     ) {
         RecordingFilterEngine.filterAndSort(
             recordings = recordings,
@@ -203,7 +219,8 @@ fun RecordingsScreen(
         ).filter { rec ->
             (!filterHasGpsOnly || (rec.gpsLat != null && rec.gpsLon != null)) &&
                 (!filterHasNotesOnly || rec.hasNotes()) &&
-                (!filterHasTagsOnly || rec.tagList().isNotEmpty())
+                (!filterHasTagsOnly || rec.tagList().isNotEmpty()) &&
+                (!filterStarredOnly || rec.id in starredIds)
         }
     }
 
@@ -239,7 +256,8 @@ fun RecordingsScreen(
         phoneSearchOnly ||
         filterHasGpsOnly ||
         filterHasNotesOnly ||
-        filterHasTagsOnly
+        filterHasTagsOnly ||
+        filterStarredOnly
 
     val resetAllFilters = {
         localSearchQuery = ""
@@ -256,6 +274,7 @@ fun RecordingsScreen(
         filterHasGpsOnly = false
         filterHasNotesOnly = false
         filterHasTagsOnly = false
+        filterStarredOnly = false
     }
 
     val context = LocalContext.current
@@ -559,6 +578,21 @@ fun RecordingsScreen(
                             .padding(horizontal = 16.dp),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
+                        FilterChip(
+                            selected = filterStarredOnly,
+                            onClick = { filterStarredOnly = !filterStarredOnly },
+                            label = {
+                                Text(if (useBengaliUi) "স্টার (${starredIds.size})" else "Starred (${starredIds.size})")
+                            },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = if (filterStarredOnly) Icons.Filled.Star else Icons.Filled.StarOutline,
+                                    contentDescription = "Starred recordings",
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            },
+                            modifier = Modifier.testTag("filter_starred")
+                        )
                         RecordingFilter.entries.forEach { filter ->
                             val label = when (filter) {
                                 RecordingFilter.ALL -> "All"
@@ -575,6 +609,14 @@ fun RecordingsScreen(
                             )
                         }
                     }
+
+                    Spacer(modifier = Modifier.height(8.dp))
+
+                    AutoDeleteRetentionCard(
+                        retentionDays = retentionDays,
+                        useBengali = useBengaliUi,
+                        onSelectRetentionDays = onSetRetentionDays
+                    )
 
                     Spacer(modifier = Modifier.height(6.dp))
 
@@ -992,6 +1034,20 @@ fun RecordingsScreen(
                             item = item,
                             strings = strings,
                             isPlaying = playingId == item.id,
+                            isStarred = item.id in starredIds,
+                            playingPositionMs = if (playingId == item.id) playingPositionMs else 0L,
+                            playingDurationMs = if (playingId == item.id) playingDurationMs else item.durationMs,
+                            playbackSpeed = playbackSpeed,
+                            onChangePlaybackSpeed = onChangePlaybackSpeed,
+                            onSeekPlaybackFraction = onSeekPlaybackFraction,
+                            onToggleStar = { onToggleStar(item.id) },
+                            onShare = {
+                                RecordingShareHelper.shareRecording(
+                                    context = context,
+                                    recording = item,
+                                    lanOrTailscaleBaseUrl = portalBaseUrl
+                                )
+                            },
                             onTogglePlay = { onTogglePlay(item) },
                             onUploadNow = { onUploadNow(item.id) },
                             onDelete = { onDelete(item) },
@@ -1098,6 +1154,14 @@ private fun RecordingItemCard(
     item: CallRecordingEntity,
     strings: LocalizedText,
     isPlaying: Boolean,
+    isStarred: Boolean,
+    playingPositionMs: Long,
+    playingDurationMs: Long,
+    playbackSpeed: Float,
+    onChangePlaybackSpeed: (Float) -> Unit,
+    onSeekPlaybackFraction: (Float) -> Unit,
+    onToggleStar: () -> Unit,
+    onShare: () -> Unit,
     onTogglePlay: () -> Unit,
     onUploadNow: () -> Unit,
     onDelete: () -> Unit,
@@ -1284,13 +1348,24 @@ private fun RecordingItemCard(
             onOpenModal = onOpenNotesModal
         )
 
+        AnimatedVisibility(visible = isPlaying) {
+            WaveformPlayerBar(
+                recordingId = item.id,
+                positionMs = playingPositionMs,
+                durationMs = playingDurationMs.coerceAtLeast(item.durationMs),
+                playbackSpeed = playbackSpeed,
+                onSeekFraction = onSeekPlaybackFraction,
+                onChangeSpeed = onChangePlaybackSpeed
+            )
+        }
+
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
             Row(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 FilledTonalIconButton(
@@ -1302,6 +1377,29 @@ private fun RecordingItemCard(
                     Icon(
                         imageVector = if (isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
                         contentDescription = if (isPlaying) "Pause" else "Play"
+                    )
+                }
+                IconButton(
+                    onClick = onToggleStar,
+                    modifier = Modifier
+                        .size(48.dp)
+                        .testTag("star_recording_${item.id}")
+                ) {
+                    Icon(
+                        imageVector = if (isStarred) Icons.Filled.Star else Icons.Filled.StarOutline,
+                        contentDescription = if (isStarred) "Unstar recording" else "Star recording",
+                        tint = if (isStarred) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                IconButton(
+                    onClick = onShare,
+                    modifier = Modifier
+                        .size(48.dp)
+                        .testTag("share_recording_${item.id}")
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Share,
+                        contentDescription = "Share recording"
                     )
                 }
                 if (!isSynced) {
@@ -1322,25 +1420,21 @@ private fun RecordingItemCard(
                         contentDescription = "Synced",
                         tint = MaterialTheme.colorScheme.primary,
                         modifier = Modifier
-                            .padding(12.dp)
-                            .size(24.dp)
+                            .padding(8.dp)
+                            .size(22.dp)
                     )
                 }
                 if (hasGps || item.localPhoneNumber.isNotBlank() || item.phoneNumber.isNotBlank()) {
-                    FilledTonalButton(
+                    IconButton(
                         onClick = onOpenMap,
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
                         modifier = Modifier
-                            .height(48.dp)
+                            .size(48.dp)
                             .testTag("view_recording_map_${item.id}")
                     ) {
                         Icon(
                             imageVector = Icons.Filled.Map,
-                            contentDescription = strings.recSavedMapBtn,
-                            modifier = Modifier.size(18.dp)
+                            contentDescription = strings.recSavedMapBtn
                         )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(strings.recSavedMapBtn, maxLines = 1)
                     }
                 }
             }

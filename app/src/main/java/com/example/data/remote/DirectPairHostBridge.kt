@@ -7,6 +7,7 @@ import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.net.ConnectivityManager
 import android.os.BatteryManager
 import android.os.Build
 import android.util.Base64
@@ -40,6 +41,9 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -83,6 +87,18 @@ class DirectPairHostBridge(
 
     @Volatile
     private var relayEcoMode: Boolean = false
+
+    @Volatile
+    private var streamQualityMode: String = "AUTO" // "AUTO" | "ECO" | "HD"
+
+    @Volatile
+    private var viewerExplicitlyPaused: Boolean = false
+
+    @Volatile
+    private var lastViewerActivityAtMs: Long = 0L
+
+    @Volatile
+    private var lastWifiAlertAtMs: Long = 0L
 
     @Volatile
     private var lastRelayedScreenSeq: Long = -1L
@@ -161,7 +177,113 @@ class DirectPairHostBridge(
             activeInstance?.triggerWake()
         }
 
+        fun emitSystemAlert(
+            category: String,
+            severity: String,
+            title: String,
+            message: String,
+            debounceKey: String = ""
+        ) {
+            activeInstance?.pushSystemAlertInternal(category, severity, title, message, debounceKey)
+        }
+
         fun lastPublishError(): String = activeInstance?.lastLinkPublishError.orEmpty()
+
+        private val _activeControllers = MutableStateFlow<List<String>>(emptyList())
+        val activeControllersFlow: StateFlow<List<String>> = _activeControllers.asStateFlow()
+
+        fun kickSingleController(pin: String, targetUid: String, onResult: (Boolean, String) -> Unit = { _, _ -> }) {
+            val inst = activeInstance ?: run {
+                onResult(false, "Host bridge is not running.")
+                return
+            }
+            inst.scope.launch {
+                val res = inst.pairRepo.removeSingleController(pin, targetUid)
+                if (res.isSuccess) {
+                    val updated = inst.activeControllerUids.filter { it != targetUid }
+                    inst.activeControllerUids = updated
+                    _activeControllers.value = updated
+                    HostAuditLogStore.record(
+                        context = inst.appCtx,
+                        senderUid = inst.activeUid.orEmpty(),
+                        senderEmail = "Host",
+                        commandType = "kick_viewer",
+                        outcome = "OK",
+                        detail = "Kicked viewer ${targetUid.take(8)}",
+                        isOwner = true
+                    )
+                    inst.triggerWake()
+                    onResult(true, "Viewer kicked.")
+                } else {
+                    onResult(false, res.exceptionOrNull()?.localizedMessage ?: "Failed to kick viewer.")
+                }
+            }
+        }
+
+        fun revokeAllControllers(pin: String, onResult: (Boolean, String) -> Unit = { _, _ -> }) {
+            val inst = activeInstance ?: run {
+                onResult(false, "Host bridge is not running.")
+                return
+            }
+            inst.scope.launch {
+                val res = inst.pairRepo.revokePairLinkControllers(pin, keepActive = true)
+                if (res.isSuccess) {
+                    inst.activeControllerUids = emptyList()
+                    _activeControllers.value = emptyList()
+                    HostAuditLogStore.record(
+                        context = inst.appCtx,
+                        senderUid = inst.activeUid.orEmpty(),
+                        senderEmail = "Host",
+                        commandType = "revoke_all_viewers",
+                        outcome = "OK",
+                        detail = "Revoked all paired controllers",
+                        isOwner = true
+                    )
+                    inst.triggerWake()
+                    onResult(true, "All paired controllers revoked.")
+                } else {
+                    onResult(false, res.exceptionOrNull()?.localizedMessage ?: "Failed to revoke controllers.")
+                }
+            }
+        }
+    }
+
+    private fun effectiveEcoMode(): Boolean {
+        return when (streamQualityMode) {
+            "ECO" -> true
+            "HD" -> false
+            else -> {
+                val cm = appCtx.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+                val metered = runCatching { cm?.isActiveNetworkMetered == true }.getOrDefault(false)
+                relayEcoMode || metered || DeviceTelemetryHelper.shouldThrottleForBattery(appCtx, false)
+            }
+        }
+    }
+
+    private fun pushSystemAlertInternal(
+        category: String,
+        severity: String,
+        title: String,
+        message: String,
+        debounceKey: String
+    ) {
+        val now = System.currentTimeMillis()
+        if (debounceKey == "wifi_off") {
+            if (now - lastWifiAlertAtMs < 30_000L) return
+            lastWifiAlertAtMs = now
+        }
+        scope.launch {
+            val deviceId = runCatching { repository.getSettings().deviceId }.getOrDefault("")
+            if (deviceId.isBlank() || pairRepo.currentUserId().isNullOrBlank()) return@launch
+            pairRepo.pushAlert(
+                deviceId = deviceId,
+                category = category,
+                severity = severity,
+                title = title,
+                message = message,
+                ts = now
+            )
+        }
     }
 
     fun triggerWake() {
@@ -284,6 +406,7 @@ class DirectPairHostBridge(
                     if (link != null) {
                         val changed = link.controllerUids != activeControllerUids
                         activeControllerUids = link.controllerUids
+                        _activeControllers.value = link.controllerUids
                         if (changed) {
                             val settings = repository.getSettings()
                             pushTelemetrySnapshot(settings.deviceId, settings.deviceName, settings.vercelRelayUrl)
@@ -319,11 +442,69 @@ class DirectPairHostBridge(
         }
     }
 
+    private fun permissionBlockedReason(
+        cmdTypeLower: String,
+        isOwner: Boolean,
+        settings: com.example.data.prefs.AppSettings
+    ): String? {
+        if (isOwner) return null
+        return when {
+            !settings.allowPairedScreen && cmdTypeLower in setOf(
+                "screen_start", "screen_stop", "capture_screen", "tap", "swipe", "home", "back", "recents", "wake"
+            ) -> "Blocked by Host: Screen & touch permission is disabled for paired devices."
+            !settings.allowPairedCamera && cmdTypeLower in setOf(
+                "camera_start", "camera_stop", "camera_switch", "camera_torch", "capture_camera"
+            ) -> "Blocked by Host: Camera permission is disabled for paired devices."
+            !settings.allowPairedMic && cmdTypeLower in setOf(
+                "mic_start", "mic_stop", "recordings_list"
+            ) -> "Blocked by Host: Microphone/audio permission is disabled for paired devices."
+            !settings.allowPairedFiles && cmdTypeLower.startsWith("files_") ->
+                "Blocked by Host: File access permission is disabled for paired devices."
+            !settings.allowPairedAdmin && cmdTypeLower in setOf(
+                "admin_lock", "lock", "admin_stop_all", "admin_run_cmd", "siren_on", "siren_off", "emi_lock", "emi_unlock", "clear_alerts"
+            ) -> "Blocked by Host: Admin permission is disabled for paired devices."
+            else -> null
+        }
+    }
+
     private suspend fun executeAndAck(hostUid: String, cmd: DirectCommandRecord) {
+        val cmdTypeLower = cmd.type.trim().lowercase()
+        val isOwner = cmd.senderUid.isBlank() || cmd.senderUid == hostUid
+        val settings = repository.getSettings()
+        val blockedMsg = permissionBlockedReason(cmdTypeLower, isOwner, settings)
+        if (blockedMsg != null) {
+            HostAuditLogStore.record(
+                context = appCtx,
+                senderUid = cmd.senderUid,
+                senderEmail = cmd.senderEmail,
+                commandType = cmd.type.trim(),
+                outcome = "BLOCKED",
+                detail = blockedMsg,
+                isOwner = false
+            )
+            ServiceStateBus.setLastWebEvent("Blocked '${cmd.type}' (paired perm)")
+            pairRepo.completeCommand(hostUid, cmd.id, false, blockedMsg)
+            return
+        }
+        lastViewerActivityAtMs = System.currentTimeMillis()
+        if (cmdTypeLower != "viewer_pause") {
+            viewerExplicitlyPaused = false
+        }
         val (ok, output) = runCatching {
             dispatchDirectCommand(cmd.type.trim(), cmd.commandText.orEmpty().trim())
         }.getOrElse { err ->
             false to (err.localizedMessage ?: "Command failed")
+        }
+        if (cmdTypeLower !in setOf("viewer_pause", "viewer_resume")) {
+            HostAuditLogStore.record(
+                context = appCtx,
+                senderUid = cmd.senderUid,
+                senderEmail = cmd.senderEmail,
+                commandType = cmd.type.trim(),
+                outcome = if (ok) "OK" else "ERROR",
+                detail = output,
+                isOwner = isOwner
+            )
         }
         ServiceStateBus.setLastWebEvent("Direct '${cmd.type}': ${if (ok) "OK" else "ERR"}")
         pairRepo.completeCommand(hostUid, cmd.id, ok, output)
@@ -469,10 +650,45 @@ class DirectPairHostBridge(
                 else false to "No live camera frame yet. Start Camera first."
             }
             "stream_quality" -> {
-                relayEcoMode = commandText.equals("eco", ignoreCase = true)
+                when (commandText.trim().lowercase()) {
+                    "eco" -> {
+                        streamQualityMode = "ECO"
+                        relayEcoMode = true
+                    }
+                    "hd" -> {
+                        streamQualityMode = "HD"
+                        relayEcoMode = false
+                    }
+                    else -> {
+                        streamQualityMode = "AUTO"
+                        relayEcoMode = false
+                    }
+                }
                 lastRelayedScreenSeq = -1L
                 lastRelayedCameraSeq = -1L
-                true to "Stream quality set to ${if (relayEcoMode) "ECO" else "HD"}."
+                triggerWake()
+                true to "Stream quality set to $streamQualityMode."
+            }
+            "viewer_pause" -> {
+                viewerExplicitlyPaused = true
+                true to "Cloud live relay paused to save CPU & quota."
+            }
+            "viewer_resume" -> {
+                viewerExplicitlyPaused = false
+                lastViewerActivityAtMs = System.currentTimeMillis()
+                lastRelayedScreenSeq = -1L
+                lastRelayedCameraSeq = -1L
+                triggerWake()
+                true to "Cloud live relay resumed."
+            }
+            "refresh_endpoint" -> {
+                WebPortalService.refreshPortalEndpoint(appCtx)
+                val diag = DeviceTelemetryHelper.inspectNetworkDiagnostics()
+                val s = repository.getSettings()
+                pushTelemetrySnapshot(s.deviceId, s.deviceName, s.vercelRelayUrl)
+                triggerWake()
+                val tsPart = diag.tailscaleIp?.let { " | Tailscale: $it" }.orEmpty()
+                true to "LAN: ${diag.lanIp ?: ServiceStateBus.state.value.localIpAddress}$tsPart"
             }
             "tap" -> {
                 val parts = commandText.split(",").mapNotNull { it.trim().toFloatOrNull() }
@@ -608,6 +824,9 @@ class DirectPairHostBridge(
     private suspend fun pushTelemetrySnapshot(deviceId: String, deviceName: String, vercelUrl: String) {
         if (deviceId.isBlank()) return
         val st = ServiceStateBus.state.value
+        val netDiag = DeviceTelemetryHelper.inspectNetworkDiagnostics()
+        val bestLocalIp = netDiag.lanIp?.takeIf { it.isNotBlank() && it != "0.0.0.0" } ?: st.localIpAddress
+        val tailscaleIp = netDiag.tailscaleIp.orEmpty()
         val batPct = readBatteryPercent()
         val a11yReady = RemoteControlAccessibilityService.isServiceBound()
         val shizukuActive = runCatching { ShizukuManager.status.value.isPrivilegedActive }.getOrDefault(false)
@@ -622,7 +841,8 @@ class DirectPairHostBridge(
                 accessibilityReady = a11yReady,
                 vercelUrl = vercelUrl,
                 controllerUids = activeControllerUids,
-                localIp = st.localIpAddress,
+                localIp = bestLocalIp,
+                tailscaleIp = tailscaleIp,
                 lastEvent = st.lastWebEvent.orEmpty(),
                 sirenActive = st.sirenActive,
                 cameraStreaming = st.isCameraStreaming,
@@ -685,7 +905,12 @@ class DirectPairHostBridge(
                         screenActiveSinceMs = if (st.isScreenMonitoring) now else 0L
                         triggerWake()
                     }
-                    val minInterval = if (relayEcoMode) 3200L else 1250L
+                    val ecoNow = effectiveEcoMode()
+                    val minInterval = if (ecoNow) 3200L else 1250L
+                    if (viewerExplicitlyPaused && !forceScreenSnapshotOnce && !forceCameraSnapshotOnce) {
+                        delay(1500L)
+                        continue
+                    }
 
                     // --- Screen live relay ---
                     if (st.isScreenMonitoring || RemoteControlAccessibilityService.isA11yLiveScreenActive || forceScreenSnapshotOnce) {
@@ -697,9 +922,9 @@ class DirectPairHostBridge(
                             (forceScreenSnapshotOnce || now - lastScreenPushAt >= minInterval)
                         ) {
                             RemoteControlAccessibilityService.captureScreenshotJpegSuspend(
-                                maxWidth = if (forceScreenSnapshotOnce) 720 else if (relayEcoMode) 420 else 580,
-                                quality = if (forceScreenSnapshotOnce) 68 else if (relayEcoMode) 44 else 56,
-                                maxBytes = if (forceScreenSnapshotOnce) 195_000 else if (relayEcoMode) 95_000 else 155_000,
+                                maxWidth = if (forceScreenSnapshotOnce) 720 else if (ecoNow) 420 else 580,
+                                quality = if (forceScreenSnapshotOnce) 68 else if (ecoNow) 44 else 56,
+                                maxBytes = if (forceScreenSnapshotOnce) 195_000 else if (ecoNow) 95_000 else 155_000,
                                 minIntervalMs = 1050L,
                                 publishToBus = true
                             )
@@ -796,7 +1021,18 @@ class DirectPairHostBridge(
                         triggerWake()
                     }
                 }
-                delay(if (relayEcoMode) 850L else 400L)
+                val stNow = ServiceStateBus.state.value
+                val anyMedia = stNow.isScreenMonitoring ||
+                    stNow.isCameraStreaming ||
+                    stNow.isMicExchangeActive ||
+                    RemoteControlAccessibilityService.isA11yLiveScreenActive
+                delay(
+                    when {
+                        !anyMedia -> 1200L
+                        effectiveEcoMode() -> 850L
+                        else -> 400L
+                    }
+                )
             }
         }
     }
@@ -805,15 +1041,16 @@ class DirectPairHostBridge(
         if (deviceId.isBlank()) return false
         val rawSeq = ServiceStateBus.screenFrameSeq.get()
         val liveBytes = ServiceStateBus.latestScreenFrame
+        val ecoNow = effectiveEcoMode()
         val (source, bytes) = if (liveBytes != null && liveBytes.isNotEmpty()) {
             val src = if (RemoteControlAccessibilityService.isA11yLiveScreenActive && !ScreenMonitorService.hasActiveGrant) "accessibility" else "screen_share"
             src to liveBytes
         } else {
             val a11yJpeg = if (RemoteControlAccessibilityService.canTakeScreenshots()) {
                 RemoteControlAccessibilityService.captureScreenshotJpegSuspend(
-                    maxWidth = if (highClarity) 720 else if (relayEcoMode) 420 else 580,
-                    quality = if (highClarity) 68 else if (relayEcoMode) 44 else 56,
-                    maxBytes = if (highClarity) 195_000 else if (relayEcoMode) 95_000 else 155_000,
+                    maxWidth = if (highClarity) 720 else if (ecoNow) 420 else 580,
+                    quality = if (highClarity) 68 else if (ecoNow) 44 else 56,
+                    maxBytes = if (highClarity) 195_000 else if (ecoNow) 95_000 else 155_000,
                     minIntervalMs = 1050L,
                     publishToBus = true
                 )
@@ -822,8 +1059,8 @@ class DirectPairHostBridge(
                 "accessibility" to a11yJpeg
             } else {
                 val shizukuJpeg = ShizukuManager.captureScreenshotJpeg(
-                    maxWidth = if (highClarity) 720 else if (relayEcoMode) 420 else 580,
-                    quality = if (highClarity) 68 else if (relayEcoMode) 44 else 56,
+                    maxWidth = if (highClarity) 720 else if (ecoNow) 420 else 580,
+                    quality = if (highClarity) 68 else if (ecoNow) 44 else 56,
                     maxBytes = if (highClarity) 195_000 else 145_000
                 )
                 if (shizukuJpeg != null && shizukuJpeg.isNotEmpty()) {
@@ -833,9 +1070,9 @@ class DirectPairHostBridge(
                 }
             }
         }
-        val maxW = if (highClarity) 720 else if (relayEcoMode) 420 else 580
-        val quality = if (highClarity) 68 else if (relayEcoMode) 44 else 56
-        val maxBytes = if (highClarity) 195_000 else if (relayEcoMode) 95_000 else 155_000
+        val maxW = if (highClarity) 720 else if (ecoNow) 420 else 580
+        val quality = if (highClarity) 68 else if (ecoNow) 44 else 56
+        val maxBytes = if (highClarity) 195_000 else if (ecoNow) 95_000 else 155_000
         val encoded = encodeRelayJpeg(bytes, maxW, quality, maxBytes) ?: return false
         val seqToStore = if (source == "shizuku" || source == "accessibility") System.currentTimeMillis() else rawSeq
         val res = pairRepo.pushLiveFrame(
@@ -865,9 +1102,10 @@ class DirectPairHostBridge(
         val rawSeq = ServiceStateBus.cameraFrameSeq.get()
         val liveBytes = ServiceStateBus.latestCameraFrame ?: return false
         if (liveBytes.isEmpty()) return false
-        val maxW = if (highClarity) 720 else if (relayEcoMode) 400 else 560
-        val quality = if (highClarity) 68 else if (relayEcoMode) 44 else 56
-        val maxBytes = if (highClarity) 195_000 else if (relayEcoMode) 90_000 else 150_000
+        val ecoNow = effectiveEcoMode()
+        val maxW = if (highClarity) 720 else if (ecoNow) 400 else 560
+        val quality = if (highClarity) 68 else if (ecoNow) 44 else 56
+        val maxBytes = if (highClarity) 195_000 else if (ecoNow) 90_000 else 150_000
         val encoded = encodeRelayJpeg(liveBytes, maxW, quality, maxBytes) ?: return false
         val lens = if (ServiceStateBus.state.value.cameraLensFacing == CameraSelector.LENS_FACING_FRONT) "front" else "back"
         val res = pairRepo.pushLiveFrame(

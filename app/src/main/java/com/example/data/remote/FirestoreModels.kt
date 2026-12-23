@@ -77,6 +77,7 @@ data class CloudDeviceRecord(
     val vercelUrl: String? = null,
     val controllerUids: List<String> = emptyList(),
     val localIp: String? = null,
+    val tailscaleIp: String? = null,
     val lastEvent: String? = null,
     val sirenActive: Boolean = false,
     val cameraStreaming: Boolean = false,

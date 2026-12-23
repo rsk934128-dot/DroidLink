@@ -214,6 +214,86 @@ object DeviceTelemetryHelper {
         }.getOrDefault("127.0.0.1")
     }
 
+    data class NetworkDiagnosticsSnapshot(
+        val lanIp: String? = null,
+        val lanInterface: String? = null,
+        val tailscaleIp: String? = null,
+        val tailscaleInterface: String? = null,
+        val hasActiveVpn: Boolean = false
+    )
+
+    private fun isTailscaleCgnatIpv4(ip: String): Boolean {
+        val parts = ip.split(".")
+        if (parts.size != 4) return false
+        val oct0 = parts[0].toIntOrNull() ?: return false
+        val oct1 = parts[1].toIntOrNull() ?: return false
+        return oct0 == 100 && oct1 in 64..127
+    }
+
+    fun inspectNetworkDiagnostics(): NetworkDiagnosticsSnapshot {
+        return runCatching {
+            var bestLanIp: String? = null
+            var bestLanIf: String? = null
+            var bestLanScore = Int.MIN_VALUE
+            var tailscaleIp: String? = null
+            var tailscaleIf: String? = null
+            var hasActiveVpn = false
+
+            val interfaces = NetworkInterface.getNetworkInterfaces()
+            while (interfaces != null && interfaces.hasMoreElements()) {
+                val intf = interfaces.nextElement()
+                if (!intf.isUp || intf.isLoopback) continue
+                val ifName = intf.name.orEmpty().lowercase()
+                val isVpnIf = ifName.startsWith("tun") ||
+                    ifName.startsWith("wg") ||
+                    ifName.startsWith("ppp") ||
+                    ifName.contains("tailscale")
+                val addrs = intf.inetAddresses
+                while (addrs.hasMoreElements()) {
+                    val addr = addrs.nextElement()
+                    if (addr.isLoopbackAddress || addr !is Inet4Address) continue
+                    val ip = addr.hostAddress ?: continue
+                    if (isVpnIf) hasActiveVpn = true
+
+                    if (isTailscaleCgnatIpv4(ip) || (ifName.contains("tailscale") && ip != "0.0.0.0")) {
+                        if (tailscaleIp == null || ifName.contains("tailscale")) {
+                            tailscaleIp = ip
+                            tailscaleIf = intf.name
+                        }
+                        hasActiveVpn = true
+                        continue
+                    }
+
+                    if (ifName.startsWith("rmnet") || ifName.startsWith("ccmni") || ifName.startsWith("pdp") || isVpnIf) {
+                        continue
+                    }
+
+                    var score = 0
+                    if (ifName.startsWith("wlan") || ifName.startsWith("ap") || ifName.startsWith("swlan")) {
+                        score += 100
+                    } else if (ifName.startsWith("eth")) {
+                        score += 80
+                    }
+                    if (ip.startsWith("192.168.")) score += 50
+                    else if (addr.isSiteLocalAddress) score += 20
+                    if (score > bestLanScore) {
+                        bestLanScore = score
+                        bestLanIp = ip
+                        bestLanIf = intf.name
+                    }
+                }
+            }
+
+            NetworkDiagnosticsSnapshot(
+                lanIp = bestLanIp,
+                lanInterface = bestLanIf,
+                tailscaleIp = tailscaleIp,
+                tailscaleInterface = tailscaleIf,
+                hasActiveVpn = hasActiveVpn
+            )
+        }.getOrDefault(NetworkDiagnosticsSnapshot())
+    }
+
     @SuppressLint("MissingPermission")
     fun readSimCards(context: Context): List<SimCardInfo> {
         return runCatching {

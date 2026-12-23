@@ -229,6 +229,21 @@ class DroidLinkRepository(
         forceRelay: Boolean
     ) = prefs.saveTurnConfig(urls, username, credential, forceRelay)
 
+    suspend fun setPairedPermission(feature: String, allowed: Boolean) =
+        prefs.setPairedPermission(feature, allowed)
+
+    suspend fun setControllerInactivityLockMinutes(minutes: Int) =
+        prefs.setControllerInactivityLockMinutes(minutes)
+
+    suspend fun setRecordingAutoDeleteDays(days: Int) =
+        prefs.setRecordingAutoDeleteDays(days)
+
+    suspend fun toggleStarredRecording(recordingId: Long): Set<Long> =
+        prefs.toggleStarredRecording(recordingId)
+
+    suspend fun setCustomQuickActions(actionCsv: String) =
+        prefs.setCustomQuickActions(actionCsv)
+
     fun recordingsDir(): File {
         return File(context.filesDir, "call_recordings").apply {
             mkdirs()

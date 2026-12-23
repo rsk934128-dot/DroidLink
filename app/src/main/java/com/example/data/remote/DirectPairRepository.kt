@@ -169,6 +169,42 @@ class DirectPairRepository(
         }
     }
 
+    suspend fun removeSingleController(
+        pin: String,
+        targetUid: String
+    ): Result<Unit> {
+        val cleanPin = normalizePin(pin)
+        if (!isValidPin(cleanPin) || targetUid.isBlank()) {
+            return Result.failure(IllegalArgumentException("Invalid PIN or controller ID"))
+        }
+        val pinHash = hashPairingPin(cleanPin)
+        val docPath = "pairLinks/$pinHash"
+        return try {
+            val uid = requireUserId()
+            val ref = db.collection("pairLinks").document(pinHash)
+            val snap = ref.get().await()
+            if (!snap.exists()) return Result.success(Unit)
+            if (snap.getString("ownerUid") != uid) {
+                return Result.failure(IllegalStateException("Not owner of this Pairing PIN."))
+            }
+            @Suppress("UNCHECKED_CAST")
+            val current = (snap.get("controllerUids") as? List<String>).orEmpty()
+            val updated = current.filter { it != targetUid }
+            ref.update(
+                mapOf(
+                    "controllerUids" to updated,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, docPath)
+            Result.failure(e)
+        }
+    }
+
     suspend fun deactivatePairLinkByHash(pinHash: String): Result<Unit> {
         if (pinHash.length != 64) return Result.success(Unit)
         val docPath = "pairLinks/$pinHash"
@@ -226,6 +262,7 @@ class DirectPairRepository(
             val cleanOs = t.androidVersion.trim().ifBlank { "Android" }.take(40)
             val cleanVercel = t.vercelUrl.trim().take(300)
             val cleanIp = t.localIp.trim().take(64)
+            val cleanTailscaleIp = t.tailscaleIp.trim().take(64)
             val cleanEvent = t.lastEvent.trim().take(200)
             val safeControllers = t.controllerUids.distinct().filter { it.isNotBlank() && it != uid }.take(20)
             val clampedBattery = t.batteryPercent.coerceIn(0, 100).toLong()
@@ -243,6 +280,7 @@ class DirectPairRepository(
                 if (cleanVercel.isNotBlank()) put("vercelUrl", cleanVercel)
                 put("controllerUids", safeControllers)
                 if (cleanIp.isNotBlank()) put("localIp", cleanIp)
+                if (cleanTailscaleIp.isNotBlank()) put("tailscaleIp", cleanTailscaleIp)
                 if (cleanEvent.isNotBlank()) put("lastEvent", cleanEvent)
                 put("sirenActive", t.sirenActive)
                 put("cameraStreaming", t.cameraStreaming)

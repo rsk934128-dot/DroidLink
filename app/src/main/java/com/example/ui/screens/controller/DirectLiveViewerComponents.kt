@@ -142,6 +142,12 @@ internal fun DirectLiveViewportCard(
     onTapNormalized: ((Float, Float) -> Unit)? = null,
     onSwipeNormalized: ((Float, Float, Float, Float) -> Unit)? = null,
     lanConnected: Boolean = false,
+    streamMode: String = if (ecoQuality) "ECO" else "AUTO",
+    connectionTransport: String = if (lanConnected) "LAN" else "CLOUD",
+    connectionLatencyMs: Long? = null,
+    isReconnecting: Boolean = false,
+    onSetStreamMode: ((String) -> Unit)? = null,
+    onReconnect: (() -> Unit)? = null,
     statusHint: String? = null,
     onRetryStream: (() -> Unit)? = null
 ) {
@@ -245,26 +251,54 @@ internal fun DirectLiveViewportCard(
                         color = MaterialTheme.colorScheme.surfaceVariant
                     ) {
                         Text(
-                            text = if (ecoQuality) "ECO" else "HD",
+                            text = streamMode,
                             style = MaterialTheme.typography.labelSmall,
                             fontWeight = FontWeight.SemiBold,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
                         )
                     }
+                    val transportLabel = when (connectionTransport) {
+                        "TAILSCALE" -> "TAILSCALE"
+                        "LAN" -> "LAN FAST"
+                        else -> if (lanConnected) "LAN FAST" else "CLOUD"
+                    }
+                    val isDirectTransport = connectionTransport == "TAILSCALE" || connectionTransport == "LAN" || lanConnected
                     Surface(
                         shape = RoundedCornerShape(8.dp),
-                        color = if (lanConnected) MaterialTheme.colorScheme.primaryContainer
+                        color = if (isDirectTransport) MaterialTheme.colorScheme.primaryContainer
                         else MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f)
                     ) {
                         Text(
-                            text = if (lanConnected) "LAN FAST" else "CLOUD",
+                            text = transportLabel,
                             style = MaterialTheme.typography.labelSmall,
                             fontWeight = FontWeight.Bold,
-                            color = if (lanConnected) MaterialTheme.colorScheme.onPrimaryContainer
+                            color = if (isDirectTransport) MaterialTheme.colorScheme.onPrimaryContainer
                             else MaterialTheme.colorScheme.onSecondaryContainer,
                             modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
                         )
+                    }
+                    if (connectionLatencyMs != null && connectionLatencyMs > 0L) {
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = when {
+                                connectionLatencyMs <= 120L -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.75f)
+                                connectionLatencyMs <= 350L -> MaterialTheme.colorScheme.tertiaryContainer
+                                else -> MaterialTheme.colorScheme.errorContainer
+                            }
+                        ) {
+                            Text(
+                                text = "${connectionLatencyMs}ms",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = when {
+                                    connectionLatencyMs <= 120L -> MaterialTheme.colorScheme.onPrimaryContainer
+                                    connectionLatencyMs <= 350L -> MaterialTheme.colorScheme.onTertiaryContainer
+                                    else -> MaterialTheme.colorScheme.onErrorContainer
+                                },
+                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+                            )
+                        }
                     }
                 }
                 val metaParts = buildList {
@@ -282,6 +316,72 @@ internal fun DirectLiveViewportCard(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
+                }
+            }
+
+            if (onSetStreamMode != null || onReconnect != null) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (onSetStreamMode != null) {
+                        Row(
+                            modifier = Modifier.weight(1f),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            listOf("AUTO", "ECO", "HD").forEach { mode ->
+                                val selected = streamMode.equals(mode, ignoreCase = true)
+                                Surface(
+                                    onClick = { onSetStreamMode(mode) },
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = if (selected) MaterialTheme.colorScheme.primary
+                                    else MaterialTheme.colorScheme.surfaceVariant,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(48.dp)
+                                        .testTag(
+                                            (if (isScreen) "direct_screen_mode_" else "direct_camera_mode_") + mode.lowercase()
+                                        )
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Text(
+                                            text = mode,
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.Bold,
+                                            color = if (selected) MaterialTheme.colorScheme.onPrimary
+                                            else MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if (onReconnect != null) {
+                        FilledTonalButton(
+                            onClick = onReconnect,
+                            enabled = !isReconnecting,
+                            modifier = Modifier
+                                .height(48.dp)
+                                .testTag(if (isScreen) "direct_screen_reconnect_btn" else "direct_camera_reconnect_btn")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Refresh,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = when {
+                                    isReconnecting -> if (useBengali) "সংযোগ..." else "Sync..."
+                                    else -> if (useBengali) "রিকানেক্ট" else "Heal"
+                                },
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1
+                            )
+                        }
+                    }
                 }
             }
 

@@ -8,6 +8,10 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.net.NetworkRequest
 import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
@@ -308,6 +312,10 @@ class WebPortalService : Service(), LifecycleOwner {
     private var inlineCamera: InlineCameraController? = null
     private var inlineMic: InlineMicController? = null
     private var inlineRecorder: InlineCallRecorderController? = null
+    private var connectivityManager: ConnectivityManager? = null
+    private var networkCallback: ConnectivityManager.NetworkCallback? = null
+    @Volatile
+    private var wasWifiActive: Boolean = false
     @Volatile
     private var activePortalPort: Int = 8080
 
@@ -322,6 +330,75 @@ class WebPortalService : Service(), LifecycleOwner {
             inlineMic = InlineMicController(app)
             inlineRecorder = InlineCallRecorderController(app)
         }
+        registerNetworkWatchCallback()
+    }
+
+    private fun isWifiCurrentlyActive(cm: ConnectivityManager?): Boolean {
+        if (cm == null) return false
+        return runCatching {
+            val activeNet = cm.activeNetwork ?: return@runCatching false
+            val caps = cm.getNetworkCapabilities(activeNet) ?: return@runCatching false
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
+        }.getOrDefault(false)
+    }
+
+    private fun handleNetworkTopologyChanged(checkWifiDrop: Boolean) {
+        val cm = connectivityManager
+        val wifiNow = isWifiCurrentlyActive(cm)
+        if (checkWifiDrop && wasWifiActive && !wifiNow) {
+            DirectPairHostBridge.emitSystemAlert(
+                category = "system",
+                severity = "warning",
+                title = "Wi-Fi Disconnected",
+                message = "Host switched off Wi-Fi. Routing via Tailscale / mobile data if available.",
+                debounceKey = "wifi_off"
+            )
+            ServiceStateBus.setLastWebEvent("Wi-Fi switched off — checking Tailscale / mobile fallback")
+        }
+        wasWifiActive = wifiNow
+        if (isServiceActive && ServiceStateBus.state.value.isPortalRunning) {
+            val newIp = DeviceTelemetryHelper.getLocalIpAddress()
+            val newUrl = "http://$newIp:$activePortalPort"
+            ServiceStateBus.updatePortalState(true, newUrl, newIp)
+            NotificationHelper.refreshActivePortalNotification(this)
+        }
+        DirectPairHostBridge.wakeNow()
+        VercelRelayClient.wakeActiveRelay()
+    }
+
+    private fun registerNetworkWatchCallback() {
+        if (networkCallback != null) return
+        val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return
+        connectivityManager = cm
+        wasWifiActive = isWifiCurrentlyActive(cm)
+        val callback = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) {
+                handleNetworkTopologyChanged(checkWifiDrop = false)
+            }
+
+            override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) {
+                handleNetworkTopologyChanged(checkWifiDrop = true)
+            }
+
+            override fun onLost(network: Network) {
+                handleNetworkTopologyChanged(checkWifiDrop = true)
+            }
+        }
+        networkCallback = callback
+        runCatching {
+            val req = NetworkRequest.Builder()
+                .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                .build()
+            cm.registerNetworkCallback(req, callback)
+        }.onFailure {
+            networkCallback = null
+        }
+    }
+
+    private fun unregisterNetworkWatchCallback() {
+        val cb = networkCallback ?: return
+        networkCallback = null
+        runCatching { connectivityManager?.unregisterNetworkCallback(cb) }
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -339,6 +416,7 @@ class WebPortalService : Service(), LifecycleOwner {
                 SimChangeMonitor.onUrgentSync = null
                 AntiTheftSirenManager.onUrgentSync = null
                 SimChangeMonitor.unregisterSystemCallbacks(this)
+                unregisterNetworkWatchCallback()
                 AntiTheftSirenManager.stopSiren(this, "Service stopped")
                 inlineCamera?.stop(shutdownExecutor = true)
                 inlineMic?.stop()
@@ -771,6 +849,7 @@ class WebPortalService : Service(), LifecycleOwner {
         SimChangeMonitor.onUrgentSync = null
         AntiTheftSirenManager.onUrgentSync = null
         SimChangeMonitor.unregisterSystemCallbacks(this)
+        unregisterNetworkWatchCallback()
         AntiTheftSirenManager.stopSiren(this, "Service destroyed")
         inlineCamera?.stop(shutdownExecutor = true)
         inlineMic?.stop()
