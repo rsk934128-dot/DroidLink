@@ -612,4 +612,88 @@ test("Mic live channel and alerts subcollection enforce owner write and paired c
   );
 });
 
+test("Owner can back up call recording audio chunks privately; other users cannot read or write them", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+  const now = new Date(Date.now() - 1000);
+
+  const recRef = aliceDb.collection("users").doc(ALICE_UID).collection("recordings").doc("rec_audio_1");
+  await assertSucceeds(
+    recRef.set({
+      userId: ALICE_UID,
+      deviceId: DEVICE_ID,
+      deviceName: "Primary Phone",
+      title: "Phone Call (10:15 AM)",
+      callMode: "OFFLINE_GSM",
+      durationMs: 12000,
+      fileSizeBytes: 64000,
+      syncStatus: "PENDING",
+      hasCloudAudio: false,
+      audioChunkCount: 0,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  const chunkRef = recRef.collection("audioChunks").doc("0");
+  await assertSucceeds(
+    chunkRef.set({
+      userId: ALICE_UID,
+      index: 0,
+      totalChunks: 1,
+      dataBase64: "AAAAGGZ0eXBNNEEg",
+      updatedAt: now,
+    })
+  );
+
+  await assertSucceeds(
+    recRef.update({
+      hasCloudAudio: true,
+      audioChunkCount: 1,
+      syncStatus: "SYNCED",
+      updatedAt: now,
+    })
+  );
+
+  await assertSucceeds(chunkRef.get());
+  await assertSucceeds(recRef.collection("audioChunks").get());
+
+  // Cross-user and unauthenticated access must fail
+  await assertFails(
+    bobDb.collection("users").doc(ALICE_UID).collection("recordings").doc("rec_audio_1").collection("audioChunks").doc("0").get()
+  );
+  await assertFails(
+    bobDb.collection("users").doc(ALICE_UID).collection("recordings").doc("rec_audio_1").collection("audioChunks").get()
+  );
+  await assertFails(
+    bobDb.collection("users").doc(ALICE_UID).collection("recordings").doc("rec_audio_1").collection("audioChunks").doc("1").set({
+      userId: BOB_UID,
+      index: 1,
+      totalChunks: 2,
+      dataBase64: "AAAA",
+      updatedAt: now,
+    })
+  );
+  await assertFails(
+    unauthDb.collection("users").doc(ALICE_UID).collection("recordings").doc("rec_audio_1").collection("audioChunks").get()
+  );
+
+  // Oversized/invalid chunk index rejected
+  await assertFails(
+    recRef.collection("audioChunks").doc("101").set({
+      userId: ALICE_UID,
+      index: 101,
+      totalChunks: 102,
+      dataBase64: "AAAA",
+      updatedAt: now,
+    })
+  );
+
+  // Owner can clean up chunk and recording
+  await assertSucceeds(chunkRef.delete());
+  await assertSucceeds(recRef.delete());
+});
+
+
 

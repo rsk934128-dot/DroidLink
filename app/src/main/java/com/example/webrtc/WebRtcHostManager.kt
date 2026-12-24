@@ -1224,14 +1224,16 @@ class WebRtcHostManager(private val context: Context) {
     }
 
     fun closeChannel(channel: String) {
-        val session = sessionsByChannel.remove(channel) ?: return
-        session.closedExplicitlyByServer = true
-        session.disconnectJob?.cancel()
-        session.disconnectJob = null
-        sessionsById.remove(session.sessionId)
-        runCatching { session.dataChannel?.close() }
-        runCatching { session.peerConnection.close() }
-        runCatching { session.peerConnection.dispose() }
+        val session = sessionsByChannel.remove(channel)
+        if (session != null) {
+            session.closedExplicitlyByServer = true
+            session.disconnectJob?.cancel()
+            session.disconnectJob = null
+            sessionsById.remove(session.sessionId)
+            runCatching { session.dataChannel?.close() }
+            runCatching { session.peerConnection.close() }
+            runCatching { session.peerConnection.dispose() }
+        }
         if (channel == "camera" || channel == "mic") {
             val stillNeedsMic = sessionsByChannel.containsKey("camera") || sessionsByChannel.containsKey("mic")
             if (!stillNeedsMic) {
@@ -1244,6 +1246,7 @@ class WebRtcHostManager(private val context: Context) {
                 }
             }
         }
+        if (session == null) return
         ServiceStateBus.updateWebRtcChannelState(channel, false)
         if (!hasAnyConnectedSession() && !hasConnectingSession()) {
             ServiceStateBus.updateWebRtcDiagnostics(icePath = "Standby")

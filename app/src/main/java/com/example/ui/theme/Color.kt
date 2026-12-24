@@ -2,27 +2,27 @@ package com.example.ui.theme
 
 import androidx.compose.ui.graphics.Color
 
-val DeepCanvas = Color(0xFF0B101B)
-val ElevatedSurface = Color(0xFF131B2E)
-val CardSurface = Color(0xFF1B263B)
-val BorderSlate = Color(0xFF283752)
+val DeepCanvas = Color(0xFF070B14)
+val ElevatedSurface = Color(0xFF0F1729)
+val CardSurface = Color(0xFF172238)
+val BorderSlate = Color(0xFF334766)
 
-val EmeraldPrimary = Color(0xFF00E5A3)
-val EmeraldOnPrimary = Color(0xFF032E22)
-val EmeraldContainer = Color(0xFF093A2E)
+val EmeraldPrimary = Color(0xFF10F0B0)
+val EmeraldOnPrimary = Color(0xFF022B1F)
+val EmeraldContainer = Color(0xFF084031)
 
-val CyanSecondary = Color(0xFF38BDF8)
-val CyanOnSecondary = Color(0xFF06293D)
-val CyanContainer = Color(0xFF0F324D)
+val CyanSecondary = Color(0xFF56CCF8)
+val CyanOnSecondary = Color(0xFF05273B)
+val CyanContainer = Color(0xFF0D3856)
 
-val AmberTertiary = Color(0xFFF59E0B)
-val AmberContainer = Color(0xFF3B2A09)
+val AmberTertiary = Color(0xFFFBBF24)
+val AmberContainer = Color(0xFF423008)
 
-val CoralError = Color(0xFFFB7185)
-val CoralContainer = Color(0xFF421422)
+val CoralError = Color(0xFFFF7A8F)
+val CoralContainer = Color(0xFF4B1525)
 
-val TextPrimaryDark = Color(0xFFF1F5F9)
-val TextSecondaryDark = Color(0xFF94A3B8)
+val TextPrimaryDark = Color(0xFFF8FAFC)
+val TextSecondaryDark = Color(0xFFCBD5E1)
 
 // Clean light theme palette
 val LightCanvas = Color(0xFFF4F7FB)

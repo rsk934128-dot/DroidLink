@@ -1389,16 +1389,27 @@ class DroidLinkViewModel(application: Application) : AndroidViewModel(applicatio
 
     private var playbackTickerJob: kotlinx.coroutines.Job? = null
 
+    fun cloudCacheDir(): java.io.File = repo.cloudCacheDir()
+
     fun toggleAudioPlayback(recording: CallRecordingEntity) {
-        if (_feedback.value.playingRecordingId == recording.id) {
+        val file = java.io.File(recording.filePath)
+        toggleAudioFilePlayback(recording.id, file, recording.durationMs)
+    }
+
+    fun toggleAudioFilePlayback(playbackKey: Long, file: java.io.File, fallbackDurationMs: Long = 0L) {
+        if (_feedback.value.playingRecordingId == playbackKey) {
             stopAudioPlayback()
             return
         }
         stopAudioPlayback()
+        if (!file.exists() || file.length() <= 0L) {
+            showMessage("Audio file not found in hidden vault.")
+            return
+        }
         try {
             val speed = _feedback.value.playbackSpeed.coerceIn(0.5f, 2.5f)
             val player = MediaPlayer().apply {
-                setDataSource(recording.filePath)
+                setDataSource(file.absolutePath)
                 setOnCompletionListener {
                     stopAudioPlayback()
                 }
@@ -1411,10 +1422,10 @@ class DroidLinkViewModel(application: Application) : AndroidViewModel(applicatio
                 start()
             }
             mediaPlayer = player
-            val durMs = runCatching { player.duration.toLong() }.getOrDefault(recording.durationMs).coerceAtLeast(recording.durationMs)
+            val durMs = runCatching { player.duration.toLong() }.getOrDefault(fallbackDurationMs).coerceAtLeast(fallbackDurationMs)
             _feedback.update {
                 it.copy(
-                    playingRecordingId = recording.id,
+                    playingRecordingId = playbackKey,
                     playingPositionMs = 0L,
                     playingDurationMs = durMs
                 )

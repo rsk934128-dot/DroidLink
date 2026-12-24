@@ -83,7 +83,7 @@ object RecordingShareHelper {
         // Fallback: share/copy direct Tailscale/LAN download URL if portal is live
         val base = lanOrTailscaleBaseUrl?.trimEnd('/').orEmpty()
         if (base.isNotBlank()) {
-            val url = "$base/api/recordings/file?id=${recording.id}"
+            val url = "$base/api/recordings/${recording.id}/audio"
             val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
             cm?.setPrimaryClip(ClipData.newPlainText("Recording Link", url))
             val sendIntent = Intent(Intent.ACTION_SEND).apply {

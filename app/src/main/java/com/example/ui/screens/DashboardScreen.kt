@@ -164,6 +164,14 @@ fun DashboardScreen(
                 )
             }
 
+            // 1.05 Visual Battery, Temp & Signal Trend Charts + Smart Alerts
+            item {
+                HealthTrendChartsCard(
+                    useBengali = settings.useBengaliUi,
+                    lowBatteryThreshold = settings.lowBatteryThresholdPercent.coerceIn(5, 50)
+                )
+            }
+
             // 1a. Guided Setup Checklist Card (collapses cleanly when ready)
             item {
                 GuidedSetupChecklistCard(

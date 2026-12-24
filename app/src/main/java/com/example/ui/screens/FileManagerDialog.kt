@@ -128,6 +128,7 @@ fun FileManagerDialog(
     var showNewFolderPrompt by remember { mutableStateOf(false) }
     var newFolderName by remember { mutableStateOf("") }
     var pendingDelete by remember { mutableStateOf<FmEntryInfo?>(null) }
+    var previewTarget by remember { mutableStateOf<Triple<FmEntryInfo, java.io.File, String>?>(null) }
 
     suspend fun loadDirectoryAsync(treeUri: String, docId: String, resetStack: Boolean) {
         transferState = FmTransferUiState(
@@ -631,19 +632,50 @@ fun FileManagerDialog(
                                                 loadDirectoryAsync(selectedRootUri, item.docId, resetStack = false)
                                             }
                                         } else {
-                                            scope.launch {
-                                                transferState = FmTransferUiState(
-                                                    active = true,
-                                                    label = if (useBengali) "ফাইল খোলা হচ্ছে: ${item.name}" else "Opening ${item.name}...",
-                                                    progress = 0.65f
-                                                )
-                                                val res = withContext(Dispatchers.IO) {
-                                                    StorageFileManager.openFileOnDevice(context, selectedRootUri, item.docId)
+                                            val previewKind = detectFilePreviewKind(item.name, item.mimeType)
+                                            if (previewKind != FilePreviewKind.OTHER && item.sizeBytes <= 12L * 1024L * 1024L) {
+                                                scope.launch {
+                                                    transferState = FmTransferUiState(
+                                                        active = true,
+                                                        label = if (useBengali) "প্রিভিউ লোড হচ্ছে: ${item.name}" else "Loading preview: ${item.name}...",
+                                                        progress = 0.55f
+                                                    )
+                                                    val res = withContext(Dispatchers.IO) {
+                                                        runCatching {
+                                                            val bytesRes = StorageFileManager.readFileBytes(context, selectedRootUri, item.docId)
+                                                            val cacheDir = java.io.File(context.cacheDir, "host_preview_cache").apply {
+                                                                mkdirs()
+                                                                val nomedia = java.io.File(this, ".nomedia")
+                                                                if (!nomedia.exists()) runCatching { nomedia.createNewFile() }
+                                                            }
+                                                            val safeName = item.name.replace(Regex("[^a-zA-Z0-9._-]"), "_").ifBlank { "preview" }
+                                                            val out = java.io.File(cacheDir, "${item.docId.hashCode()}_$safeName")
+                                                            out.writeBytes(bytesRes.bytes)
+                                                            out
+                                                        }
+                                                    }
+                                                    transferState = FmTransferUiState(active = false)
+                                                    res.onSuccess { cached ->
+                                                        previewTarget = Triple(item, cached, selectedRootUri)
+                                                    }.onFailure { err ->
+                                                        onMessage(err.localizedMessage ?: "Preview failed")
+                                                    }
                                                 }
-                                                res.onFailure { err ->
-                                                    onMessage(err.localizedMessage ?: "Cannot open file")
+                                            } else {
+                                                scope.launch {
+                                                    transferState = FmTransferUiState(
+                                                        active = true,
+                                                        label = if (useBengali) "ফাইল খোলা হচ্ছে: ${item.name}" else "Opening ${item.name}...",
+                                                        progress = 0.65f
+                                                    )
+                                                    val res = withContext(Dispatchers.IO) {
+                                                        StorageFileManager.openFileOnDevice(context, selectedRootUri, item.docId)
+                                                    }
+                                                    res.onFailure { err ->
+                                                        onMessage(err.localizedMessage ?: "Cannot open file")
+                                                    }
+                                                    transferState = FmTransferUiState(active = false)
                                                 }
-                                                transferState = FmTransferUiState(active = false)
                                             }
                                         }
                                     }
@@ -790,6 +822,27 @@ fun FileManagerDialog(
             dismissButton = {
                 TextButton(onClick = { pendingDelete = null }) {
                     Text(if (useBengali) "বাতিল" else "Cancel")
+                }
+            }
+        )
+    }
+
+    previewTarget?.let { (entry, cachedFile, rootUri) ->
+        FilePreviewDialog(
+            fileName = entry.name,
+            mimeType = entry.mimeType,
+            localFile = cachedFile,
+            useBengali = useBengali,
+            onDismiss = { previewTarget = null },
+            onOpenExternally = {
+                previewTarget = null
+                scope.launch {
+                    val res = withContext(Dispatchers.IO) {
+                        StorageFileManager.openFileOnDevice(context, rootUri, entry.docId)
+                    }
+                    res.onFailure { err ->
+                        onMessage(err.localizedMessage ?: "Cannot open file")
+                    }
                 }
             }
         )

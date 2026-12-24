@@ -68,6 +68,7 @@ data class DirectPairUiState(
     val lanConnected: Boolean = false,
     val lanBaseUrl: String = "",
     val connectionTransport: String = "CLOUD", // "TAILSCALE" | "LAN" | "CLOUD"
+    val lastCommandChannel: String = "", // "P2P" | "CLOUD"
     val connectionLatencyMs: Long? = null,
     val isReconnecting: Boolean = false,
     val micListening: Boolean = false,
@@ -118,6 +119,7 @@ class DirectPairViewModel(application: Application) : AndroidViewModel(applicati
     private var myLinkJob: Job? = null
     private val micPlayer = DirectMicAudioPlayer()
     private val cachedPinsByHost = mutableMapOf<String, String>()
+    private val recentP2pLogs = mutableListOf<DirectCommandRecord>()
     private var activeLanSession: DirectLanFastClient.LanSession? = null
     private var alertsInitialLoaded: Boolean = false
     private var lastNotifiedAlertId: String = ""
@@ -318,6 +320,7 @@ class DirectPairViewModel(application: Application) : AndroidViewModel(applicati
         commandsJob = viewModelScope.launch(errHandler) {
             runCatching {
                 pairRepo.observeSentCommands(hostUid, myUid).collectLatest { list ->
+                    val merged = mergeCommandLogs(hostUid, list)
                     _state.update { cur ->
                         val nextVol = list.firstOrNull { it.status == "DONE" && (it.type == "get_volume" || it.type == "set_volume") }
                             ?.let { DirectCommandResultParser.parseVolume(it.result) } ?: cur.volumeSnapshot
@@ -334,7 +337,7 @@ class DirectPairViewModel(application: Application) : AndroidViewModel(applicati
                         val nextEmi = list.firstOrNull { it.status == "DONE" && it.type == "emi_status" }
                             ?.let { DirectCommandResultParser.parseEmi(it.result) } ?: cur.emiSnapshot
                         cur.copy(
-                            commandLogs = list,
+                            commandLogs = merged,
                             volumeSnapshot = nextVol,
                             installedApps = nextApps,
                             fileRoots = nextRoots,
@@ -557,6 +560,77 @@ class DirectPairViewModel(application: Application) : AndroidViewModel(applicati
         }
     }
 
+    private fun mergeCommandLogs(
+        hostUid: String,
+        cloudLogs: List<DirectCommandRecord>
+    ): List<DirectCommandRecord> {
+        val localCopy = synchronized(recentP2pLogs) {
+            recentP2pLogs.filter { it.hostUid == hostUid }
+        }
+        if (localCopy.isEmpty()) return cloudLogs
+        return (localCopy + cloudLogs)
+            .sortedByDescending { it.createdAt?.toDate()?.time ?: 0L }
+            .take(50)
+    }
+
+    private fun recordLocalP2pLog(record: DirectCommandRecord) {
+        synchronized(recentP2pLogs) {
+            recentP2pLogs.add(0, record)
+            while (recentP2pLogs.size > 24) {
+                recentP2pLogs.removeAt(recentP2pLogs.lastIndex)
+            }
+        }
+    }
+
+    private fun applyParsedCommandResult(cur: DirectPairUiState, type: String, result: String): DirectPairUiState {
+        return when (type.lowercase()) {
+            "get_volume", "set_volume" -> cur.copy(
+                volumeSnapshot = DirectCommandResultParser.parseVolume(result) ?: cur.volumeSnapshot
+            )
+            "list_apps" -> cur.copy(
+                installedApps = DirectCommandResultParser.parseApps(result) ?: cur.installedApps
+            )
+            "files_roots" -> cur.copy(
+                fileRoots = DirectCommandResultParser.parseFileRoots(result) ?: cur.fileRoots
+            )
+            "files_list" -> cur.copy(
+                fileItems = DirectCommandResultParser.parseFileItems(result) ?: cur.fileItems
+            )
+            "recordings_list" -> cur.copy(
+                recordings = DirectCommandResultParser.parseRecordings(result) ?: cur.recordings
+            )
+            "macros_list" -> cur.copy(
+                macros = DirectCommandResultParser.parseMacros(result) ?: cur.macros
+            )
+            "emi_status" -> cur.copy(
+                emiSnapshot = DirectCommandResultParser.parseEmi(result) ?: cur.emiSnapshot
+            )
+            "get_clipboard" -> {
+                val clipText = runCatching {
+                    org.json.JSONObject(result).optString("text", "")
+                }.getOrDefault("")
+                if (clipText.isNotBlank()) {
+                    runCatching {
+                        val cm = appCtx.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
+                        cm?.setPrimaryClip(android.content.ClipData.newPlainText("Host Clipboard", clipText))
+                    }
+                    cur.copy(statusMessage = "Host clipboard copied (${clipText.length} chars): ${clipText.take(60)}")
+                } else {
+                    cur.copy(statusMessage = "Host clipboard is empty.")
+                }
+            }
+            "get_brightness" -> {
+                val pct = runCatching {
+                    org.json.JSONObject(result).optInt("brightness", -1)
+                }.getOrDefault(-1)
+                if (pct in 5..100) {
+                    cur.copy(statusMessage = "Host brightness: $pct%")
+                } else cur
+            }
+            else -> cur
+        }
+    }
+
     fun sendCommand(type: String, commandText: String = "", useBengali: Boolean = true) {
         val cur = _state.value
         val myUid = cur.userId ?: return
@@ -576,6 +650,75 @@ class DirectPairViewModel(application: Application) : AndroidViewModel(applicati
 
         viewModelScope.launch(errHandler) {
             _state.update { it.copy(isSendingCommand = true, errorMessage = null) }
+
+            val lan = activeLanSession
+            if (lan != null) {
+                val p2p = DirectLanFastClient.sendDirectCommand(
+                    session = lan,
+                    type = type,
+                    commandText = commandText
+                )
+                if (p2p != null) {
+                    val isQuietType = type.lowercase() in setOf("viewer_pause", "viewer_resume")
+                    val p2pRecord = DirectCommandRecord(
+                        id = "p2p_${System.currentTimeMillis()}",
+                        hostUid = hostUid,
+                        senderUid = myUid,
+                        senderEmail = cur.userEmail,
+                        deviceId = deviceId,
+                        type = type,
+                        commandText = commandText,
+                        status = if (p2p.ok) "DONE" else "FAILED",
+                        result = p2p.result,
+                        createdAt = com.google.firebase.Timestamp.now()
+                    )
+                    if (!isQuietType) {
+                        recordLocalP2pLog(p2pRecord)
+                    }
+                    _state.update { stateNow ->
+                        val parsed = if (p2p.ok) {
+                            applyParsedCommandResult(stateNow, type, p2p.result)
+                        } else {
+                            stateNow
+                        }
+                        val updatedLogs = if (isQuietType) {
+                            parsed.commandLogs
+                        } else {
+                            listOf(p2pRecord) + parsed.commandLogs.take(49)
+                        }
+                        parsed.copy(
+                            isSendingCommand = false,
+                            lanConnected = true,
+                            connectionTransport = lan.transport,
+                            connectionLatencyMs = p2p.latencyMs,
+                            lastCommandChannel = "P2P",
+                            commandLogs = updatedLogs,
+                            statusMessage = if (p2p.ok) {
+                                if (useBengali) "[P2P] কমান্ড সম্পন্ন: $type (${p2p.latencyMs}ms)"
+                                else "[P2P] Done: $type (${p2p.latencyMs}ms)"
+                            } else {
+                                stateNow.statusMessage
+                            },
+                            errorMessage = if (!p2p.ok) p2p.result.ifBlank { "P2P command rejected" } else null
+                        )
+                    }
+                    return@launch
+                } else {
+                    // P2P dropped or expired — fall through cleanly to Firestore so no control is ever missed
+                    activeLanSession = null
+                    lastLanScreenFrameAtMs = 0L
+                    lastLanCameraFrameAtMs = 0L
+                    _state.update {
+                        it.copy(
+                            lanConnected = false,
+                            lanBaseUrl = "",
+                            connectionTransport = "CLOUD",
+                            connectionLatencyMs = null
+                        )
+                    }
+                }
+            }
+
             val res = pairRepo.sendDirectCommand(
                 hostUid = hostUid,
                 pinHash = pinHash,
@@ -587,8 +730,9 @@ class DirectPairViewModel(application: Application) : AndroidViewModel(applicati
                 _state.update {
                     it.copy(
                         isSendingCommand = false,
-                        statusMessage = if (useBengali) "কমান্ড পাঠানো হয়েছে: $type"
-                        else "Command sent: $type"
+                        lastCommandChannel = "CLOUD",
+                        statusMessage = if (useBengali) "ক্লাউডে পাঠানো হয়েছে: $type"
+                        else "Sent via Cloud: $type"
                     )
                 }
             }.onFailure { err ->
@@ -690,7 +834,9 @@ class DirectPairViewModel(application: Application) : AndroidViewModel(applicati
         if (lan != null) {
             viewModelScope.launch(errHandler) {
                 val ok = DirectLanFastClient.sendTap(lan, normX, normY)
-                if (!ok) {
+                if (ok) {
+                    _state.update { it.copy(lastCommandChannel = "P2P") }
+                } else {
                     val payload = "%.4f,%.4f".format(java.util.Locale.US, normX.coerceIn(0f, 1f), normY.coerceIn(0f, 1f))
                     sendCommand("tap", payload, useBengali)
                 }
@@ -712,7 +858,9 @@ class DirectPairViewModel(application: Application) : AndroidViewModel(applicati
         if (lan != null) {
             viewModelScope.launch(errHandler) {
                 val ok = DirectLanFastClient.sendSwipe(lan, normX1, normY1, normX2, normY2)
-                if (!ok) {
+                if (ok) {
+                    _state.update { it.copy(lastCommandChannel = "P2P") }
+                } else {
                     val payload = "%.4f,%.4f,%.4f,%.4f,280".format(
                         java.util.Locale.US,
                         normX1.coerceIn(0f, 1f),
@@ -750,14 +898,52 @@ class DirectPairViewModel(application: Application) : AndroidViewModel(applicati
         sendCommand("files_list", if (docId.isBlank()) treeUri else "$treeUri|$docId", useBengali)
     }
 
-    fun downloadFileIfLan(treeUri: String, docId: String, fileName: String, onDone: (Result<String>) -> Unit) {
+    fun downloadFileIfLan(
+        treeUri: String,
+        docId: String,
+        fileName: String,
+        onProgress: (Long, Long) -> Unit = { _, _ -> },
+        onDone: (Result<String>) -> Unit
+    ) {
         val lan = activeLanSession
         if (lan == null) {
             onDone(Result.failure(IllegalStateException("LAN_REQUIRED")))
             return
         }
         viewModelScope.launch(errHandler) {
-            val res = DirectLanFastClient.downloadFileToDownloads(appCtx, lan, treeUri, docId, fileName)
+            val res = DirectLanFastClient.downloadFileToDownloads(
+                context = appCtx,
+                session = lan,
+                treeUri = treeUri,
+                docId = docId,
+                fileName = fileName,
+                onProgress = onProgress
+            )
+            onDone(res)
+        }
+    }
+
+    fun downloadFileToCacheIfLan(
+        treeUri: String,
+        docId: String,
+        fileName: String,
+        onProgress: (Long, Long) -> Unit = { _, _ -> },
+        onDone: (Result<java.io.File>) -> Unit
+    ) {
+        val lan = activeLanSession
+        if (lan == null) {
+            onDone(Result.failure(IllegalStateException("LAN_REQUIRED")))
+            return
+        }
+        viewModelScope.launch(errHandler) {
+            val res = DirectLanFastClient.downloadFileToCacheForPreview(
+                context = appCtx,
+                session = lan,
+                treeUri = treeUri,
+                docId = docId,
+                fileName = fileName,
+                onProgress = onProgress
+            )
             onDone(res)
         }
     }
@@ -986,7 +1172,8 @@ class DirectPairViewModel(application: Application) : AndroidViewModel(applicati
                     ?: if (hostUid == cur.userId) cur.myPairingPin else ""
 
                 var session = activeLanSession
-                if (session == null && DirectPairRepository.isValidPin(pin)) {
+                val isSameAccountHost = !cur.userId.isNullOrBlank() && hostUid == cur.userId && dev != null
+                if (session == null && (DirectPairRepository.isValidPin(pin) || isSameAccountHost)) {
                     // Priority: Tailscale Mesh (anywhere, unlimited) -> Local LAN -> Cloud fallback
                     val candidates = buildList {
                         if (tailscaleIp.isNotBlank() && tailscaleIp != "0.0.0.0") {
@@ -998,12 +1185,27 @@ class DirectPairViewModel(application: Application) : AndroidViewModel(applicati
                     }
                     for ((transport, candidateIp) in candidates) {
                         val timeout = if (transport == "TAILSCALE") 1300 else 850
-                        val connected = DirectLanFastClient.authenticateByPin(
-                            hostIpOrUrl = candidateIp,
-                            pin = pin,
-                            timeoutMs = timeout,
-                            transport = transport
-                        )
+                        var connected = if (DirectPairRepository.isValidPin(pin)) {
+                            DirectLanFastClient.authenticateByPin(
+                                hostIpOrUrl = candidateIp,
+                                pin = pin,
+                                timeoutMs = timeout,
+                                transport = transport
+                            )
+                        } else {
+                            null
+                        }
+                        // Zero-PIN auto-connect when both phones use the exact same Google account
+                        if (connected == null && isSameAccountHost && dev != null) {
+                            connected = DirectLanFastClient.authenticateSameAccountOwner(
+                                hostIpOrUrl = candidateIp,
+                                ownerUid = cur.userId.orEmpty(),
+                                ownerEmail = cur.userEmail,
+                                deviceId = dev.id,
+                                timeoutMs = timeout,
+                                transport = transport
+                            )
+                        }
                         if (connected != null) {
                             session = connected
                             break

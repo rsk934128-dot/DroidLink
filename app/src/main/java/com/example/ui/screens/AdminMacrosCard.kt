@@ -314,6 +314,53 @@ fun AdminMacrosCard(
             }
         }
 
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(
+                text = if (useBengali) "ওয়ান-ট্যাপ টেমপ্লেট" else "One-Tap Templates",
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                com.example.service.MacroTemplates.ALL.forEach { tpl ->
+                    FilledTonalButton(
+                        onClick = {
+                            val tempMacro = AdminMacro(
+                                id = tpl.id,
+                                name = if (useBengali) tpl.nameBn else tpl.nameEn,
+                                commands = tpl.commands
+                            )
+                            if (tempMacro.hasSensitiveCommand || tpl.isSensitive) {
+                                pendingSensitiveMacro = tempMacro
+                            } else {
+                                onRunMacro(tempMacro)
+                            }
+                        },
+                        enabled = !isRunning,
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("admin_macro_tpl_${tpl.id}")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.PlayArrow,
+                            contentDescription = if (useBengali) tpl.nameBn else tpl.nameEn,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            text = if (useBengali) tpl.nameBn else tpl.nameEn,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+        }
+
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             macros.forEach { macro ->
                 Surface(

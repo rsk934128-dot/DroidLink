@@ -106,7 +106,12 @@ class RemoteCameraService : Service(), LifecycleOwner {
                 WebPortalService.stopInlineCamera(context)
             }
             val intent = Intent(context, RemoteCameraService::class.java).apply { action = ACTION_STOP }
-            runCatching { context.startService(intent) }
+            val sent = runCatching { context.startService(intent) }.isSuccess
+            if (!sent) {
+                runCatching { context.stopService(intent) }
+                ServiceStateBus.updateCameraState(false)
+                ServiceStateBus.clearCameraFrame()
+            }
         }
 
         fun switchLens(context: Context) {
@@ -289,11 +294,14 @@ class RemoteCameraService : Service(), LifecycleOwner {
 
     private fun unbindOwnUseCase() {
         cancelNoFrameWatchdog()
+        mainHandler.removeCallbacksAndMessages(null)
+        runCatching { camera?.cameraControl?.enableTorch(false) }
         val old = boundAnalysis
         boundAnalysis = null
         if (old != null) {
             runCatching { cameraProvider?.unbind(old) }
         }
+        torchEnabled = false
     }
 
     private fun resolveAvailableSelector(provider: ProcessCameraProvider): CameraSelector {
@@ -487,6 +495,7 @@ class RemoteCameraService : Service(), LifecycleOwner {
 
     override fun onDestroy() {
         unbindOwnUseCase()
+        camera = null
         if (::lifecycleRegistry.isInitialized) {
             lifecycleRegistry.currentState = Lifecycle.State.DESTROYED
         }

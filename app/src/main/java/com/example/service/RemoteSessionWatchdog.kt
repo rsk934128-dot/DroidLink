@@ -21,11 +21,11 @@ import java.util.concurrent.atomic.AtomicInteger
 object RemoteSessionWatchdog {
 
     private const val TAG = "RemoteSessionWatchdog"
-    private const val WEBRTC_CLOSE_GRACE_MS = 8_000L
-    private const val WEBRTC_DISCONNECT_GRACE_MS = 12_000L
-    private const val MJPEG_CLOSE_GRACE_MS = 5_000L
-    private const val LOCAL_POLL_TIMEOUT_MS = 20_000L
-    private const val CLOUD_ACTIVITY_GRACE_MS = 30_000L
+    private const val WEBRTC_CLOSE_GRACE_MS = 4_000L
+    private const val WEBRTC_DISCONNECT_GRACE_MS = 8_000L
+    private const val MJPEG_CLOSE_GRACE_MS = 3_000L
+    private const val LOCAL_POLL_TIMEOUT_MS = 15_000L
+    private const val CLOUD_ACTIVITY_GRACE_MS = 25_000L
     private const val NETWORK_HANDOVER_GRACE_MS = 35_000L
 
     private val scope = CoroutineScope(
@@ -89,6 +89,13 @@ object RemoteSessionWatchdog {
 
     fun onCloudViewerActivity() {
         lastCloudActivityMs = System.currentTimeMillis()
+    }
+
+    fun hasRecentLocalWebActivity(windowMs: Long = LOCAL_POLL_TIMEOUT_MS): Boolean {
+        val now = System.currentTimeMillis()
+        return activeCameraMjpegCount.get() > 0 ||
+            activeScreenMjpegCount.get() > 0 ||
+            (localWebSessionActive && (now - lastLocalWebActivityMs) <= windowMs)
     }
 
     fun onMjpegOpened(channel: String) {

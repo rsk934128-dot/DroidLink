@@ -466,10 +466,47 @@ class LocalWebPortalServer(
                         val pin = json.optString("pin", "").trim()
                         if (pin.isNotBlank() && pin == settings.pairingPin) {
                             val session = repository.authManager.createPinSession(settings.pairedAccountEmail)
+                            com.example.data.remote.DirectPairHostBridge.markP2pViewerActive()
                             ServiceStateBus.setLastWebEvent("PIN session connected")
                             sendAuthSuccess(output, session)
                         } else {
                             sendJson(output, 401, JSONObject().put("error", "Invalid Pairing PIN"))
+                        }
+                        return
+                    }
+
+                    method == "POST" && path == "/api/auth/owner" -> {
+                        val json = runCatching {
+                            JSONObject(String(bodyBytes, StandardCharsets.UTF_8))
+                        }.getOrNull() ?: JSONObject()
+                        val reqUid = json.optString("ownerUid", "").trim()
+                        val reqEmail = json.optString("ownerEmail", "").trim().lowercase()
+                        val reqDeviceId = json.optString("deviceId", "").trim()
+                            .replace(Regex("[^a-zA-Z0-9_\\-]"), "_")
+
+                        val hostUser = runCatching {
+                            com.google.firebase.auth.FirebaseAuth.getInstance().currentUser
+                        }.getOrNull()
+                        val hostUid = hostUser?.uid.orEmpty().trim()
+                        val hostEmail = settings.loggedInAccountEmail
+                            .ifBlank { settings.pairedAccountEmail }
+                            .ifBlank { hostUser?.email.orEmpty() }
+                            .trim()
+                            .lowercase()
+                        val hostDeviceId = settings.deviceId.trim()
+                            .replace(Regex("[^a-zA-Z0-9_\\-]"), "_")
+
+                        val uidOk = hostUid.isNotBlank() && reqUid == hostUid
+                        val deviceOk = hostDeviceId.isNotBlank() && reqDeviceId == hostDeviceId
+                        val emailOk = hostEmail.isBlank() || (reqEmail.isNotBlank() && reqEmail == hostEmail)
+
+                        if (uidOk && deviceOk && emailOk) {
+                            val session = repository.authManager.createPinSession(hostEmail.ifBlank { reqEmail })
+                            com.example.data.remote.DirectPairHostBridge.markP2pViewerActive()
+                            ServiceStateBus.setLastWebEvent("Same-account P2P connected")
+                            sendAuthSuccess(output, session)
+                        } else {
+                            sendJson(output, 401, JSONObject().put("error", "Same-account verification failed"))
                         }
                         return
                     }
@@ -1365,6 +1402,7 @@ class LocalWebPortalServer(
                     }
 
                     method == "GET" && path == "/api/screen/frame" -> {
+                        com.example.data.remote.DirectPairHostBridge.markP2pViewerActive()
                         val qp = parseQueryParams(query)
                         val wantHq = qp["hq"] == "1" || qp["hq"].equals("true", ignoreCase = true)
                         val wantDownload = qp["download"] == "1" || qp["download"].equals("true", ignoreCase = true)
@@ -1457,6 +1495,7 @@ class LocalWebPortalServer(
                     }
 
                     method == "GET" && path == "/api/camera/snapshot" -> {
+                        com.example.data.remote.DirectPairHostBridge.markP2pViewerActive()
                         val frame = ServiceStateBus.latestCameraFrame
                         if (frame != null) {
                             val header = (
@@ -1505,6 +1544,7 @@ class LocalWebPortalServer(
                     }
 
                     method == "POST" && path == "/api/control/tap" -> {
+                        com.example.data.remote.DirectPairHostBridge.markP2pViewerActive()
                         val service = RemoteControlAccessibilityService.instance
                         if (!settings.remoteControlEnabled || !ServiceStateBus.state.value.isRemoteControlEnabled) {
                             sendJson(
@@ -1530,6 +1570,7 @@ class LocalWebPortalServer(
                     }
 
                     method == "POST" && path == "/api/control/swipe" -> {
+                        com.example.data.remote.DirectPairHostBridge.markP2pViewerActive()
                         val service = RemoteControlAccessibilityService.instance
                         if (!settings.remoteControlEnabled || !ServiceStateBus.state.value.isRemoteControlEnabled) {
                             sendJson(
@@ -1559,6 +1600,7 @@ class LocalWebPortalServer(
                     }
 
                     method == "POST" && path == "/api/control/action" -> {
+                        com.example.data.remote.DirectPairHostBridge.markP2pViewerActive()
                         val service = RemoteControlAccessibilityService.instance
                         if (!settings.remoteControlEnabled || !ServiceStateBus.state.value.isRemoteControlEnabled) {
                             sendJson(
@@ -1583,6 +1625,37 @@ class LocalWebPortalServer(
                                     JSONObject().put("dispatched", ok).put("message", "Action $action sent")
                                 )
                             }
+                        }
+                    }
+
+                    method == "POST" && path == "/api/direct/command" -> {
+                        val json = runCatching {
+                            JSONObject(String(bodyBytes, StandardCharsets.UTF_8))
+                        }.getOrNull() ?: JSONObject()
+                        val cmdType = json.optString("type", "").trim()
+                        val cmdText = json.optString("commandText", "")
+                        if (cmdType.isBlank()) {
+                            sendJson(output, 400, JSONObject().put("ok", false).put("error", "Command type required"))
+                        } else {
+                            val currentUid = runCatching {
+                                com.google.firebase.auth.FirebaseAuth.getInstance().currentUser?.uid
+                            }.getOrNull().orEmpty()
+                            val (ok, outputMsg) = runBlocking {
+                                com.example.data.remote.DirectPairHostBridge.executeP2pCommand(
+                                    type = cmdType,
+                                    commandText = cmdText,
+                                    senderUid = currentUid.ifBlank { "p2p-session" },
+                                    senderEmail = session.email,
+                                    isOwner = true
+                                )
+                            }
+                            sendJson(
+                                output,
+                                if (ok) 200 else 409,
+                                JSONObject()
+                                    .put("ok", ok)
+                                    .put("result", outputMsg)
+                            )
                         }
                     }
 
@@ -1747,26 +1820,59 @@ class LocalWebPortalServer(
                     }
 
                     method == "GET" && path.startsWith("/api/recordings/") && path.endsWith("/audio") -> {
+                        com.example.data.remote.DirectPairHostBridge.markP2pViewerActive()
                         val id = path.removePrefix("/api/recordings/")
                             .removeSuffix("/audio")
                             .toLongOrNull()
                         val rec = id?.let { runBlocking { repository.getRecordingById(it) } }
                         val file = rec?.let { File(it.filePath) }
                         if (file != null && file.exists()) {
+                            val totalLen = file.length()
+                            val rangeHeader = headers["range"]?.trim().orEmpty()
+                            val rangeMatch = Regex("^bytes=(\\d*)-(\\d*)$").matchEntire(rangeHeader)
+                            val start = if (rangeMatch != null && rangeMatch.groupValues[1].isNotBlank()) {
+                                rangeMatch.groupValues[1].toLongOrNull()?.coerceIn(0L, (totalLen - 1).coerceAtLeast(0L)) ?: 0L
+                            } else {
+                                0L
+                            }
+                            val end = if (rangeMatch != null && rangeMatch.groupValues[2].isNotBlank()) {
+                                rangeMatch.groupValues[2].toLongOrNull()?.coerceIn(start, (totalLen - 1).coerceAtLeast(0L)) ?: (totalLen - 1).coerceAtLeast(0L)
+                            } else {
+                                (totalLen - 1).coerceAtLeast(0L)
+                            }
+                            val isPartial = rangeMatch != null && totalLen > 0L
+                            val contentLen = if (totalLen == 0L) 0L else (end - start + 1L).coerceAtLeast(0L)
+                            val statusLine = if (isPartial) "HTTP/1.1 206 Partial Content\r\n" else "HTTP/1.1 200 OK\r\n"
+                            val rangeRespHeader = if (isPartial) "Content-Range: bytes $start-$end/$totalLen\r\n" else ""
                             val header = (
-                                "HTTP/1.1 200 OK\r\n" +
+                                statusLine +
                                     "Content-Type: audio/mp4\r\n" +
-                                    "Content-Length: ${file.length()}\r\n" +
-                                    "Accept-Ranges: none\r\n" +
+                                    "Accept-Ranges: bytes\r\n" +
+                                    rangeRespHeader +
+                                    "Content-Length: $contentLen\r\n" +
+                                    "Cache-Control: private, no-store\r\n" +
                                     "Connection: close\r\n\r\n"
                                 ).toByteArray(StandardCharsets.UTF_8)
                             output.write(header)
-                            FileInputStream(file).use { fis ->
-                                val buf = ByteArray(8192)
-                                while (true) {
-                                    val n = fis.read(buf)
-                                    if (n <= 0) break
-                                    output.write(buf, 0, n)
+                            if (contentLen > 0L) {
+                                FileInputStream(file).use { fis ->
+                                    if (start > 0L) {
+                                        var skipped = 0L
+                                        while (skipped < start) {
+                                            val s = fis.skip(start - skipped)
+                                            if (s <= 0L) break
+                                            skipped += s
+                                        }
+                                    }
+                                    val buf = ByteArray(8192)
+                                    var remaining = contentLen
+                                    while (remaining > 0L) {
+                                        val toRead = minOf(buf.size.toLong(), remaining).toInt()
+                                        val n = fis.read(buf, 0, toRead)
+                                        if (n <= 0) break
+                                        output.write(buf, 0, n)
+                                        remaining -= n
+                                    }
                                 }
                             }
                             output.flush()

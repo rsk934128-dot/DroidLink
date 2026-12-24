@@ -25,6 +25,7 @@ import com.example.service.RemoteBridgeActivity
 import com.example.service.RemoteCameraService
 import com.example.service.RemoteControlAccessibilityService
 import com.example.service.RemoteMicService
+import com.example.service.RemoteSessionWatchdog
 import com.example.service.ScreenConsentActivity
 import com.example.service.ScreenMonitorService
 import com.example.service.ServiceStateBus
@@ -99,6 +100,9 @@ class DirectPairHostBridge(
 
     @Volatile
     private var lastWifiAlertAtMs: Long = 0L
+
+    @Volatile
+    private var lastP2pViewerSeenAtMs: Long = 0L
 
     @Volatile
     private var lastRelayedScreenSeq: Long = -1L
@@ -245,6 +249,71 @@ class DirectPairHostBridge(
                     onResult(false, res.exceptionOrNull()?.localizedMessage ?: "Failed to revoke controllers.")
                 }
             }
+        }
+
+        fun markP2pViewerActive() {
+            activeInstance?.lastP2pViewerSeenAtMs = System.currentTimeMillis()
+        }
+
+        fun isP2pViewerActive(windowMs: Long = 8_000L): Boolean {
+            val inst = activeInstance ?: return false
+            val seen = inst.lastP2pViewerSeenAtMs
+            return seen > 0L && (System.currentTimeMillis() - seen) <= windowMs
+        }
+
+        /**
+         * Executes any remote command directly over Tailscale/LAN P2P without burning Firestore quota.
+         * Enforces the exact same per-feature paired permission checks and records every action in HostAuditLogStore.
+         */
+        suspend fun executeP2pCommand(
+            type: String,
+            commandText: String,
+            senderUid: String,
+            senderEmail: String?,
+            isOwner: Boolean
+        ): Pair<Boolean, String> {
+            val inst = activeInstance ?: return false to "Host bridge not ready."
+            inst.lastP2pViewerSeenAtMs = System.currentTimeMillis()
+            inst.lastViewerActivityAtMs = System.currentTimeMillis()
+            val cleanType = type.trim()
+            val cmdTypeLower = cleanType.lowercase()
+            val settings = inst.repository.getSettings()
+            val blockedMsg = inst.permissionBlockedReason(cmdTypeLower, isOwner, settings)
+            if (blockedMsg != null) {
+                HostAuditLogStore.record(
+                    context = inst.appCtx,
+                    senderUid = senderUid,
+                    senderEmail = senderEmail,
+                    commandType = cleanType,
+                    outcome = "BLOCKED",
+                    detail = "[P2P] $blockedMsg",
+                    isOwner = false
+                )
+                ServiceStateBus.setLastWebEvent("P2P blocked '$cleanType'")
+                return false to blockedMsg
+            }
+            if (cmdTypeLower != "viewer_pause") {
+                inst.viewerExplicitlyPaused = false
+            }
+            val (ok, output) = runCatching {
+                inst.dispatchDirectCommand(cleanType, commandText.trim())
+            }.getOrElse { err ->
+                false to (err.localizedMessage ?: "Command failed")
+            }
+            if (cmdTypeLower !in setOf("viewer_pause", "viewer_resume")) {
+                HostAuditLogStore.record(
+                    context = inst.appCtx,
+                    senderUid = senderUid,
+                    senderEmail = senderEmail,
+                    commandType = cleanType,
+                    outcome = if (ok) "OK" else "ERROR",
+                    detail = "[P2P] $output",
+                    isOwner = isOwner
+                )
+            }
+            ServiceStateBus.setLastWebEvent("P2P '$cleanType': ${if (ok) "OK" else "ERR"}")
+            inst.triggerWake()
+            return ok to output
         }
     }
 
@@ -886,6 +955,7 @@ class DirectPairHostBridge(
             var lastNoFrameDiagMs = 0L
             var prevCameraStreaming = false
             var prevScreenMonitoring = false
+            var viewerPausedSinceMs = 0L
             while (isActive) {
                 if (pairRepo.currentUserId().isNullOrBlank()) break
                 val now = System.currentTimeMillis()
@@ -905,10 +975,58 @@ class DirectPairHostBridge(
                         screenActiveSinceMs = if (st.isScreenMonitoring) now else 0L
                         triggerWake()
                     }
+
+                    // Auto-stop active camera/mic/screen hardware so Android 16-17 indicators never stay stuck ON
+                    val anyActiveMedia = st.isCameraStreaming ||
+                        WebPortalService.isInlineCameraActive ||
+                        st.isMicExchangeActive ||
+                        WebPortalService.isInlineMicActive ||
+                        st.isScreenMonitoring
+                    if (viewerExplicitlyPaused) {
+                        if (viewerPausedSinceMs == 0L) viewerPausedSinceMs = now
+                    } else {
+                        viewerPausedSinceMs = 0L
+                    }
+                    if (anyActiveMedia && !forceScreenSnapshotOnce && !forceCameraSnapshotOnce) {
+                        val rtcHost = (appCtx as? com.example.DroidLinkApp)?.webRtcHost
+                        val hasRtcPeer = rtcHost?.hasAnyConnectedSession() == true
+                        val hasWebViewer = RemoteSessionWatchdog.hasRecentLocalWebActivity()
+                        val hasP2pViewer = isP2pViewerActive(windowMs = 15_000L)
+                        val lastDirectViewerMs = maxOf(lastViewerActivityAtMs, lastP2pViewerSeenAtMs)
+                        val pausedTooLong = viewerExplicitlyPaused &&
+                            viewerPausedSinceMs > 0L &&
+                            (now - viewerPausedSinceMs) >= 10_000L
+                        val idleTooLong = !hasRtcPeer &&
+                            !hasWebViewer &&
+                            !hasP2pViewer &&
+                            !RemoteSessionWatchdog.isWithinHandoverGrace(now) &&
+                            lastDirectViewerMs > 0L &&
+                            (now - lastDirectViewerMs) >= 45_000L
+                        if (pausedTooLong || idleTooLong) {
+                            viewerPausedSinceMs = 0L
+                            RemoteSessionWatchdog.stopAllRemoteMedia(
+                                appCtx,
+                                if (pausedTooLong) {
+                                    "Viewer paused — camera & mic stopped automatically"
+                                } else {
+                                    "Viewer idle — camera & mic stopped automatically"
+                                }
+                            )
+                            delay(1500L)
+                            continue
+                        }
+                    }
+
                     val ecoNow = effectiveEcoMode()
                     val minInterval = if (ecoNow) 3200L else 1250L
                     if (viewerExplicitlyPaused && !forceScreenSnapshotOnce && !forceCameraSnapshotOnce) {
                         delay(1500L)
+                        continue
+                    }
+                    // When a viewer is actively pulling frames directly over Tailscale/LAN P2P,
+                    // skip redundant Firestore Base64 uploads to save up to 95% cloud quota.
+                    if (isP2pViewerActive() && !forceScreenSnapshotOnce && !forceCameraSnapshotOnce) {
+                        delay(1400L)
                         continue
                     }
 

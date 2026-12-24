@@ -249,6 +249,7 @@ fun DirectProgramFullScreen(
                             lanConnected = state.lanConnected,
                             streamMode = state.streamMode,
                             connectionTransport = state.connectionTransport,
+                            lastCommandChannel = state.lastCommandChannel,
                             connectionLatencyMs = state.connectionLatencyMs,
                             isReconnecting = state.isReconnecting,
                             logs = state.commandLogs,
@@ -271,6 +272,7 @@ fun DirectProgramFullScreen(
                             lanConnected = state.lanConnected,
                             streamMode = state.streamMode,
                             connectionTransport = state.connectionTransport,
+                            lastCommandChannel = state.lastCommandChannel,
                             connectionLatencyMs = state.connectionLatencyMs,
                             isReconnecting = state.isReconnecting,
                             logs = state.commandLogs,
@@ -317,7 +319,9 @@ fun DirectProgramFullScreen(
                             lanConnected = state.lanConnected,
                             useBengali = useBengali,
                             onSendCommand = onSendCommand,
-                            onBuildRecordingUrl = onBuildRecordingUrl
+                            onBuildRecordingUrl = onBuildRecordingUrl,
+                            connectionTransport = state.connectionTransport,
+                            isViewingOwnAccount = state.isViewingOwnAccount
                         )
                         DirectProgram.MACROS -> MacrosProgramBody(
                             macros = state.macros,
@@ -409,6 +413,7 @@ private fun ScreenProgramBody(
     lanConnected: Boolean,
     streamMode: String,
     connectionTransport: String,
+    lastCommandChannel: String,
     connectionLatencyMs: Long?,
     isReconnecting: Boolean,
     logs: List<DirectCommandRecord>,
@@ -486,6 +491,7 @@ private fun ScreenProgramBody(
                 lanConnected = lanConnected,
                 streamMode = streamMode,
                 connectionTransport = connectionTransport,
+                lastCommandChannel = lastCommandChannel,
                 connectionLatencyMs = connectionLatencyMs,
                 isReconnecting = isReconnecting,
                 onSetStreamMode = onSetStreamMode,
@@ -577,6 +583,7 @@ private fun CameraProgramBody(
     lanConnected: Boolean,
     streamMode: String,
     connectionTransport: String,
+    lastCommandChannel: String,
     connectionLatencyMs: Long?,
     isReconnecting: Boolean,
     logs: List<DirectCommandRecord>,
@@ -650,6 +657,7 @@ private fun CameraProgramBody(
                 lanConnected = lanConnected,
                 streamMode = streamMode,
                 connectionTransport = connectionTransport,
+                lastCommandChannel = lastCommandChannel,
                 connectionLatencyMs = connectionLatencyMs,
                 isReconnecting = isReconnecting,
                 onSetStreamMode = onSetStreamMode,

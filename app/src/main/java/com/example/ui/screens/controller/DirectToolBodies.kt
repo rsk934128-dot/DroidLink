@@ -30,6 +30,7 @@ import androidx.compose.material.icons.filled.Apps
 import androidx.compose.material.icons.filled.BatteryAlert
 import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.BrightnessHigh
+import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.CloudSync
 import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.Description
@@ -40,6 +41,7 @@ import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material.icons.filled.MyLocation
 import androidx.compose.material.icons.filled.NotificationsActive
+import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
@@ -48,6 +50,7 @@ import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.FilledTonalButton
@@ -63,11 +66,18 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.animation.AnimatedVisibility
+import com.example.ui.screens.WaveformPlayerBar
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import java.io.File
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -290,9 +300,12 @@ internal fun ToolsProgramBody(
     var notifVal by remember(volume.notificationPercent) { mutableFloatStateOf(volume.notificationPercent.toFloat()) }
     var brightnessVal by remember { mutableFloatStateOf(65f) }
     var appQuery by remember { mutableStateOf("") }
+    var quickPasteText by remember { mutableStateOf("") }
+    val context = LocalContext.current
 
     LaunchedEffect(Unit) {
         onSendCommand("get_volume", "")
+        onSendCommand("get_brightness", "")
         if (apps.isEmpty()) {
             onSendCommand("list_apps", "")
         }
@@ -390,6 +403,99 @@ internal fun ToolsProgramBody(
                         onValueChange = { brightnessVal = it },
                         onValueChangeFinished = { onSendCommand("set_brightness", "${brightnessVal.roundToInt()}") }
                     )
+                }
+            }
+        }
+
+        // Two-Way Clipboard Sync & Quick Text Paste
+        item {
+            Surface(
+                shape = RoundedCornerShape(18.dp),
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("direct_clipboard_card")
+            ) {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = if (useBengali) "ক্লিপবোর্ড সিঙ্ক ও কুইক পেস্ট" else "Clipboard Sync & Quick Paste",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold
+                    )
+                    OutlinedTextField(
+                        value = quickPasteText,
+                        onValueChange = { quickPasteText = it.take(1200) },
+                        label = { Text(if (useBengali) "হোস্ট ফোনে পাঠানোর টেক্সট" else "Text to send or paste on Host") },
+                        minLines = 1,
+                        maxLines = 3,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("direct_clipboard_input")
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        FilledTonalButton(
+                            onClick = {
+                                val cm = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
+                                val myClip = cm?.primaryClip?.takeIf { it.itemCount > 0 }
+                                    ?.getItemAt(0)?.coerceToText(context)?.toString().orEmpty()
+                                val payload = quickPasteText.ifBlank { myClip }
+                                if (payload.isNotBlank()) {
+                                    onSendCommand("set_clipboard", payload)
+                                    Toast.makeText(
+                                        context,
+                                        if (useBengali) "হোস্ট ক্লিপবোর্ডে পাঠানো হয়েছে" else "Sent to Host clipboard",
+                                        Toast.LENGTH_SHORT
+                                    ).show()
+                                } else {
+                                    Toast.makeText(
+                                        context,
+                                        if (useBengali) "আগে টেক্সট লিখুন বা কপি করুন" else "Enter or copy text first",
+                                        Toast.LENGTH_SHORT
+                                    ).show()
+                                }
+                            },
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp)
+                                .testTag("direct_clipboard_push_btn")
+                        ) {
+                            Text(if (useBengali) "হোস্টে পাঠান" else "Push Clip", maxLines = 1)
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                onSendCommand("get_clipboard", "")
+                                Toast.makeText(
+                                    context,
+                                    if (useBengali) "হোস্ট ক্লিপবোর্ড আনা হচ্ছে..." else "Pulling Host clipboard...",
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                            },
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp)
+                                .testTag("direct_clipboard_pull_btn")
+                        ) {
+                            Text(if (useBengali) "হোস্ট থেকে আনুন" else "Pull Clip", maxLines = 1)
+                        }
+                    }
+                    Button(
+                        onClick = {
+                            if (quickPasteText.isNotBlank()) {
+                                onSendCommand("type_text", quickPasteText)
+                            }
+                        },
+                        enabled = quickPasteText.isNotBlank(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag("direct_clipboard_paste_btn")
+                    ) {
+                        Text(if (useBengali) "হোস্ট স্ক্রিনে সরাসরি পেস্ট করুন" else "Paste on Host Screen")
+                    }
                 }
             }
         }
@@ -533,7 +639,13 @@ internal fun FilesProgramBody(
     onDownloadFile: (treeUri: String, docId: String, fileName: String, onDone: (Result<String>) -> Unit) -> Unit
 ) {
     val context = LocalContext.current
+    val directVm: com.example.ui.DirectPairViewModel = androidx.lifecycle.viewmodel.compose.viewModel()
     val navStack = remember(currentTreeUri) { mutableStateListOf<String>() }
+    var activeDownloadName by remember { mutableStateOf("") }
+    var activeDownloadFraction by remember { mutableFloatStateOf(0f) }
+    var activeDownloadLabel by remember { mutableStateOf("") }
+    var activeDownloadRunning by remember { mutableStateOf(false) }
+    var previewFileTarget by remember { mutableStateOf<Triple<String, String, File>?>(null) }
 
     LaunchedEffect(Unit) {
         if (roots.isEmpty()) {
@@ -541,10 +653,64 @@ internal fun FilesProgramBody(
         }
     }
 
+    previewFileTarget?.let { (pName, pMime, pFile) ->
+        com.example.ui.screens.FilePreviewDialog(
+            fileName = pName,
+            mimeType = pMime,
+            localFile = pFile,
+            useBengali = useBengali,
+            onDismiss = { previewFileTarget = null }
+        )
+    }
+
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
+        item {
+            AnimatedVisibility(visible = activeDownloadRunning) {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("direct_p2p_download_progress_card")
+                ) {
+                    Column(
+                        modifier = Modifier.padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = activeDownloadLabel.ifBlank { activeDownloadName },
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Text(
+                                text = "${(activeDownloadFraction * 100f).toInt().coerceIn(0, 100)}%",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                        androidx.compose.material3.LinearProgressIndicator(
+                            progress = { activeDownloadFraction.coerceIn(0f, 1f) },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(6.dp)
+                                .testTag("direct_p2p_download_progress_bar")
+                        )
+                    }
+                }
+            }
+        }
         item {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -702,25 +868,96 @@ internal fun FilesProgramBody(
                             )
                         }
                         if (!file.isDir) {
+                            val canPreview = com.example.ui.screens.detectFilePreviewKind(file.name, file.mimeType) !=
+                                com.example.ui.screens.FilePreviewKind.OTHER
+                            if (canPreview && lanConnected) {
+                                FilledTonalIconButton(
+                                    onClick = {
+                                        activeDownloadRunning = true
+                                        activeDownloadName = file.name
+                                        activeDownloadFraction = 0.05f
+                                        activeDownloadLabel = if (useBengali) "প্রিভিউ: ${file.name}" else "Preview: ${file.name}"
+                                        directVm.downloadFileToCacheIfLan(
+                                            treeUri = currentTreeUri,
+                                            docId = file.docId,
+                                            fileName = file.name,
+                                            onProgress = { read, total ->
+                                                if (total > 0L) {
+                                                    activeDownloadFraction = (read.toFloat() / total.toFloat()).coerceIn(0f, 1f)
+                                                }
+                                            },
+                                            onDone = { res ->
+                                                activeDownloadRunning = false
+                                                res.onSuccess { cached ->
+                                                    previewFileTarget = Triple(file.name, file.mimeType, cached)
+                                                }.onFailure { err ->
+                                                    Toast.makeText(
+                                                        context,
+                                                        err.localizedMessage ?: "Preview failed",
+                                                        Toast.LENGTH_SHORT
+                                                    ).show()
+                                                }
+                                            }
+                                        )
+                                    },
+                                    modifier = Modifier
+                                        .size(48.dp)
+                                        .testTag("direct_file_preview_btn")
+                                ) {
+                                    Icon(
+                                        Icons.Filled.Search,
+                                        contentDescription = if (useBengali) "প্রিভিউ" else "Preview"
+                                    )
+                                }
+                            }
                             FilledTonalIconButton(
                                 onClick = {
-                                    onDownloadFile(currentTreeUri, file.docId, file.name) { res ->
-                                        res.onSuccess { path ->
-                                            Toast.makeText(
-                                                context,
-                                                if (useBengali) "ডাউনলোড হয়েছে: $path" else "Saved: $path",
-                                                Toast.LENGTH_SHORT
-                                            ).show()
-                                        }.onFailure { err ->
-                                            val msg = if (err.message == "LAN_REQUIRED") {
-                                                if (useBengali) "ডাউনলোডের জন্য একই Wi-Fi/Hotspot প্রয়োজন"
-                                                else "Same Wi-Fi/Hotspot needed for download"
-                                            } else {
-                                                err.localizedMessage ?: "Download failed"
+                                    if (!lanConnected) {
+                                        onDownloadFile(currentTreeUri, file.docId, file.name) { res ->
+                                            res.onFailure {
+                                                Toast.makeText(
+                                                    context,
+                                                    if (useBengali) "ডাউনলোডের জন্য একই Wi-Fi/Hotspot প্রয়োজন"
+                                                    else "Same Wi-Fi/Hotspot needed for download",
+                                                    Toast.LENGTH_SHORT
+                                                ).show()
                                             }
-                                            Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
                                         }
+                                        return@FilledTonalIconButton
                                     }
+                                    activeDownloadRunning = true
+                                    activeDownloadName = file.name
+                                    activeDownloadFraction = 0.05f
+                                    activeDownloadLabel = if (useBengali) "ডাউনলোড: ${file.name}" else "Downloading: ${file.name}"
+                                    directVm.downloadFileIfLan(
+                                        treeUri = currentTreeUri,
+                                        docId = file.docId,
+                                        fileName = file.name,
+                                        onProgress = { read, total ->
+                                            if (total > 0L) {
+                                                activeDownloadFraction = (read.toFloat() / total.toFloat()).coerceIn(0f, 1f)
+                                                activeDownloadLabel = "${file.name} (${formatFileSize(read)} / ${formatFileSize(total)})"
+                                            } else {
+                                                activeDownloadLabel = "${file.name} (${formatFileSize(read)})"
+                                            }
+                                        },
+                                        onDone = { res ->
+                                            activeDownloadRunning = false
+                                            res.onSuccess { path ->
+                                                Toast.makeText(
+                                                    context,
+                                                    if (useBengali) "ডাউনলোড হয়েছে: $path" else "Saved: $path",
+                                                    Toast.LENGTH_SHORT
+                                                ).show()
+                                            }.onFailure { err ->
+                                                Toast.makeText(
+                                                    context,
+                                                    err.localizedMessage ?: "Download failed",
+                                                    Toast.LENGTH_SHORT
+                                                ).show()
+                                            }
+                                        }
+                                    )
                                 },
                                 modifier = Modifier.size(48.dp)
                             ) {
@@ -743,10 +980,18 @@ internal fun RecordingsProgramBody(
     lanConnected: Boolean,
     useBengali: Boolean,
     onSendCommand: (String, String) -> Unit,
-    onBuildRecordingUrl: (String) -> String?
+    onBuildRecordingUrl: (String) -> String?,
+    connectionTransport: String = if (lanConnected) "LAN" else "CLOUD",
+    isViewingOwnAccount: Boolean = true
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     var playingId by remember { mutableStateOf<String?>(null) }
+    var loadingId by remember { mutableStateOf<String?>(null) }
+    var playingSourceLabel by remember { mutableStateOf("") }
+    var playingPosMs by remember { mutableLongStateOf(0L) }
+    var playingDurMs by remember { mutableLongStateOf(0L) }
+    var playbackSpeed by remember { mutableFloatStateOf(1.0f) }
     var mediaPlayer by remember { mutableStateOf<MediaPlayer?>(null) }
 
     fun stopPlayback() {
@@ -756,6 +1001,22 @@ internal fun RecordingsProgramBody(
         }
         mediaPlayer = null
         playingId = null
+        loadingId = null
+        playingSourceLabel = ""
+        playingPosMs = 0L
+        playingDurMs = 0L
+    }
+
+    LaunchedEffect(playingId) {
+        while (playingId != null) {
+            val mp = mediaPlayer
+            if (mp != null) {
+                playingPosMs = runCatching { mp.currentPosition.toLong() }.getOrDefault(playingPosMs)
+                val d = runCatching { mp.duration.toLong() }.getOrDefault(playingDurMs)
+                if (d > 0L) playingDurMs = d
+            }
+            delay(250L)
+        }
     }
 
     DisposableEffect(Unit) {
@@ -768,22 +1029,11 @@ internal fun RecordingsProgramBody(
         }
     }
 
-    fun togglePlay(rec: DirectRecordingItem) {
-        if (playingId == rec.id) {
-            stopPlayback()
-            return
-        }
-        val url = onBuildRecordingUrl(rec.id)
-        if (url.isNullOrBlank()) {
-            Toast.makeText(
-                context,
-                if (useBengali) "প্লে করতে দুটি ফোন একই Wi-Fi/Hotspot-এ রাখুন।"
-                else "Connect on same Wi-Fi/Hotspot to stream recording audio.",
-                Toast.LENGTH_SHORT
-            ).show()
-            return
-        }
-        stopPlayback()
+    fun startMediaPlayer(
+        rec: DirectRecordingItem,
+        dataSource: String,
+        sourceLabel: String
+    ) {
         runCatching {
             val mp = MediaPlayer().apply {
                 setAudioAttributes(
@@ -792,10 +1042,18 @@ internal fun RecordingsProgramBody(
                         .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
                         .build()
                 )
-                setDataSource(url)
+                setDataSource(dataSource)
                 setOnPreparedListener {
+                    if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.M) {
+                        runCatching { it.playbackParams = it.playbackParams.setSpeed(playbackSpeed) }
+                    }
+                    playingDurMs = runCatching { it.duration.toLong() }
+                        .getOrDefault(rec.durationMs)
+                        .coerceAtLeast(rec.durationMs)
                     it.start()
+                    loadingId = null
                     playingId = rec.id
+                    playingSourceLabel = sourceLabel
                 }
                 setOnCompletionListener { stopPlayback() }
                 setOnErrorListener { _, _, _ ->
@@ -820,10 +1078,101 @@ internal fun RecordingsProgramBody(
         }
     }
 
+    fun togglePlay(rec: DirectRecordingItem) {
+        if (playingId == rec.id) {
+            stopPlayback()
+            return
+        }
+        stopPlayback()
+        loadingId = rec.id
+
+        // 1) Fast P2P path (Tailscale or Local LAN) — zero Firestore quota, HTTP Range seekable
+        val url = onBuildRecordingUrl(rec.id)
+        if (!url.isNullOrBlank()) {
+            val label = if (connectionTransport == "TAILSCALE") "TAILSCALE P2P" else "LAN P2P"
+            startMediaPlayer(rec, url, label)
+            return
+        }
+
+        // 2) Fallback: play privately from user's Google Account cloud backup (hidden cache)
+        if (isViewingOwnAccount) {
+            scope.launch {
+                val hiddenDir = File(context.cacheDir, "cloud_recordings_hidden").apply {
+                    mkdirs()
+                    runCatching { File(this, ".nomedia").createNewFile() }
+                }
+                val docId = if (rec.id.startsWith("rec_")) rec.id else "rec_${rec.id}"
+                val targetFile = File(hiddenDir, "$docId.m4a")
+                if (targetFile.exists() && targetFile.length() > 0L) {
+                    startMediaPlayer(rec, targetFile.absolutePath, "ACCOUNT CLOUD")
+                    return@launch
+                }
+                val res = runCatching {
+                    com.example.data.remote.FirebaseCloudRepository(context)
+                        .downloadRecordingAudioToHiddenFile(docId, targetFile)
+                        .getOrThrow()
+                }
+                res.onSuccess { file ->
+                    startMediaPlayer(rec, file.absolutePath, "ACCOUNT CLOUD")
+                }.onFailure {
+                    stopPlayback()
+                    Toast.makeText(
+                        context,
+                        if (useBengali) {
+                            "Tailscale/LAN চালু রাখুন অথবা হোস্ট ফোন থেকে অ্যাকাউন্ট ব্যাকআপ সম্পন্ন করুন।"
+                        } else {
+                            "Turn on Tailscale/LAN P2P or wait for Host account backup."
+                        },
+                        Toast.LENGTH_LONG
+                    ).show()
+                }
+            }
+            return
+        }
+
+        stopPlayback()
+        Toast.makeText(
+            context,
+            if (useBengali) "প্লে করতে Tailscale বা একই Wi-Fi/Hotspot কানেক্ট করুন।"
+            else "Connect Tailscale or same Wi-Fi/Hotspot to stream recording audio.",
+            Toast.LENGTH_SHORT
+        ).show()
+    }
+
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
+        item {
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier.padding(12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Icon(
+                        Icons.Filled.Lock,
+                        contentDescription = "Hidden vault",
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Text(
+                        text = if (useBengali) {
+                            "রেকর্ডিং ফোনে হাইড করে ও অ্যাকাউন্টে সেভ রাখা হয়। Tailscale/LAN-এ ফ্রি বা অ্যাকাউন্ট ক্লাউড থেকে সরাসরি শুনুন।"
+                        } else {
+                            "Recordings are hidden on phone & saved in your account. Stream free via Tailscale/LAN or play from Account Cloud."
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer
+                    )
+                }
+            }
+        }
         item {
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 FilledTonalButton(
@@ -847,26 +1196,6 @@ internal fun RecordingsProgramBody(
                     Icon(Icons.Filled.CloudSync, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
                     Text(if (useBengali) "ক্লাউড সিঙ্ক" else "Sync Now")
-                }
-            }
-        }
-        if (!lanConnected) {
-            item {
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.65f),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text(
-                        text = if (useBengali) {
-                            "সরাসরি অডিও শুনতে একই Wi-Fi/Hotspot কানেকশন প্রয়োজন।"
-                        } else {
-                            "Same Wi-Fi/Hotspot connection is needed to stream call recording audio."
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSecondaryContainer,
-                        modifier = Modifier.padding(12.dp)
-                    )
                 }
             }
         }
@@ -894,9 +1223,11 @@ internal fun RecordingsProgramBody(
         } else {
             items(recordings, key = { it.id }) { rec ->
                 val isPlaying = playingId == rec.id
+                val isLoading = loadingId == rec.id
+                val playbackKey = rec.id.toLongOrNull() ?: rec.id.hashCode().toLong()
                 Surface(
                     shape = RoundedCornerShape(14.dp),
-                    color = if (isPlaying) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f)
+                    color = if (isPlaying) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
                     else MaterialTheme.colorScheme.surface,
                     border = BorderStroke(
                         1.dp,
@@ -904,39 +1235,83 @@ internal fun RecordingsProgramBody(
                     ),
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Row(
+                    Column(
                         modifier = Modifier.padding(12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Icon(
-                            Icons.Filled.GraphicEq,
-                            contentDescription = null,
-                            tint = if (isPlaying) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            Text(
-                                text = rec.title,
-                                style = MaterialTheme.typography.bodyMedium,
-                                fontWeight = FontWeight.SemiBold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Text(
-                                text = "${rec.callMode} • ${formatDuration(rec.durationMs)} • ${formatFileSize(rec.fileSizeBytes)}",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                        FilledTonalIconButton(
-                            onClick = { togglePlay(rec) },
-                            modifier = Modifier.size(48.dp)
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             Icon(
-                                imageVector = if (isPlaying) Icons.Filled.Stop else Icons.Filled.PlayArrow,
-                                contentDescription = if (isPlaying) "Stop" else "Play"
+                                if (isPlaying) Icons.Filled.CloudDone else Icons.Filled.GraphicEq,
+                                contentDescription = null,
+                                tint = if (isPlaying) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(
+                                    text = rec.title,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = buildString {
+                                        append("${rec.callMode} • ${formatDuration(rec.durationMs)} • ${formatFileSize(rec.fileSizeBytes)}")
+                                        if (isPlaying && playingSourceLabel.isNotBlank()) {
+                                            append(" • $playingSourceLabel")
+                                        }
+                                    },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            FilledTonalIconButton(
+                                onClick = { togglePlay(rec) },
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .testTag("direct_play_recording_${rec.id}")
+                            ) {
+                                if (isLoading) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(18.dp),
+                                        strokeWidth = 2.dp
+                                    )
+                                } else {
+                                    Icon(
+                                        imageVector = if (isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                                        contentDescription = if (isPlaying) "Pause" else "Play"
+                                    )
+                                }
+                            }
+                        }
+                        AnimatedVisibility(visible = isPlaying) {
+                            WaveformPlayerBar(
+                                recordingId = playbackKey,
+                                positionMs = playingPosMs,
+                                durationMs = playingDurMs.coerceAtLeast(rec.durationMs),
+                                playbackSpeed = playbackSpeed,
+                                onSeekFraction = { frac ->
+                                    val mp = mediaPlayer ?: return@WaveformPlayerBar
+                                    val dur = runCatching { mp.duration }.getOrDefault(0)
+                                    if (dur > 0) {
+                                        val target = (dur * frac.coerceIn(0f, 1f)).toInt()
+                                        runCatching { mp.seekTo(target) }
+                                        playingPosMs = target.toLong()
+                                    }
+                                },
+                                onChangeSpeed = { next ->
+                                    playbackSpeed = next.coerceIn(0.5f, 2.5f)
+                                    val mp = mediaPlayer ?: return@WaveformPlayerBar
+                                    if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.M) {
+                                        runCatching {
+                                            mp.playbackParams = mp.playbackParams.setSpeed(playbackSpeed)
+                                        }
+                                    }
+                                }
                             )
                         }
                     }
@@ -975,6 +1350,34 @@ internal fun MacrosProgramBody(
                 Icon(Icons.Filled.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(6.dp))
                 Text(if (useBengali) "ম্যাক্রো রিফ্রেশ করুন" else "Refresh Macros")
+            }
+        }
+        item {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = if (useBengali) "ওয়ান-ট্যাপ টেমপ্লেট" else "One-Tap Templates",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold
+                )
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    com.example.service.MacroTemplates.ALL.forEach { tpl ->
+                        FilledTonalButton(
+                            onClick = {
+                                onSendCommand("admin_run_cmd", tpl.commands.firstOrNull() ?: "status")
+                            },
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("direct_macro_tpl_${tpl.id}")
+                        ) {
+                            Icon(Icons.Filled.Bolt, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text(if (useBengali) tpl.nameBn else tpl.nameEn, maxLines = 1)
+                        }
+                    }
+                }
             }
         }
         if (macros.isEmpty()) {

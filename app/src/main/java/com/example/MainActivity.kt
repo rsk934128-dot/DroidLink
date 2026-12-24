@@ -643,6 +643,8 @@ private fun DroidLinkAuthenticatedShell(
         MutableStateFlow<CloudUiState<List<CloudRecordingLog>>>(CloudUiState.Success(emptyList()))
     }
     val emptySyncErrorFlow = remember { MutableStateFlow<String?>(null) }
+    val emptyUploadingIdsFlow = remember { MutableStateFlow<Set<String>>(emptySet()) }
+    val emptyBackupMsgFlow = remember { MutableStateFlow<String?>(null) }
 
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val liveState by viewModel.liveState.collectAsStateWithLifecycle()
@@ -655,6 +657,8 @@ private fun DroidLinkAuthenticatedShell(
     val cloudDevicesState by (cloudViewModel?.devicesState ?: emptyDevicesFlow).collectAsStateWithLifecycle()
     val cloudRecordingsState by (cloudViewModel?.recordingsState ?: emptyRecordingsFlow).collectAsStateWithLifecycle()
     val lastSyncError by (cloudViewModel?.lastSyncError ?: emptySyncErrorFlow).collectAsStateWithLifecycle()
+    val audioUploadingIds by (cloudViewModel?.audioUploadingIds ?: emptyUploadingIdsFlow).collectAsStateWithLifecycle()
+    val lastBackupMessage by (cloudViewModel?.lastBackupMessage ?: emptyBackupMsgFlow).collectAsStateWithLifecycle()
 
     val strings = AppStrings.forLang(settings.useBengaliUi)
 
@@ -754,6 +758,13 @@ private fun DroidLinkAuthenticatedShell(
     LaunchedEffect(lastSyncError) {
         lastSyncError?.let { err ->
             snackbarHostState.showSnackbar(err)
+        }
+    }
+
+    LaunchedEffect(lastBackupMessage) {
+        lastBackupMessage?.let { msg ->
+            snackbarHostState.showSnackbar(msg)
+            cloudViewModel?.clearBackupMessage()
         }
     }
 
@@ -1807,6 +1818,7 @@ private fun DroidLinkAuthenticatedShell(
                         LaunchedEffect(settings.recordingAutoDeleteDays) {
                             viewModel.runRecordingAutoCleanupIfNeeded()
                         }
+                        val cloudRecordingsList = (cloudRecordingsState as? CloudUiState.Success)?.data.orEmpty()
                         RecordingsScreen(
                             strings = strings,
                             recordings = recordings,
@@ -1815,7 +1827,16 @@ private fun DroidLinkAuthenticatedShell(
                             onSelectFilter = { viewModel.setFilter(it) },
                             onTogglePlay = { viewModel.toggleAudioPlayback(it) },
                             onUploadNow = { viewModel.uploadRecordingNow(it) },
-                            onSyncAll = { viewModel.syncAllPending() },
+                            onSyncAll = {
+                                viewModel.syncAllPending()
+                                if (cloudViewModel != null && settings.deviceId.isNotBlank()) {
+                                    cloudViewModel.syncRecordingsMetadata(
+                                        recordings = recordings,
+                                        deviceId = settings.deviceId,
+                                        deviceName = settings.deviceName
+                                    )
+                                }
+                            },
                             onDelete = { viewModel.deleteRecording(it) },
                             selectedMinDuration = feedback.selectedMinDuration,
                             onSelectMinDuration = { viewModel.setMinDurationFilter(it) },
@@ -1844,7 +1865,39 @@ private fun DroidLinkAuthenticatedShell(
                             onToggleStar = { viewModel.toggleStarredRecording(it) },
                             retentionDays = settings.recordingAutoDeleteDays,
                             onSetRetentionDays = { viewModel.setRecordingAutoDeleteDays(it) },
-                            portalBaseUrl = liveState.portalUrl
+                            portalBaseUrl = liveState.portalUrl,
+                            cloudRecordings = cloudRecordingsList,
+                            audioUploadingIds = audioUploadingIds,
+                            isAccountSignedIn = cloudViewModel != null,
+                            onBackupRecordingToAccount = { rec ->
+                                if (cloudViewModel != null && settings.deviceId.isNotBlank()) {
+                                    cloudViewModel.backupRecordingAudioNow(
+                                        recording = rec,
+                                        deviceId = settings.deviceId,
+                                        deviceName = settings.deviceName
+                                    )
+                                }
+                            },
+                            onPlayCloudRecording = { cloudRec ->
+                                val cloudKey = -100_000L - kotlin.math.abs(cloudRec.id.hashCode().toLong() % 1_000_000L)
+                                if (feedback.playingRecordingId == cloudKey) {
+                                    viewModel.toggleAudioFilePlayback(cloudKey, java.io.File(""), cloudRec.durationMs)
+                                } else {
+                                    cloudViewModel?.downloadCloudAudioToHiddenCache(
+                                        recordingDocId = cloudRec.id,
+                                        cacheDir = viewModel.cloudCacheDir(),
+                                        onReady = { file ->
+                                            viewModel.toggleAudioFilePlayback(cloudKey, file, cloudRec.durationMs)
+                                        },
+                                        onError = { err ->
+                                            viewModel.showMessage(err)
+                                        }
+                                    )
+                                }
+                            },
+                            onDeleteCloudRecording = { cloudRec ->
+                                cloudViewModel?.deleteCloudRecording(cloudRec.id)
+                            }
                         )
                     }
 

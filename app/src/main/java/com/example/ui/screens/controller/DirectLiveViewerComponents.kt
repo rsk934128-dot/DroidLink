@@ -144,6 +144,7 @@ internal fun DirectLiveViewportCard(
     lanConnected: Boolean = false,
     streamMode: String = if (ecoQuality) "ECO" else "AUTO",
     connectionTransport: String = if (lanConnected) "LAN" else "CLOUD",
+    lastCommandChannel: String = "",
     connectionLatencyMs: Long? = null,
     isReconnecting: Boolean = false,
     onSetStreamMode: ((String) -> Unit)? = null,
@@ -259,9 +260,9 @@ internal fun DirectLiveViewportCard(
                         )
                     }
                     val transportLabel = when (connectionTransport) {
-                        "TAILSCALE" -> "TAILSCALE"
-                        "LAN" -> "LAN FAST"
-                        else -> if (lanConnected) "LAN FAST" else "CLOUD"
+                        "TAILSCALE" -> "TAILSCALE P2P"
+                        "LAN" -> "LAN P2P"
+                        else -> if (lanConnected) "LAN P2P" else "CLOUD"
                     }
                     val isDirectTransport = connectionTransport == "TAILSCALE" || connectionTransport == "LAN" || lanConnected
                     Surface(
@@ -277,6 +278,23 @@ internal fun DirectLiveViewportCard(
                             else MaterialTheme.colorScheme.onSecondaryContainer,
                             modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
                         )
+                    }
+                    if (lastCommandChannel.isNotBlank()) {
+                        val isP2pCmd = lastCommandChannel == "P2P"
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = if (isP2pCmd) MaterialTheme.colorScheme.tertiaryContainer
+                            else MaterialTheme.colorScheme.surfaceVariant
+                        ) {
+                            Text(
+                                text = if (isP2pCmd) "CMD: P2P FREE" else "CMD: CLOUD",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = if (isP2pCmd) MaterialTheme.colorScheme.onTertiaryContainer
+                                else MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+                            )
+                        }
                     }
                     if (connectionLatencyMs != null && connectionLatencyMs > 0L) {
                         Surface(

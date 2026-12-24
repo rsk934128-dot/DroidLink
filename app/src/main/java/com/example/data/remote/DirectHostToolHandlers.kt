@@ -87,6 +87,49 @@ internal object DirectHostToolHandlers {
                 val ok = shizukuOk || sysOk
                 ok to if (ok) "Brightness set to $pct%" else "Enable Shizuku or Modify System Settings on Host phone."
             }
+            "get_brightness" -> {
+                val raw = runCatching {
+                    Settings.System.getInt(appCtx.contentResolver, Settings.System.SCREEN_BRIGHTNESS)
+                }.getOrDefault(160)
+                val pct = (((raw - 5).coerceAtLeast(0) / 250f) * 100f).toInt().coerceIn(5, 100)
+                true to JSONObject().put("brightness", pct).toString()
+            }
+            "get_clipboard" -> {
+                val text = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                    runCatching {
+                        val cm = appCtx.getSystemService(Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
+                        val clip = cm?.primaryClip
+                        if (clip != null && clip.itemCount > 0) {
+                            clip.getItemAt(0).coerceToText(appCtx)?.toString().orEmpty()
+                        } else ""
+                    }.getOrDefault("")
+                }
+                true to JSONObject().put("text", text.take(1200)).toString()
+            }
+            "set_clipboard", "type_text" -> {
+                val payloadText = commandText.take(1200)
+                if (payloadText.isEmpty()) {
+                    false to "Clipboard text is empty."
+                } else {
+                    val copied = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                        runCatching {
+                            val cm = appCtx.getSystemService(Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
+                                ?: return@runCatching false
+                            cm.setPrimaryClip(android.content.ClipData.newPlainText("DroidLink Sync", payloadText))
+                            true
+                        }.getOrDefault(false)
+                    }
+                    if (type.equals("type_text", ignoreCase = true) && copied) {
+                        val pasted = com.example.service.RemoteControlAccessibilityService.instance
+                            ?.performGlobalNav("PASTE") == true
+                        true to if (pasted) "Pasted ${payloadText.length} chars on Host."
+                        else "Copied ${payloadText.length} chars to Host clipboard (focus a text box to paste)."
+                    } else {
+                        copied to if (copied) "Synced ${payloadText.length} chars to Host clipboard."
+                        else "Failed to update Host clipboard."
+                    }
+                }
+            }
             "list_apps" -> {
                 val pm = appCtx.packageManager
                 val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)

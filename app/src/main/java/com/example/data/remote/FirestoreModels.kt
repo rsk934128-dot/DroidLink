@@ -103,6 +103,8 @@ data class CloudRecordingLog(
     val durationMs: Long = 0L,
     val fileSizeBytes: Long = 0L,
     val syncStatus: String = "PENDING",
+    val hasCloudAudio: Boolean = false,
+    val audioChunkCount: Int = 0,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 )

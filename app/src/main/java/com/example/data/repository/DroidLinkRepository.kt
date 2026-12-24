@@ -253,4 +253,14 @@ class DroidLinkRepository(
             }
         }
     }
+
+    fun cloudCacheDir(): File {
+        return File(context.cacheDir, "cloud_recordings_hidden").apply {
+            mkdirs()
+            runCatching {
+                val noMedia = File(this, ".nomedia")
+                if (!noMedia.exists()) noMedia.createNewFile()
+            }
+        }
+    }
 }

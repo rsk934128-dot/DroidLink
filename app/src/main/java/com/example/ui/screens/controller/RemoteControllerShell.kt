@@ -525,7 +525,7 @@ fun RemoteControllerShell(
                         onToggleMicListening = { directVm.toggleMicListening() },
                         onSelectFileFolder = { treeUri, docId -> directVm.selectFileFolder(treeUri, docId, useBengali) },
                         onDownloadFile = { treeUri, docId, fileName, onDone ->
-                            directVm.downloadFileIfLan(treeUri, docId, fileName, onDone)
+                            directVm.downloadFileIfLan(treeUri, docId, fileName, onDone = onDone)
                         },
                         onBuildRecordingUrl = { recId -> directVm.buildRecordingAudioUrlIfLan(recId) },
                         onOpenQrScanner = {

@@ -53,6 +53,7 @@ import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.LocationOn
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Map
 import androidx.compose.material.icons.filled.MicNone
 import androidx.compose.material.icons.filled.Pause
@@ -69,6 +70,7 @@ import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -164,7 +166,13 @@ fun RecordingsScreen(
     onToggleStar: (Long) -> Unit = {},
     retentionDays: Int = 0,
     onSetRetentionDays: (Int) -> Unit = {},
-    portalBaseUrl: String? = null
+    portalBaseUrl: String? = null,
+    cloudRecordings: List<com.example.data.remote.CloudRecordingLog> = emptyList(),
+    audioUploadingIds: Set<String> = emptySet(),
+    onBackupRecordingToAccount: (CallRecordingEntity) -> Unit = {},
+    onPlayCloudRecording: (com.example.data.remote.CloudRecordingLog) -> Unit = {},
+    onDeleteCloudRecording: (com.example.data.remote.CloudRecordingLog) -> Unit = {},
+    isAccountSignedIn: Boolean = false
 ) {
     if (onBack != null) {
         BackHandler(onBack = onBack)
@@ -347,6 +355,51 @@ fun RecordingsScreen(
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
+                            }
+                        }
+                        val cloudAudioCount = remember(cloudRecordings) {
+                            cloudRecordings.count { it.hasCloudAudio }
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.28f)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("recordings_hidden_vault_banner")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Lock,
+                                    contentDescription = "Hidden private vault",
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = if (useBengaliUi) {
+                                            "ফোনে হাইড করে সংরক্ষিত • অ্যাকাউন্ট ব্যাকআপ ($cloudAudioCount)"
+                                        } else {
+                                            "Hidden Vault on Phone • Saved in Account ($cloudAudioCount)"
+                                        },
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.onPrimaryContainer
+                                    )
+                                    Text(
+                                        text = if (useBengaliUi) {
+                                            "ফাইল ম্যানেজারে হাইড থাকে • লো-সাইজ ভয়েস (~০.১২ MB/মিনিট), শুধু অ্যাপেই প্লে হবে।"
+                                        } else {
+                                            "Hidden from File Manager • Compact voice (~0.12 MB/min), plays privately in app."
+                                        },
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f)
+                                    )
+                                }
                             }
                         }
                         Row(
@@ -1028,13 +1081,20 @@ fun RecordingsScreen(
                     }
                 }
             } else {
+                val cloudAudioMap = cloudRecordings.associateBy { it.id }
                 items(filtered, key = { it.id }) { item ->
+                    val docId = "rec_${item.id}"
+                    val hasAccountAudio = cloudAudioMap[docId]?.hasCloudAudio == true
+                    val isUploadingAudio = docId in audioUploadingIds
                     Box(modifier = Modifier.padding(horizontal = 16.dp)) {
                         RecordingItemCard(
                             item = item,
                             strings = strings,
                             isPlaying = playingId == item.id,
                             isStarred = item.id in starredIds,
+                            hasAccountAudio = hasAccountAudio,
+                            isUploadingAccountAudio = isUploadingAudio,
+                            isAccountSignedIn = isAccountSignedIn,
                             playingPositionMs = if (playingId == item.id) playingPositionMs else 0L,
                             playingDurationMs = if (playingId == item.id) playingDurationMs else item.durationMs,
                             playbackSpeed = playbackSpeed,
@@ -1049,7 +1109,13 @@ fun RecordingsScreen(
                                 )
                             },
                             onTogglePlay = { onTogglePlay(item) },
-                            onUploadNow = { onUploadNow(item.id) },
+                            onUploadNow = {
+                                onUploadNow(item.id)
+                                if (isAccountSignedIn && !hasAccountAudio) {
+                                    onBackupRecordingToAccount(item)
+                                }
+                            },
+                            onBackupToAccount = { onBackupRecordingToAccount(item) },
                             onDelete = { onDelete(item) },
                             onOpenAddTag = {
                                 tagTargetRecording = item
@@ -1064,6 +1130,97 @@ fun RecordingsScreen(
                             onSaveNotes = { notes -> onSaveNotes(item.id, notes) },
                             onOpenNotesModal = { notesModalTargetRecording = item }
                         )
+                    }
+                }
+            }
+
+            val localDocIds = recordings.map { "rec_${it.id}" }.toSet()
+            val remoteAccountRecordings = cloudRecordings.filter {
+                it.hasCloudAudio && it.id !in localDocIds
+            }
+            if (remoteAccountRecordings.isNotEmpty()) {
+                item(key = "account_recordings_header") {
+                    Text(
+                        text = if (useBengaliUi) {
+                            "অ্যাকাউন্টে সংরক্ষিত (অন্য ফোন থেকে)"
+                        } else {
+                            "Saved in Account (Other Phones)"
+                        },
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
+                    )
+                }
+                items(remoteAccountRecordings, key = { "cloud_${it.id}" }) { cloudRec ->
+                    val cloudKey = -100_000L - kotlin.math.abs(cloudRec.id.hashCode().toLong() % 1_000_000L)
+                    val isPlayingCloud = playingId == cloudKey
+                    Box(modifier = Modifier.padding(horizontal = 16.dp)) {
+                        ConsoleCard(
+                            isActive = isPlayingCloud,
+                            accentColor = MaterialTheme.colorScheme.tertiary
+                        ) {
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.CloudDone,
+                                        contentDescription = "Saved in Google Account",
+                                        tint = MaterialTheme.colorScheme.tertiary,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = cloudRec.title.ifBlank { "Call Recording" },
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.SemiBold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = "${cloudRec.deviceName} • ${cloudRec.durationMs / 1000}s • ${String.format(Locale.US, "%.1f KB", cloudRec.fileSizeBytes / 1024f)}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    FilledTonalIconButton(
+                                        onClick = { onPlayCloudRecording(cloudRec) },
+                                        modifier = Modifier
+                                            .size(48.dp)
+                                            .testTag("play_cloud_recording_${cloudRec.id}")
+                                    ) {
+                                        Icon(
+                                            imageVector = if (isPlayingCloud) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                                            contentDescription = if (isPlayingCloud) "Pause" else "Play"
+                                        )
+                                    }
+                                    IconButton(
+                                        onClick = { onDeleteCloudRecording(cloudRec) },
+                                        modifier = Modifier
+                                            .size(48.dp)
+                                            .testTag("delete_cloud_recording_${cloudRec.id}")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Filled.DeleteOutline,
+                                            contentDescription = "Delete from account",
+                                            tint = MaterialTheme.colorScheme.error
+                                        )
+                                    }
+                                }
+                                AnimatedVisibility(visible = isPlayingCloud) {
+                                    WaveformPlayerBar(
+                                        recordingId = cloudKey,
+                                        positionMs = playingPositionMs,
+                                        durationMs = playingDurationMs.coerceAtLeast(cloudRec.durationMs),
+                                        playbackSpeed = playbackSpeed,
+                                        onSeekFraction = onSeekPlaybackFraction,
+                                        onChangeSpeed = onChangePlaybackSpeed
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -1155,6 +1312,9 @@ private fun RecordingItemCard(
     strings: LocalizedText,
     isPlaying: Boolean,
     isStarred: Boolean,
+    hasAccountAudio: Boolean = false,
+    isUploadingAccountAudio: Boolean = false,
+    isAccountSignedIn: Boolean = false,
     playingPositionMs: Long,
     playingDurationMs: Long,
     playbackSpeed: Float,
@@ -1164,6 +1324,7 @@ private fun RecordingItemCard(
     onShare: () -> Unit,
     onTogglePlay: () -> Unit,
     onUploadNow: () -> Unit,
+    onBackupToAccount: () -> Unit = {},
     onDelete: () -> Unit,
     onOpenAddTag: () -> Unit,
     onOpenMap: () -> Unit,
@@ -1402,7 +1563,38 @@ private fun RecordingItemCard(
                         contentDescription = "Share recording"
                     )
                 }
-                if (!isSynced) {
+                if (isUploadingAccountAudio) {
+                    Box(
+                        modifier = Modifier.size(48.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(20.dp),
+                            strokeWidth = 2.dp
+                        )
+                    }
+                } else if (hasAccountAudio) {
+                    Icon(
+                        imageVector = Icons.Filled.CloudDone,
+                        contentDescription = "Saved in Google Account",
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier
+                            .padding(8.dp)
+                            .size(22.dp)
+                    )
+                } else if (isAccountSignedIn) {
+                    FilledTonalIconButton(
+                        onClick = onBackupToAccount,
+                        modifier = Modifier
+                            .size(48.dp)
+                            .testTag("backup_account_recording_${item.id}")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.CloudUpload,
+                            contentDescription = "Save audio to Google account"
+                        )
+                    }
+                } else if (!isSynced) {
                     FilledTonalIconButton(
                         onClick = onUploadNow,
                         modifier = Modifier

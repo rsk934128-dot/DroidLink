@@ -449,6 +449,13 @@ fun ControllerFleetTab(
             }
         }
 
+        item {
+            com.example.ui.screens.HealthTrendChartsCard(
+                useBengali = useBengali,
+                offlineDeviceNames = state.devices.filter { !it.online }.map { it.deviceName }
+            )
+        }
+
         if (active != null) {
             item {
                 ConsoleCard(

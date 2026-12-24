@@ -254,6 +254,84 @@ fun PortalScreen(
                 }
             }
 
+            val hasActiveMediaNow = liveState.isCameraStreaming ||
+                liveState.isMicExchangeActive ||
+                liveState.isScreenMonitoring
+            if (hasActiveMediaNow) {
+                item(key = "active_media_stop_banner") {
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = MaterialTheme.colorScheme.errorContainer,
+                        border = androidx.compose.foundation.BorderStroke(
+                            1.dp,
+                            MaterialTheme.colorScheme.error.copy(alpha = 0.4f)
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("portal_active_media_banner")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Videocam,
+                                contentDescription = "Active camera or microphone session",
+                                tint = MaterialTheme.colorScheme.onErrorContainer,
+                                modifier = Modifier.size(22.dp)
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                val activeLabels = buildList {
+                                    if (liveState.isCameraStreaming) add(if (settings.useBengaliUi) "ক্যামেরা" else "Camera")
+                                    if (liveState.isMicExchangeActive) add(if (settings.useBengaliUi) "মাইক্রোফোন" else "Mic")
+                                    if (liveState.isScreenMonitoring) add(if (settings.useBengaliUi) "স্ক্রিন" else "Screen")
+                                }.joinToString(" • ")
+                                Text(
+                                    text = if (settings.useBengaliUi) {
+                                        "সেশন চালু আছে: $activeLabels"
+                                    } else {
+                                        "Active now: $activeLabels"
+                                    },
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = MaterialTheme.colorScheme.onErrorContainer
+                                )
+                                Text(
+                                    text = if (settings.useBengaliUi) {
+                                        "ভিউয়ার বন্ধ হলে অটো-বন্ধ হবে, অথবা এখনই বন্ধ করুন।"
+                                    } else {
+                                        "Auto-stops when viewer leaves, or tap to stop right now."
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onErrorContainer.copy(alpha = 0.85f)
+                                )
+                            }
+                            Button(
+                                onClick = {
+                                    com.example.service.RemoteSessionWatchdog.stopAllRemoteMedia(
+                                        context,
+                                        "Camera, mic & screen stopped by owner"
+                                    )
+                                    onCopiedMessage(
+                                        if (settings.useBengaliUi) "ক্যামেরা, মাইক ও স্ক্রিন বন্ধ করা হয়েছে।"
+                                        else "Camera, mic & screen stopped."
+                                    )
+                                },
+                                colors = androidx.compose.material3.ButtonDefaults.buttonColors(
+                                    containerColor = MaterialTheme.colorScheme.error,
+                                    contentColor = MaterialTheme.colorScheme.onError
+                                ),
+                                modifier = Modifier
+                                    .height(48.dp)
+                                    .testTag("portal_stop_all_media_button")
+                            ) {
+                                Text(if (settings.useBengaliUi) "বন্ধ করুন" else "Stop All")
+                            }
+                        }
+                    }
+                }
+            }
+
             item {
                 ConnectionDiagnosticsCard(
                     liveState = liveState,

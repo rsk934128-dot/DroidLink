@@ -68,6 +68,16 @@ service cloud.firestore {
              data.durationMs is int && data.durationMs >= 0 && data.durationMs <= 86400000 &&
              data.fileSizeBytes is int && data.fileSizeBytes >= 0 && data.fileSizeBytes <= 1073741824 &&
              data.syncStatus is string && data.syncStatus in ['PENDING', 'SYNCED', 'FAILED'] &&
+             (!('hasCloudAudio' in data) || data.hasCloudAudio is bool) &&
+             (!('audioChunkCount' in data) || (data.audioChunkCount is int && data.audioChunkCount >= 0 && data.audioChunkCount <= 100)) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidRecordingAudioChunk(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.index is int && data.index >= 0 && data.index <= 100 &&
+             data.totalChunks is int && data.totalChunks >= 1 && data.totalChunks <= 101 &&
+             data.dataBase64 is string && data.dataBase64.size() >= 1 && data.dataBase64.size() <= 260000 &&
              isValidTimestamp(data.updatedAt);
     }
 
@@ -276,7 +286,8 @@ service cloud.firestore {
                        ]) &&
                        incoming().keys().hasOnly([
                          'userId', 'deviceId', 'deviceName', 'title',
-                         'callMode', 'durationMs', 'fileSizeBytes', 'syncStatus', 'createdAt', 'updatedAt'
+                         'callMode', 'durationMs', 'fileSizeBytes', 'syncStatus',
+                         'hasCloudAudio', 'audioChunkCount', 'createdAt', 'updatedAt'
                        ]) &&
                        isValidTimestamp(incoming().createdAt) &&
                        isValidRecordingLog(incoming());
@@ -287,10 +298,30 @@ service cloud.firestore {
                        incoming().userId == existing().userId &&
                        incoming().createdAt == existing().createdAt &&
                        incoming().diff(existing()).affectedKeys().hasOnly([
-                         'deviceName', 'title', 'syncStatus', 'durationMs', 'fileSizeBytes', 'updatedAt'
+                         'deviceName', 'title', 'syncStatus', 'durationMs', 'fileSizeBytes',
+                         'hasCloudAudio', 'audioChunkCount', 'updatedAt'
                        ]);
 
       allow delete: if isOwner(userId) && isValidId(recordingId);
+
+      match /audioChunks/{chunkId} {
+        allow get: if isOwner(userId) && isValidId(recordingId) && isValidId(chunkId);
+        allow list: if isOwner(userId) && isValidId(recordingId);
+
+        allow create, update: if isOwner(userId) &&
+                                 isValidId(recordingId) &&
+                                 isValidId(chunkId) &&
+                                 incoming().userId == request.auth.uid &&
+                                 incoming().keys().hasAll([
+                                   'userId', 'index', 'totalChunks', 'dataBase64', 'updatedAt'
+                                 ]) &&
+                                 incoming().keys().hasOnly([
+                                   'userId', 'index', 'totalChunks', 'dataBase64', 'updatedAt'
+                                 ]) &&
+                                 isValidRecordingAudioChunk(incoming());
+
+        allow delete: if isOwner(userId) && isValidId(recordingId) && isValidId(chunkId);
+      }
     }
 
     match /users/{userId}/pairedHosts/{hostUid} {

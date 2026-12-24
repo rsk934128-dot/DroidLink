@@ -374,6 +374,26 @@ fun NetworkMapScreen(
                         }
                     }
 
+                    val radarCenterLat = geoLatText.toDoubleOrNull() ?: settings.geofenceLat
+                    val radarCenterLon = geoLonText.toDoubleOrNull() ?: settings.geofenceLon
+                    val radarRadius = geoRadiusText.toIntOrNull()?.coerceIn(50, 50_000) ?: settings.geofenceRadiusMeters
+                    if (liveState.geofenceConfigured || (radarCenterLat != 0.0 || radarCenterLon != 0.0)) {
+                        GeofenceRadarView(
+                            useBengali = settings.useBengaliUi,
+                            zoneName = geoName.ifBlank { liveState.geofenceName },
+                            centerLat = radarCenterLat,
+                            centerLon = radarCenterLon,
+                            radiusMeters = radarRadius,
+                            deviceLat = liveState.gpsLat,
+                            deviceLon = liveState.gpsLon,
+                            distanceMeters = liveState.geofenceDistanceMeters,
+                            breached = liveState.geofenceBreached,
+                            onQuickSelectRadius = { preset ->
+                                geoRadiusText = preset.toString()
+                            }
+                        )
+                    }
+
                     if (liveState.geofenceConfigured && liveState.geofenceDistanceMeters != null) {
                         Surface(
                             shape = RoundedCornerShape(12.dp),

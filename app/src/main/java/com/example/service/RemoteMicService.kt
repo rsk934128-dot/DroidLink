@@ -84,7 +84,11 @@ class RemoteMicService : Service() {
                 WebPortalService.stopInlineMic(context)
             }
             val intent = Intent(context, RemoteMicService::class.java).apply { action = ACTION_STOP }
-            runCatching { context.startService(intent) }
+            val sent = runCatching { context.startService(intent) }.isSuccess
+            if (!sent) {
+                runCatching { context.stopService(intent) }
+                ServiceStateBus.updateMicExchangeState(active = false)
+            }
         }
 
         fun toggleMute(context: Context) {

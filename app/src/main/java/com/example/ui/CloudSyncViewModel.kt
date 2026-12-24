@@ -18,7 +18,9 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import java.io.File
 
 class CloudSyncViewModel(
     private val cloudRepo: FirebaseCloudRepository,
@@ -72,6 +74,14 @@ class CloudSyncViewModel(
     private val _lastSyncError = MutableStateFlow<String?>(null)
     val lastSyncError: StateFlow<String?> = _lastSyncError.asStateFlow()
 
+    private val _audioUploadingIds = MutableStateFlow<Set<String>>(emptySet())
+    val audioUploadingIds: StateFlow<Set<String>> = _audioUploadingIds.asStateFlow()
+
+    private val _lastBackupMessage = MutableStateFlow<String?>(null)
+    val lastBackupMessage: StateFlow<String?> = _lastBackupMessage.asStateFlow()
+
+    private val autoBackedUpDocIds = java.util.Collections.synchronizedSet(mutableSetOf<String>())
+
     fun syncCurrentDevice(
         deviceId: String,
         deviceName: String,
@@ -107,12 +117,92 @@ class CloudSyncViewModel(
     ) {
         if (deviceId.isBlank() || recordings.isEmpty()) return
         viewModelScope.launch(syncExceptionHandler) {
+            val cloudList = (recordingsState.value as? CloudUiState.Success)?.data.orEmpty()
+            val backedUpIds = cloudList.filter { it.hasCloudAudio }.map { it.id }.toSet()
             runCatching {
                 recordings.take(25).forEach { rec ->
+                    val docId = "rec_${rec.id}"
                     cloudRepo.upsertRecordingLog(rec, deviceId, deviceName)
+                    val localFile = File(rec.filePath)
+                    val canAutoBackup = rec.syncStatus != "RECORDING" &&
+                        localFile.exists() &&
+                        localFile.length() in 1L..FirebaseCloudRepository.MAX_CLOUD_AUDIO_BYTES &&
+                        docId !in backedUpIds &&
+                        docId !in autoBackedUpDocIds
+                    if (canAutoBackup) {
+                        autoBackedUpDocIds.add(docId)
+                        uploadAudioInternal(rec, deviceId, deviceName, silent = true)
+                    }
                 }
             }
         }
+    }
+
+    fun backupRecordingAudioNow(
+        recording: CallRecordingEntity,
+        deviceId: String,
+        deviceName: String
+    ) {
+        if (deviceId.isBlank()) return
+        val docId = "rec_${recording.id}"
+        if (docId in _audioUploadingIds.value) return
+        viewModelScope.launch(syncExceptionHandler) {
+            uploadAudioInternal(recording, deviceId, deviceName, silent = false)
+        }
+    }
+
+    private suspend fun uploadAudioInternal(
+        recording: CallRecordingEntity,
+        deviceId: String,
+        deviceName: String,
+        silent: Boolean
+    ) {
+        val docId = "rec_${recording.id}"
+        _audioUploadingIds.update { it + docId }
+        val result = cloudRepo.uploadRecordingAudio(recording, deviceId, deviceName)
+        _audioUploadingIds.update { it - docId }
+        result.onSuccess {
+            autoBackedUpDocIds.add(docId)
+            if (!silent) {
+                _lastBackupMessage.value = "Saved recording privately to your Google account."
+            }
+        }.onFailure { err ->
+            autoBackedUpDocIds.remove(docId)
+            if (!silent) {
+                _lastSyncError.value = err.localizedMessage ?: "Failed to save audio to account"
+            }
+        }
+    }
+
+    fun downloadCloudAudioToHiddenCache(
+        recordingDocId: String,
+        cacheDir: File,
+        onReady: (File) -> Unit,
+        onError: (String) -> Unit
+    ) {
+        val safeName = recordingDocId.replace(Regex("[^a-zA-Z0-9_\\-]"), "_").ifBlank { "rec" }
+        val target = File(cacheDir, "$safeName.m4a")
+        if (target.exists() && target.length() > 0L) {
+            onReady(target)
+            return
+        }
+        viewModelScope.launch(syncExceptionHandler) {
+            val res = cloudRepo.downloadRecordingAudioToHiddenFile(recordingDocId, target)
+            res.onSuccess { file -> onReady(file) }
+                .onFailure { err -> onError(err.localizedMessage ?: "Could not load account recording") }
+        }
+    }
+
+    fun deleteCloudRecording(recordingDocId: String) {
+        if (recordingDocId.isBlank()) return
+        viewModelScope.launch(syncExceptionHandler) {
+            cloudRepo.deleteRecordingLog(recordingDocId)
+                .onFailure { err -> _lastSyncError.value = err.localizedMessage }
+        }
+    }
+
+    fun clearBackupMessage() {
+        _lastBackupMessage.value = null
     }
 
     fun removeCloudDevice(deviceId: String) {

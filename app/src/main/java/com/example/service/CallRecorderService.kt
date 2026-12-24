@@ -268,40 +268,19 @@ class CallRecorderService : Service() {
         }
 
         try {
-            mediaRecorder.apply {
-                setAudioSource(audioSource)
-                setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
-                setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
-                setAudioEncodingBitRate(48_000)
-                setAudioSamplingRate(32_000)
-                setOutputFile(file.absolutePath)
-                prepare()
-                start()
-            }
+            CallAudioEncoderConfig.prepareAndStart(
+                mediaRecorder = mediaRecorder,
+                primaryAudioSource = audioSource,
+                outputFile = file
+            )
             recorder = mediaRecorder
-        } catch (e: Exception) {
-            // Fallback to standard MIC source if VOICE_COMMUNICATION is unavailable on device
-            try {
-                mediaRecorder.reset()
-                mediaRecorder.apply {
-                    setAudioSource(MediaRecorder.AudioSource.MIC)
-                    setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
-                    setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
-                    setAudioEncodingBitRate(48_000)
-                    setAudioSamplingRate(32_000)
-                    setOutputFile(file.absolutePath)
-                    prepare()
-                    start()
-                }
-                recorder = mediaRecorder
-            } catch (recErr: Exception) {
-                runCatching { mediaRecorder.release() }
-                ServiceStateBus.updateCallRecordingState(false)
-                ServiceStateBus.setLastWebEvent("Recording failed: ${recErr.localizedMessage ?: recErr.javaClass.simpleName}")
-                stopForeground(STOP_FOREGROUND_REMOVE)
-                stopSelf()
-                return
-            }
+        } catch (recErr: Exception) {
+            runCatching { mediaRecorder.release() }
+            ServiceStateBus.updateCallRecordingState(false)
+            ServiceStateBus.setLastWebEvent("Recording failed: ${recErr.localizedMessage ?: recErr.javaClass.simpleName}")
+            stopForeground(STOP_FOREGROUND_REMOVE)
+            stopSelf()
+            return
         }
 
         ServiceStateBus.updateCallRecordingState(

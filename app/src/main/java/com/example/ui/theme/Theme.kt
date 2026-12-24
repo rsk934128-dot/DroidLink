@@ -30,7 +30,11 @@ private val DarkColorScheme = darkColorScheme(
     onSurface = TextPrimaryDark,
     surfaceVariant = CardSurface,
     onSurfaceVariant = TextSecondaryDark,
-    outline = BorderSlate
+    surfaceContainerLow = Color(0xFF0C1322),
+    surfaceContainer = Color(0xFF121B2E),
+    surfaceContainerHigh = Color(0xFF1B2842),
+    outline = BorderSlate,
+    outlineVariant = Color(0xFF24344F)
 )
 
 private val LightColorScheme = lightColorScheme(

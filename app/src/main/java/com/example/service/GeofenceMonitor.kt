@@ -115,6 +115,11 @@ object GeofenceMonitor {
                 ServiceStateBus.addAdminAudit(msg)
                 ServiceStateBus.setLastWebEvent(msg)
                 NotificationHelper.cancelGeofenceAlertNotification(app)
+                NotificationHelper.showGeofenceAlertNotification(
+                    context = app,
+                    title = if (settings.useBengaliUi) "জিওফেন্স আপডেট: ফিরে এসেছে" else "Geofence Arrival",
+                    text = msg
+                )
                 onBreachUrgentSync?.invoke()
             }
             ServiceStateBus.updateGeofenceEvaluation(

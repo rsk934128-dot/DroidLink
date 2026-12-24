@@ -28,6 +28,12 @@ object DirectLanFastClient {
         val latencyMs: Long = 0L
     )
 
+    data class P2pCommandResult(
+        val ok: Boolean,
+        val result: String,
+        val latencyMs: Long
+    )
+
     private fun normalizeBaseUrl(rawIpOrUrl: String, port: Int = 8080): String {
         val trimmed = rawIpOrUrl.trim().trimEnd('/')
         if (trimmed.isBlank() || trimmed == "0.0.0.0") return ""
@@ -70,6 +76,101 @@ object DirectLanFastClient {
                 baseUrl = baseUrl,
                 token = token,
                 transport = transport,
+                latencyMs = rttMs
+            )
+        } catch (_: Throwable) {
+            null
+        } finally {
+            conn?.disconnect()
+        }
+    }
+
+    /**
+     * Zero-PIN direct P2P handshake for phones signed into the exact same Google account.
+     * Verified on the Host against its live Firebase UID, account email, and device ID.
+     */
+    suspend fun authenticateSameAccountOwner(
+        hostIpOrUrl: String,
+        ownerUid: String,
+        ownerEmail: String,
+        deviceId: String,
+        port: Int = 8080,
+        timeoutMs: Int = 950,
+        transport: String = "LAN"
+    ): LanSession? = withContext(Dispatchers.IO) {
+        val baseUrl = normalizeBaseUrl(hostIpOrUrl, port)
+        if (baseUrl.isBlank() || ownerUid.isBlank() || deviceId.isBlank()) return@withContext null
+        var conn: HttpURLConnection? = null
+        val startNs = System.nanoTime()
+        try {
+            conn = (URL("$baseUrl/api/auth/owner").openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                connectTimeout = timeoutMs
+                readTimeout = timeoutMs + 500
+                doOutput = true
+                setRequestProperty("Content-Type", "application/json; charset=utf-8")
+            }
+            val body = JSONObject()
+                .put("ownerUid", ownerUid.trim())
+                .put("ownerEmail", ownerEmail.trim().lowercase())
+                .put("deviceId", deviceId.trim())
+                .toString()
+                .toByteArray(Charsets.UTF_8)
+            conn.outputStream.use { it.write(body) }
+            if (conn.responseCode !in 200..299) return@withContext null
+            val text = conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+            val json = JSONObject(text)
+            val token = json.optString("token", "").trim()
+            val rttMs = ((System.nanoTime() - startNs) / 1_000_000L).coerceAtLeast(1L)
+            if (token.isBlank()) null else LanSession(
+                baseUrl = baseUrl,
+                token = token,
+                transport = transport,
+                latencyMs = rttMs
+            )
+        } catch (_: Throwable) {
+            null
+        } finally {
+            conn?.disconnect()
+        }
+    }
+
+    /**
+     * Executes any remote control command directly over Tailscale/LAN P2P with zero Firestore quota cost.
+     * Returns null when the P2P host is unreachable so callers can fall back seamlessly to Firestore.
+     */
+    suspend fun sendDirectCommand(
+        session: LanSession,
+        type: String,
+        commandText: String = "",
+        timeoutMs: Int = 2500
+    ): P2pCommandResult? = withContext(Dispatchers.IO) {
+        var conn: HttpURLConnection? = null
+        val startNs = System.nanoTime()
+        try {
+            conn = (URL("${session.baseUrl}/api/direct/command").openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                connectTimeout = 900
+                readTimeout = timeoutMs
+                doOutput = true
+                setRequestProperty("Authorization", "Bearer ${session.token}")
+                setRequestProperty("Content-Type", "application/json; charset=utf-8")
+            }
+            val body = JSONObject()
+                .put("type", type.trim())
+                .put("commandText", commandText)
+                .toString()
+                .toByteArray(Charsets.UTF_8)
+            conn.outputStream.use { it.write(body) }
+            val code = conn.responseCode
+            val rttMs = ((System.nanoTime() - startNs) / 1_000_000L).coerceAtLeast(1L)
+            if (code == 401 || code == 404 || code >= 500) return@withContext null
+            val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+            val text = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
+            val json = runCatching { JSONObject(text) }.getOrNull() ?: return@withContext null
+            P2pCommandResult(
+                ok = json.optBoolean("ok", code in 200..299),
+                result = json.optString("result", json.optString("error", "")),
                 latencyMs = rttMs
             )
         } catch (_: Throwable) {
@@ -198,7 +299,8 @@ object DirectLanFastClient {
         session: LanSession,
         treeUri: String,
         docId: String,
-        fileName: String
+        fileName: String,
+        onProgress: (bytesRead: Long, totalBytes: Long) -> Unit = { _, _ -> }
     ): Result<String> = withContext(Dispatchers.IO) {
         runCatching {
             val encTree = URLEncoder.encode(treeUri, "UTF-8")
@@ -207,15 +309,36 @@ object DirectLanFastClient {
             val conn = (URL(url).openConnection() as HttpURLConnection).apply {
                 requestMethod = "GET"
                 connectTimeout = 2500
-                readTimeout = 15_000
+                readTimeout = 20_000
                 setRequestProperty("Authorization", "Bearer ${session.token}")
             }
             try {
                 if (conn.responseCode !in 200..299) error("HTTP ${conn.responseCode}")
+                val totalBytes = conn.contentLengthLong.coerceAtLeast(-1L)
                 val mime = conn.contentType?.substringBefore(';')?.ifBlank { "application/octet-stream" }
                     ?: "application/octet-stream"
                 val safeName = fileName.replace(Regex("[^a-zA-Z0-9._-]"), "_").ifBlank { "droidlink_file" }
-                val bytes = conn.inputStream.use { it.readBytes() }
+                val buffer = ByteArray(16 * 1024)
+                var totalRead = 0L
+                var lastReportMs = 0L
+
+                fun copyWithProgress(out: java.io.OutputStream) {
+                    conn.inputStream.use { input ->
+                        while (true) {
+                            val read = input.read(buffer)
+                            if (read <= 0) break
+                            out.write(buffer, 0, read)
+                            totalRead += read
+                            val now = System.currentTimeMillis()
+                            if (now - lastReportMs >= 80L || (totalBytes > 0L && totalRead >= totalBytes)) {
+                                lastReportMs = now
+                                onProgress(totalRead, totalBytes)
+                            }
+                        }
+                    }
+                    onProgress(totalRead, if (totalBytes > 0L) totalBytes else totalRead)
+                }
+
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                     val values = ContentValues().apply {
                         put(MediaStore.Downloads.DISPLAY_NAME, safeName)
@@ -226,7 +349,7 @@ object DirectLanFastClient {
                     val resolver = context.contentResolver
                     val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
                         ?: error("MediaStore Downloads insert failed")
-                    resolver.openOutputStream(uri)?.use { it.write(bytes) } ?: error("Stream unavailable")
+                    resolver.openOutputStream(uri)?.use { copyWithProgress(it) } ?: error("Stream unavailable")
                     values.clear()
                     values.put(MediaStore.Downloads.IS_PENDING, 0)
                     resolver.update(uri, values, null, null)
@@ -237,9 +360,63 @@ object DirectLanFastClient {
                         "DroidLink"
                     ).apply { mkdirs() }
                     val out = File(dir, safeName)
-                    FileOutputStream(out).use { it.write(bytes) }
+                    FileOutputStream(out).use { copyWithProgress(it) }
                     "DroidLink/$safeName"
                 }
+            } finally {
+                conn.disconnect()
+            }
+        }
+    }
+
+    suspend fun downloadFileToCacheForPreview(
+        context: Context,
+        session: LanSession,
+        treeUri: String,
+        docId: String,
+        fileName: String,
+        onProgress: (bytesRead: Long, totalBytes: Long) -> Unit = { _, _ -> }
+    ): Result<File> = withContext(Dispatchers.IO) {
+        runCatching {
+            val encTree = URLEncoder.encode(treeUri, "UTF-8")
+            val encDoc = URLEncoder.encode(docId, "UTF-8")
+            val url = "${session.baseUrl}/api/files/download?treeUri=$encTree&docId=$encDoc"
+            val conn = (URL(url).openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                connectTimeout = 2500
+                readTimeout = 20_000
+                setRequestProperty("Authorization", "Bearer ${session.token}")
+            }
+            try {
+                if (conn.responseCode !in 200..299) error("HTTP ${conn.responseCode}")
+                val totalBytes = conn.contentLengthLong.coerceAtLeast(-1L)
+                val safeName = fileName.replace(Regex("[^a-zA-Z0-9._-]"), "_").ifBlank { "preview_file" }
+                val cacheDir = File(context.cacheDir, "p2p_preview_cache").apply {
+                    mkdirs()
+                    val nomedia = File(this, ".nomedia")
+                    if (!nomedia.exists()) runCatching { nomedia.createNewFile() }
+                }
+                val out = File(cacheDir, "${docId.hashCode()}_$safeName")
+                val buffer = ByteArray(16 * 1024)
+                var totalRead = 0L
+                var lastReportMs = 0L
+                FileOutputStream(out).use { fos ->
+                    conn.inputStream.use { input ->
+                        while (true) {
+                            val read = input.read(buffer)
+                            if (read <= 0) break
+                            fos.write(buffer, 0, read)
+                            totalRead += read
+                            val now = System.currentTimeMillis()
+                            if (now - lastReportMs >= 80L || (totalBytes > 0L && totalRead >= totalBytes)) {
+                                lastReportMs = now
+                                onProgress(totalRead, totalBytes)
+                            }
+                        }
+                    }
+                }
+                onProgress(totalRead, if (totalBytes > 0L) totalBytes else totalRead)
+                out
             } finally {
                 conn.disconnect()
             }
